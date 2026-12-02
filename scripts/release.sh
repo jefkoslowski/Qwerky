@@ -7,7 +7,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 MODE=dry
-[ "${1:-}" = "--notarize" ] && MODE=notarize
+case "${1:-}" in
+  "") ;;
+  --notarize) MODE=notarize ;;
+  *) echo "usage: scripts/release.sh [--notarize]" >&2; exit 2 ;;
+esac
+[ $# -le 1 ] || { echo "usage: scripts/release.sh [--notarize]" >&2; exit 2; }
 if [ "$MODE" = notarize ]; then
   # Fail before touching the keychain or the network.
   : "${LAUNCHER_SIGN_IDENTITY:?set LAUNCHER_SIGN_IDENTITY to a Developer ID Application identity}"
@@ -26,7 +31,7 @@ DMG=build/Launcher.dmg
 if [ "$MODE" = notarize ]; then TS=--timestamp; else TS=--timestamp=none; fi
 codesign --force --options runtime $TS --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
-codesign -d --entitlements - "$APP" 2>&1 | grep -q "<key>" && { echo "unexpected entitlements" >&2; exit 1; }
+codesign -d --entitlements - --xml "$APP" 2>&1 | grep -q "<key>" && { echo "unexpected entitlements" >&2; exit 1; }
 codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime" || { echo "hardened runtime flag missing" >&2; exit 1; }
 
 STAGE=$(mktemp -d)
@@ -38,7 +43,14 @@ hdiutil create -quiet -volname Launcher -srcfolder "$STAGE" -format UDZO -ov "$D
 
 if [ "$MODE" = notarize ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
-  xcrun notarytool submit "$DMG" --keychain-profile "$LAUNCHER_NOTARY_PROFILE" --wait
+  RESULT=$(xcrun notarytool submit "$DMG" --keychain-profile "$LAUNCHER_NOTARY_PROFILE" --wait --output-format json) || true
+  echo "$RESULT"
+  if [ "$(printf '%s' "$RESULT" | plutil -extract status raw -o - - 2>/dev/null)" != "Accepted" ]; then
+    ID=$(printf '%s' "$RESULT" | plutil -extract id raw -o - - 2>/dev/null) || true
+    [ -n "$ID" ] && xcrun notarytool log "$ID" --keychain-profile "$LAUNCHER_NOTARY_PROFILE" || true
+    echo "notarization was not accepted" >&2
+    exit 1
+  fi
   xcrun stapler staple "$DMG"
   xcrun stapler validate "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
