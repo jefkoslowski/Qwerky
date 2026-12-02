@@ -88,7 +88,10 @@ fn uses_counts_choices_of_one_abbreviation_for_one_app() {
     let mut e = Engine::new(None);
     e.learn("sfi", "/Applications/Safari.app");
     e.learn("SFI ", "/Applications/Safari.app");
+    e.learn("saf", "/Applications/Safari.app");
     e.learn("sfi", "/Applications/Notes.app");
     assert_eq!(e.uses("sfi", "/Applications/Safari.app"), 2);
+    assert_eq!(e.uses("SFI ", "/Applications/Safari.app"), 2);
+    assert_eq!(e.uses("saf", "/Applications/Safari.app"), 1);
     assert_eq!(e.uses("sfi", "/Applications/Mail.app"), 0);
 }

@@ -73,6 +73,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.hide()
                 exit(0)
             }
+        } else if args.contains("--motion-proof") {
+            // Opens, types, clears and closes with real animations so a screen recording can show them; used by validation.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                panel.show()
+                try? await Task.sleep(for: .seconds(1))
+                panel.debugTypeAsync("saf")
+                try? await Task.sleep(for: .seconds(1))
+                panel.debugTypeAsync("")
+                try? await Task.sleep(for: .seconds(1))
+                panel.hide()
+                try? await Task.sleep(for: .seconds(1))
+                exit(0)
+            }
         } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             let dir = args[i + 1]
             panel.animates = false

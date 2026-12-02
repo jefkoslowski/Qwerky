@@ -57,4 +57,20 @@ final class Backdrop: NSView {
         addSubview(view)
         backing = view
     }
+
+    /// Scales the whole panel face from `start` to full size about its centre while the window keeps its full frame.
+    func scaleIn(from start: CGFloat, duration: CFTimeInterval) {
+        guard let layer else { return }
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let p = CGPoint(x: layer.anchorPoint.x * bounds.width, y: layer.anchorPoint.y * bounds.height)
+        // A transform acts about the layer's anchor point, so the shift keeps the centre fixed wherever that is.
+        var t = CATransform3DMakeTranslation((1 - start) * (c.x - p.x), (1 - start) * (c.y - p.y), 0)
+        t = CATransform3DScale(t, start, start, 1)
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = NSValue(caTransform3D: t)
+        a.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(a, forKey: "scaleIn")
+    }
 }

@@ -39,7 +39,7 @@ pub struct Theme {
     pub font_family: String,
     pub font_size: f64,
     pub corner_radius: f64,
-    /// Window transparency: 0.3 (see-through) to 1.0 (solid).
+    /// Solid themes only: how see-through the background colour is, 0.3 to 1.0. Glass themes ignore it and use a fixed tint.
     pub opacity: f64,
     pub colors: Colors,
 }

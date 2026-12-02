@@ -29,6 +29,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let highlight = NSView()
     private var highlightShown = false
     private var hideToken = 0
+    /// True during the 120 ms fade-out: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
+    private var hiding = false
     private let toast = Toast()
     /// False for snapshots, which capture a settled panel.
     var animates = true
@@ -123,7 +125,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible }
 
-    func toggle() { isVisible ? hide() : show() }
+    func toggle() { isVisible && !hiding ? hide() : show() }
 
     func show() {
         let mouse = NSEvent.mouseLocation
@@ -131,6 +133,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         generation += 1
         latest.set(generation)
         hideToken += 1
+        let fading = hiding
+        hiding = false
         field.stringValue = ""
         aliasField.stringValue = ""
         focus = 0
@@ -143,20 +147,19 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let f = screen?.visibleFrame, !wasVisible {
             panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78))
         }
-        let full = panel.frame
-        if !wasVisible && animates {
-            panel.alphaValue = 0
-            if !Motion.reduced { panel.setFrame(full.insetBy(dx: full.width * 0.02, dy: full.height * 0.02), display: false) }
-        }
+        if !wasVisible && animates { panel.alphaValue = 0 }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
-        if !wasVisible && animates {
+        if fading {
+            // A direct alphaValue set would not stop the running fade-out; an animator group replaces it.
+            NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.08; panel.animator().alphaValue = 1 }
+        } else if !wasVisible && animates {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().alphaValue = 1
-                if !Motion.reduced { panel.animator().setFrame(full, display: true) }
             }
+            if !Motion.reduced { backdrop.scaleIn(from: 0.96, duration: 0.18) }
         } else {
             panel.alphaValue = 1
         }
@@ -167,6 +170,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         hideToken += 1
         let mine = hideToken
         guard animates else { panel.orderOut(nil); return }
+        hiding = true
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             panel.animator().alphaValue = 0
@@ -174,6 +178,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             MainActor.assumeIsolated {
                 // A show during the fade owns the panel again.
                 guard let self, self.hideToken == mine else { return }
+                self.hiding = false
                 self.panel.orderOut(nil)
                 self.panel.alphaValue = 1
             }
@@ -241,6 +246,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : actions[actionIdx], showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
         panes[2].set(icon: nil, text: "", showsField: true, symbol: "character.cursor.ibeam")
         for (i, p) in panes.enumerated() { p.active = i == focus }
+        // Action leaves with its result, so it returns with the default action, never a leftover choice.
+        if !actionVisible { actionIdx = 0 }
         let shown = [true, actionVisible, targetVisible]
         let animateIn = animated && moves && panel.isVisible
         for (p, on) in zip(panes, shown) where p.isHidden == on {
@@ -297,7 +304,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.2
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                // Implicit animation lets the centred pane row glide to its new place instead of jumping.
+                ctx.allowsImplicitAnimation = true
                 panel.animator().setFrame(f, display: true)
+                panel.contentView?.layoutSubtreeIfNeeded()
             }
         } else {
             panel.setFrame(f, display: false)
@@ -394,10 +404,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     // MARK: NSTextFieldDelegate
 
     func controlTextDidChange(_ obj: Notification) {
+        guard !hiding else { return }
         if (obj.object as? NSTextField) === field { update(query: field.stringValue) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if hiding { return true }
         switch sel {
         case #selector(NSResponder.cancelOperation(_:)):
             hide()
