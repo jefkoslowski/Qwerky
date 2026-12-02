@@ -16,7 +16,7 @@ const MAX_HITS: usize = 9;
 const MAX_TEXT: usize = 10_000;
 const MAX_SCRIPT: u64 = 256 * 1024;
 
-/// Plugins shipped inside the app: (manifest, script).
+/// Plugins shipped inside the app: (origin, manifest, script).
 const BUILTIN: [(&str, &str, &str); 2] = [
     ("built-in Calculator", include_str!("../plugins/calculator/plugin.toml"), include_str!("../plugins/calculator/main.luau")),
     ("built-in Emoji", include_str!("../plugins/emoji/plugin.toml"), include_str!("../plugins/emoji/main.luau")),
@@ -49,7 +49,8 @@ pub struct PluginResults {
 struct Plugin {
     name: String,
     clipboard: bool,
-    lua: Lua,
+    /// Owns the VM; `query` and the interrupt closure are only valid while it lives.
+    _lua: Lua,
     query: Function,
     deadline: Rc<Cell<Option<Instant>>>,
     off: bool,
@@ -125,6 +126,9 @@ impl PluginHost {
             _ => Ok(VmState::Continue),
         });
         let g = lua.globals();
+        // table.move loops over its whole range in C without checking the time limit, so a huge range would outrun it.
+        let table_lib: Table = g.get("table").map_err(|e| e.to_string())?;
+        table_lib.set("move", Value::Nil).map_err(|e| e.to_string())?;
         for k in ["require", "loadstring", "load", "dofile", "loadfile", "getfenv", "setfenv", "collectgarbage", "newproxy"] {
             g.set(k, Value::Nil).map_err(|e| e.to_string())?;
         }
@@ -135,7 +139,7 @@ impl PluginHost {
         deadline.set(None);
         let table = loaded.map_err(|e| format!("could not load ({})", first_line(&e)))?;
         let query: Function = table.get("query").map_err(|_| "main.luau must return a table with a query function".to_string())?;
-        Ok(Plugin { name: m.name, clipboard: m.permissions.iter().any(|p| p == "clipboard"), lua, query, deadline, off: false })
+        Ok(Plugin { name: m.name, clipboard: m.permissions.iter().any(|p| p == "clipboard"), _lua: lua, query, deadline, off: false })
     }
 
     /// Asks every active plugin; a plugin that errors or exceeds the time limit is turned off.
@@ -145,7 +149,7 @@ impl PluginHost {
         for p in self.plugins.iter_mut().filter(|p| !p.off) {
             p.deadline.set(Some(Instant::now() + limit));
             let answer = p.query.call::<Value>(query);
-            let parsed = answer.and_then(|v| collect(&p.lua, &p.name, p.clipboard, v));
+            let parsed = answer.and_then(|v| collect(&p.name, p.clipboard, v));
             p.deadline.set(None);
             match parsed {
                 Ok(mut hits) => out.hits.append(&mut hits),
@@ -168,7 +172,7 @@ fn clip(s: String) -> String {
     s.chars().take(MAX_TEXT).collect()
 }
 
-fn collect(_lua: &Lua, plugin: &str, clipboard: bool, v: Value) -> mlua::Result<Vec<PluginHit>> {
+fn collect(plugin: &str, clipboard: bool, v: Value) -> mlua::Result<Vec<PluginHit>> {
     let Value::Table(list) = v else {
         return Err(mlua::Error::runtime("query must return a list of results"));
     };

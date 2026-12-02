@@ -8,6 +8,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let pluginQueue = DispatchQueue(label: "launcher.plugins")
     /// Bumped on every keystroke so a late plugin answer for an older query is dropped.
     private var generation = 0
+    /// Newest query number, readable from the plugin queue so superseded searches skip themselves.
+    private let latest = LatestGeneration()
     /// Where a plugin's copy action writes; a test can point it at a private pasteboard.
     var pasteboard: NSPasteboard = .general
     private var pluginWarnings: [String] = []
@@ -110,6 +112,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func show() {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        generation += 1
+        latest.set(generation)
         field.stringValue = ""
         aliasField.stringValue = ""
         focus = 0
@@ -138,6 +142,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func update(query: String, waitForPlugins: Bool = false) {
         generation += 1
         let gen = generation
+        latest.set(gen)
         results = query.isEmpty ? [] : core.search(query)
         sel = 0
         refresh()
@@ -147,17 +152,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         let plugins = self.plugins
+        let latest = self.latest
         pluginQueue.async { [weak self] in
+            guard latest.get() == gen else { return }
             let answer = plugins.search(query)
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.append(answer, generation: gen) } }
         }
     }
 
     private func append(_ answer: PluginAnswer, generation gen: Int) {
-        guard gen == generation else { return }
+        // A plugin turned off by a superseded search must still be reported, but its rows are stale.
         pluginWarnings.append(contentsOf: answer.warnings)
-        guard !answer.hits.isEmpty || !answer.warnings.isEmpty else { return }
-        results.append(contentsOf: answer.hits)
+        let current = gen == generation
+        guard current && !answer.hits.isEmpty || !answer.warnings.isEmpty else { return }
+        if current { results.append(contentsOf: answer.hits) }
         refresh()
     }
 
@@ -202,8 +210,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 listStack.addArrangedSubview(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge, selected: i == sel))
             }
         }
-        let rows = listStack.arrangedSubviews.count
-        let h: CGFloat = 18 + 150 + 12 + CGFloat(rows) * 30 + 16
+        let h: CGFloat = 18 + 150 + 12 + listStack.fittingSize.height + 16
         var f = panel.frame
         let top = f.maxY
         f.size.height = max(h, 190)
@@ -291,6 +298,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         return true
     }
+}
+
+final class LatestGeneration: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func set(_ v: Int) { lock.lock(); value = v; lock.unlock() }
+    func get() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 
 final class LauncherPanel: NSPanel {

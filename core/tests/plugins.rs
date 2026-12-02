@@ -96,6 +96,13 @@ fn sandbox_hides_files_processes_and_loading_and_freezes_libraries_even_under_pc
 #[test]
 fn infinite_loop_is_stopped_within_the_limit_and_turned_off_without_hurting_others() {
     let root = dir("loop");
+    // table.move runs its whole range in C; it must not be available to outrun the limit.
+    add(
+        &root,
+        "mover",
+        "name = \"Mover\"\nversion = \"1\"\n",
+        "return { query = function() table.move({}, 1, 0x7fffffff, -0x7fffffff) return {} end }",
+    );
     add(&root, "spin", "name = \"Spin\"\nversion = \"1\"\n", "return { query = function() while true do end end }");
     add(
         &root,
@@ -108,7 +115,8 @@ fn infinite_loop_is_stopped_within_the_limit_and_turned_off_without_hurting_othe
     let r = h.search("1+1");
     assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
     assert_eq!(r.hits.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), ["= 2"]);
-    assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+    assert_eq!(r.warnings.len(), 3, "{:?}", r.warnings);
+    assert!(r.warnings.iter().any(|w| w.starts_with("Plugin Mover turned off")));
     assert!(r.warnings.iter().any(|w| w.starts_with("Plugin Spin turned off")));
     assert!(r.warnings.iter().any(|w| w.starts_with("Plugin SpinPcall turned off")));
     // Off for the session: no second warning, same cost as before.

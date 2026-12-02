@@ -6,7 +6,7 @@ struct Hit: Decodable, Sendable {
     let path: String
     let score: Double
     let reason: String
-    /// Plugin results only: the plugin's own line under the title, and the text to copy when chosen.
+    /// Plugin results only: "plugin · subtitle", drawn as a badge beside the title, and the text to copy when chosen.
     var subtitle: String? = nil
     var copy: String? = nil
 
