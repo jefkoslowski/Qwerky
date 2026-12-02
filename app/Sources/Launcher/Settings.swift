@@ -62,7 +62,7 @@ final class SettingsController {
         themeIDs = list.map(\.id)
         themePicker.removeAllItems()
         themePicker.addItems(withTitles: list.map(\.name))
-        if let i = themeIDs.firstIndex(of: themes.choice) { themePicker.selectItem(at: i) }
+        if let i = themeIDs.firstIndex(of: themes.load(themes.choice).id) { themePicker.selectItem(at: i) }
     }
 
     @objc private func pickTheme() {

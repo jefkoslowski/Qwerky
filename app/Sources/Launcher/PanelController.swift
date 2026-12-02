@@ -1,6 +1,6 @@
 import AppKit
 
-/// Panes (Quicksilver-style) launcher: subject, action and target panes, dark theme.
+/// Panes (Quicksilver-style) launcher. It opens with the subject pane alone; the action pane joins when there is a result and the target pane only when the action needs one.
 @MainActor
 final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let core: Core
@@ -24,12 +24,21 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var actionIdx = 0
     private let actions = ["Open", "Show in Finder", "Set alias…"]
     private var iconCache: [String: NSImage] = [:]
-    private let bg = NSView()
+    private let backdrop = Backdrop()
+    /// Slides to the selected row instead of each row painting its own selection.
+    private let highlight = NSView()
+    private var highlightShown = false
+    private var hideToken = 0
+    private let toast = Toast()
+    /// False for snapshots, which capture a settled panel.
+    var animates = true
+    private var moves: Bool { animates && !Motion.reduced }
     private(set) var theme: Theme
     /// Shown under the panes when the chosen theme was unusable.
     var themeWarning: String? { didSet { refresh() } }
 
     private static let paneW: CGFloat = 140
+    private static let minW: CGFloat = 340
     private static let gap: CGFloat = 16
 
     init(core: Core, plugins: Plugins, theme: Theme) {
@@ -38,8 +47,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pluginWarnings = plugins.warnings
         self.theme = theme
         panes = [PaneView(caption: "SUBJECT"), PaneView(caption: "ACTION"), PaneView(caption: "TARGET")]
-        let w = Self.paneW * 3 + Self.gap * 2 + 40
-        panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: 330), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: Self.minW, height: 196), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.isFloatingPanel = true
         panel.level = .popUpMenu
@@ -50,12 +58,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.delegate = self
         panel.hidesOnDeactivate = false
 
-        let fx = bg
-        fx.frame = panel.contentView!.bounds
-        fx.autoresizingMask = [.width, .height]
-        fx.wantsLayer = true
-        fx.layer?.masksToBounds = true
-        panel.contentView = fx
+        panel.contentView = backdrop
+        let fx = backdrop.content
+        highlight.wantsLayer = true
+        highlight.isHidden = true
+        listStack.addSubview(highlight)
 
         for f in [field, aliasField] {
             f.isBordered = false
@@ -79,6 +86,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for p in panes { p.widthAnchor.constraint(equalToConstant: Self.paneW).isActive = true }
         panes[0].setField(field)
         panes[2].setField(aliasField)
+        panes[1].isHidden = true
+        panes[2].isHidden = true
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: fx.topAnchor, constant: 18),
             row.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
@@ -93,8 +102,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func apply(_ t: Theme) {
         theme = t
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        bg.layer?.backgroundColor = t.background.cgColor
-        bg.layer?.cornerRadius = CGFloat(t.corner_radius)
+        if isVisible && animates {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            backdrop.layer?.add(fade, forKey: "theme")
+        }
+        backdrop.configure(t)
+        highlight.layer?.backgroundColor = t.accent.withAlphaComponent(0.55).cgColor
+        highlight.layer?.cornerRadius = min(CGFloat(t.corner_radius), 7)
         for f in [field, aliasField] {
             f.font = t.font(2, weight: .medium)
             f.textColor = t.text
@@ -114,21 +130,58 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         generation += 1
         latest.set(generation)
+        hideToken += 1
         field.stringValue = ""
         aliasField.stringValue = ""
         focus = 0
         actionIdx = 0
         sel = 0
-        results = []
-        refresh()
-        if let f = screen?.visibleFrame {
+        highlightShown = false
+        results = suggestions()
+        let wasVisible = panel.isVisible
+        refresh(animated: false)
+        if let f = screen?.visibleFrame, !wasVisible {
             panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78))
+        }
+        let full = panel.frame
+        if !wasVisible && animates {
+            panel.alphaValue = 0
+            if !Motion.reduced { panel.setFrame(full.insetBy(dx: full.width * 0.02, dy: full.height * 0.02), display: false) }
         }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
+        if !wasVisible && animates {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+                if !Motion.reduced { panel.animator().setFrame(full, display: true) }
+            }
+        } else {
+            panel.alphaValue = 1
+        }
     }
 
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        guard panel.isVisible else { return }
+        hideToken += 1
+        let mine = hideToken
+        guard animates else { panel.orderOut(nil); return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // A show during the fade owns the panel again.
+                guard let self, self.hideToken == mine else { return }
+                self.panel.orderOut(nil)
+                self.panel.alphaValue = 1
+            }
+        })
+    }
+
+    /// The four most used apps, shown under the empty field. Nothing has been used yet: nothing is suggested.
+    private func suggestions() -> [Hit] { core.search("", limit: 4).filter { $0.score > 0 } }
 
     func windowDidResignKey(_ notification: Notification) { hide() }
 
@@ -143,7 +196,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         generation += 1
         let gen = generation
         latest.set(gen)
-        results = query.isEmpty ? [] : core.search(query)
+        results = query.isEmpty ? suggestions() : core.search(query)
         sel = 0
         refresh()
         guard !query.isEmpty else { return }
@@ -176,47 +229,96 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return i
     }
 
-    private func refresh() {
-        let hit = results.indices.contains(sel) ? results[sel] : nil
+    private func refresh(animated: Bool = true) {
+        let hasQuery = !field.stringValue.isEmpty
+        let hit = hasQuery && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
+        let actionVisible = hit != nil
+        let targetVisible = actionVisible && !pluginHit && actionIdx == 2
+        if focus == 2 && !targetVisible { focus = actionVisible ? 1 : 0 }
+        if focus == 1 && !actionVisible { focus = 0 }
         panes[0].set(icon: pluginHit ? nil : hit.map { icon($0.path) }, text: hit?.name ?? "", showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : nil)
         panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : actions[actionIdx], showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
-        let aliasMode = actionIdx == 2 && !pluginHit
-        panes[2].set(icon: nil, text: aliasMode ? "" : "—", showsField: aliasMode, symbol: aliasMode ? "character.cursor.ibeam" : nil)
+        panes[2].set(icon: nil, text: "", showsField: true, symbol: "character.cursor.ibeam")
         for (i, p) in panes.enumerated() { p.active = i == focus }
-        panes[2].dimmed = !aliasMode
+        let shown = [true, actionVisible, targetVisible]
+        let animateIn = animated && moves && panel.isVisible
+        for (p, on) in zip(panes, shown) where p.isHidden == on {
+            p.isHidden = !on
+            if on && animateIn { p.slideIn() }
+        }
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        var selectedRow: RowView?
+        func add(_ row: RowView, selected: Bool) {
+            listStack.addArrangedSubview(row)
+            if selected { selectedRow = row }
+        }
         let warning = ([themeWarning] + pluginWarnings.suffix(3).map { Optional($0) }).compactMap { $0 }.joined(separator: "\n")
         if !warning.isEmpty, focus != 1 {
             let l = NSTextField(wrappingLabelWithString: warning)
             l.font = theme.font(-2)
             l.textColor = theme.accent
-            l.preferredMaxLayoutWidth = 380
+            l.preferredMaxLayoutWidth = Self.minW - 40
             listStack.addArrangedSubview(l)
         }
         // The result list drops under the active pane; with the action pane focused it lists actions.
         if focus == 1 && pluginHit {
-            listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: "Copy", badge: nil, selected: true))
+            add(RowView(theme: theme, icon: nil, title: "Copy", badge: nil), selected: true)
         } else if focus == 1 {
-            for (i, a) in actions.enumerated() { listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: a, badge: nil, selected: i == actionIdx)) }
+            for (i, a) in actions.enumerated() { add(RowView(theme: theme, icon: nil, title: a, badge: nil), selected: i == actionIdx) }
         } else {
+            if !hasQuery && !results.isEmpty {
+                let c = NSTextField(labelWithString: "Suggestions · by use")
+                c.font = theme.font(-3, weight: .semibold)
+                c.textColor = theme.secondary
+                listStack.addArrangedSubview(c)
+            }
             for (i, h) in results.enumerated() {
                 if h.isPlugin {
-                    listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle, selected: i == sel))
+                    add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
                 }
                 let badge = h.reason == "match" ? nil : (h.reason == "alias" ? "alias" : "learned")
-                listStack.addArrangedSubview(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge, selected: i == sel))
+                add(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge), selected: i == sel)
             }
         }
+        listStack.layoutSubtreeIfNeeded()
+        moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
+
+        let panesW = Self.paneW * CGFloat(shown.filter { $0 }.count) + Self.gap * CGFloat(shown.filter { $0 }.count - 1) + 40
         let h: CGFloat = 18 + 150 + 12 + listStack.fittingSize.height + 16
         var f = panel.frame
-        let top = f.maxY
+        let top = f.maxY, mid = f.midX
         f.size.height = max(h, 190)
-        f.origin.y = top - f.size.height
-        panel.setFrame(f, display: false)
-        panel.contentView?.layoutSubtreeIfNeeded()
+        f.size.width = max(panesW, Self.minW)
+        f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
+        if animated && moves && panel.isVisible {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(f, display: true)
+            }
+        } else {
+            panel.setFrame(f, display: false)
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func moveHighlight(to row: RowView?, animated: Bool) {
+        guard let row else { highlight.isHidden = true; highlightShown = false; return }
+        let target = row.frame
+        highlight.isHidden = false
+        if animated && highlightShown {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.15
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                highlight.animator().frame = target
+            }
+        } else {
+            highlight.frame = target
+        }
+        highlightShown = true
     }
 
     /// Drives the panel to a state without keyboard input; used by --snapshot.
@@ -261,19 +363,32 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         let url = URL(fileURLWithPath: hit.path)
+        let typed = field.stringValue
         switch actionIdx {
         case 2:
             let alias = aliasField.stringValue
             guard !alias.isEmpty else { return }
             core.setAlias(alias, path: hit.path)
         case 1:
-            core.learn(field.stringValue, path: hit.path)
+            core.learn(typed, path: hit.path)
             NSWorkspace.shared.activateFileViewerSelecting([url])
+            notify("Showed \(hit.name) in Finder", typed: typed, path: hit.path)
         default:
-            core.learn(field.stringValue, path: hit.path)
+            core.learn(typed, path: hit.path)
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            notify("Opened \(hit.name)", typed: typed, path: hit.path)
         }
         hide()
+    }
+
+    /// "Opened Safari · “sfi” learned (3 uses)"; the learned part appears only when something was typed.
+    private func notify(_ text: String, typed: String, path: String) {
+        var line = text
+        if !typed.isEmpty {
+            let n = core.uses(typed, path: path)
+            line += " · “\(typed)” learned (\(n) \(n == 1 ? "use" : "uses"))"
+        }
+        toast.show(line, theme: theme, topCenter: NSPoint(x: panel.frame.midX, y: panel.frame.maxY))
     }
 
     // MARK: NSTextFieldDelegate
@@ -289,8 +404,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
-            if focus == 0 && !results.isEmpty && results[self.sel].isPlugin { return true }
-            if focus == 0 && !results.isEmpty { setFocus(1) } else if focus == 1 && actionIdx == 2 { setFocus(2) }
+            let hasQuery = !field.stringValue.isEmpty && !results.isEmpty
+            if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
+            if focus == 0 && hasQuery { setFocus(1) } else if focus == 1 && actionIdx == 2 { setFocus(2) }
         case #selector(NSResponder.insertBacktab(_:)):
             if focus > 0 { setFocus(focus - 1) }
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
@@ -330,7 +446,23 @@ final class PaneView: NSView {
 
     private var theme: Theme?
     var active = false { didSet { layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
-    var dimmed = false { didSet { alphaValue = dimmed ? 0.45 : 1 } }
+
+    /// Enters from the left over about 200 ms while fading in.
+    func slideIn() {
+        guard let layer else { return }
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = -24
+        slide.toValue = 0
+        slide.isAdditive = true
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let group = CAAnimationGroup()
+        group.animations = [slide, fade]
+        group.duration = 0.2
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(group, forKey: "enter")
+    }
 
     init(caption: String) {
         captionLabel = NSTextField(labelWithString: caption)
@@ -396,11 +528,10 @@ final class PaneView: NSView {
 
 @MainActor
 final class RowView: NSView {
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?, selected: Bool) {
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)
-        if selected { layer?.backgroundColor = theme.accent.withAlphaComponent(0.55).cgColor }
         let img = NSImageView(image: icon ?? NSImage())
         img.widthAnchor.constraint(equalToConstant: 22).isActive = true
         img.heightAnchor.constraint(equalToConstant: 22).isActive = true
@@ -422,7 +553,7 @@ final class RowView: NSView {
             heightAnchor.constraint(equalToConstant: 28),
             s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 380),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
         ])
     }
 

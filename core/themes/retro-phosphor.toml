@@ -1,4 +1,5 @@
-name = "Retro"
+name = "Retro Phosphor"
+material = "solid"
 font_family = "Menlo"
 font_size = 13.0
 corner_radius = 2.0

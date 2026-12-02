@@ -11,6 +11,7 @@ struct Theme: Decodable, Sendable {
     let font_size: Double
     let corner_radius: Double
     let opacity: Double
+    let material: String
     let colors: ThemeColors
 
     func font(_ delta: CGFloat = 0, weight: NSFont.Weight = .regular) -> NSFont {

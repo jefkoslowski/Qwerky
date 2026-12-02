@@ -1,0 +1,14 @@
+name = "Quicksilver Classic"
+material = "solid"
+font_family = "Helvetica Neue"
+font_size = 13.0
+corner_radius = 10.0
+opacity = 0.96
+
+[colors]
+background = "#2A2B2E"
+pane = "#FFFFFF12"
+text = "#F2F2F2"
+secondary = "#A0A3A8"
+accent = "#6E9BFF"
+border = "#FFFFFF2E"

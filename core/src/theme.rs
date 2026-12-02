@@ -4,13 +4,17 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-pub const DEFAULT_ID: &str = "dark";
+pub const DEFAULT_ID: &str = "liquid-dark";
 
-const BUILTIN: [(&str, &str); 3] = [
-    ("dark", include_str!("../themes/dark.toml")),
-    ("light", include_str!("../themes/light.toml")),
-    ("retro", include_str!("../themes/retro.toml")),
+const BUILTIN: [(&str, &str); 4] = [
+    ("liquid-dark", include_str!("../themes/liquid-dark.toml")),
+    ("quicksilver-classic", include_str!("../themes/quicksilver-classic.toml")),
+    ("daylight", include_str!("../themes/daylight.toml")),
+    ("retro-phosphor", include_str!("../themes/retro-phosphor.toml")),
 ];
+
+/// Ids saved before the four prototype themes replaced the three originals.
+const LEGACY: [(&str, &str); 3] = [("dark", "liquid-dark"), ("light", "daylight"), ("retro", "retro-phosphor")];
 
 /// Colours are "#RRGGBB" or "#RRGGBBAA".
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,6 +32,9 @@ pub struct Colors {
 #[serde(deny_unknown_fields)]
 pub struct Theme {
     pub name: String,
+    /// "glass" (Liquid Glass) or "solid" (the colour with `opacity`). Files written before this key existed stay solid.
+    #[serde(default = "default_material")]
+    pub material: String,
     /// "system" or an installed font family.
     pub font_family: String,
     pub font_size: f64,
@@ -51,6 +58,10 @@ pub struct ThemeInfo {
     pub name: String,
 }
 
+fn default_material() -> String {
+    "solid".into()
+}
+
 fn valid_color(c: &str) -> bool {
     let Some(h) = c.strip_prefix('#') else { return false };
     (h.len() == 6 || h.len() == 8) && h.chars().all(|c| c.is_ascii_hexdigit())
@@ -72,6 +83,9 @@ pub fn parse(src: &str) -> Result<Theme, String> {
     }
     if !(0.3..=1.0).contains(&t.opacity) {
         return Err(format!("opacity {} is outside 0.3 to 1.0", t.opacity));
+    }
+    if t.material != "glass" && t.material != "solid" {
+        return Err(format!("material \"{}\" is not glass or solid", t.material));
     }
     if t.font_family.trim().is_empty() || t.name.trim().is_empty() {
         return Err("name and font_family must not be empty".into());
@@ -103,6 +117,7 @@ pub fn resolve(id: &str, user_dir: Option<&Path>) -> Resolved {
             };
         }
     }
+    let id = LEGACY.iter().find(|(old, _)| *old == id).map_or(id, |(_, new)| new);
     match builtin(id) {
         Some(theme) => Resolved { id: id.into(), theme, warning: None },
         None => fallback("not found".into()),

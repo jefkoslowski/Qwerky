@@ -1,7 +1,8 @@
-name = "Light"
+name = "Daylight"
+material = "glass"
 font_family = "system"
 font_size = 13.0
-corner_radius = 18.0
+corner_radius = 22.0
 opacity = 0.9
 
 [colors]

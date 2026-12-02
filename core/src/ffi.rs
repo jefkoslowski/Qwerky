@@ -58,6 +58,12 @@ pub extern "C" fn lc_learn(h: *mut Handle, query: *const c_char, path: *const c_
     }
 }
 
+/// How many times `path` was chosen after typing `query`.
+#[no_mangle]
+pub extern "C" fn lc_uses(h: *mut Handle, query: *const c_char, path: *const c_char) -> u32 {
+    unsafe { h.as_ref() }.map_or(0, |h| h.0.lock().unwrap().uses(&s(query), &s(path)))
+}
+
 #[no_mangle]
 pub extern "C" fn lc_set_alias(h: *mut Handle, alias: *const c_char, path: *const c_char) {
     if let Some(h) = unsafe { h.as_ref() } {

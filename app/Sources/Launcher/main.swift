@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let t = themes.load(themes.choice)
+        // A choice saved under an old theme id moves to the theme that replaced it.
+        if t.warning == nil && t.id != themes.choice { themes.setChoice(t.id) }
         panel = PanelController(core: core, plugins: plugins, theme: t.theme)
         panel.themeWarning = core.warningLine(theme: t.warning)
         hotkeyOK = registerHotkey { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
@@ -52,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if let i = args.firstIndex(of: "--async-proof"), args.count > i + 1 {
             let dir = args[i + 1]
+            panel.animates = false
             Task { @MainActor in
                 let t0 = DispatchTime.now().uptimeNanoseconds
                 func ms() -> String { String(format: "%.1f ms", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6) }
@@ -72,12 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             let dir = args[i + 1]
+            panel.animates = false
             if let i = args.firstIndex(of: "--theme"), args.count > i + 1 {
                 let r = themes.load(args[i + 1])
                 panel.apply(r.theme)
                 panel.themeWarning = core.warningLine(theme: r.warning)
             }
-            let shots: [(String, String, Int, Int, String)] = [("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
+            let shots: [(String, String, Int, Int, String)] = [("0-open", "", 0, 0, ""), ("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
             for (name, q, f, a, al) in shots {
                 panel.debugState(query: q, focus: f, action: a, alias: al)
                 panel.snapshot(to: "\(dir)/\(name).png")

@@ -22,7 +22,7 @@ func runMeasure(panel: PanelController) async {
         showT.append(ms { panel.show(); panel.panel.displayIfNeeded() })
         for q in ["s", "sa", "saf", "safa"] { keyT.append(ms { panel.update(query: q); panel.panel.displayIfNeeded() }) }
         panel.hide()
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(250))
     }
     let frame = 1000.0 / 60
     print(String(format: "show_p95_ms=%.2f frames=%.2f (limit 2)", p95(showT), p95(showT) / frame))

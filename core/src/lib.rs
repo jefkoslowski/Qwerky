@@ -215,6 +215,11 @@ impl Engine {
         hits
     }
 
+    /// How many times `path` was chosen after typing `query`.
+    pub fn uses(&self, query: &str, path: &str) -> u32 {
+        self.learned.abbrev.get(&query.trim().to_lowercase()).and_then(|m| m.get(path)).map_or(0, |p| p.count)
+    }
+
     /// Records that `path` was chosen after typing `query`.
     pub fn learn(&mut self, query: &str, path: &str) {
         let q = query.trim().to_lowercase();

@@ -78,6 +78,7 @@ final class Core: @unchecked Sendable {
     }
 
     func learn(_ query: String, path: String) { lc_learn(handle, query, path) }
+    func uses(_ query: String, path: String) -> Int { Int(lc_uses(handle, query, path)) }
     func setAlias(_ alias: String, path: String) { lc_set_alias(handle, alias, path) }
     func forget() { lc_forget(handle) }
     @discardableResult func rescan() -> Int { Int(lc_rescan(handle)) }

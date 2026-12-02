@@ -81,3 +81,14 @@ fn finder_puts_finder_first() {
 fn keychain_puts_keychain_access_first() {
     assert_eq!(top(&engine(None), "keychain"), "Keychain Access");
 }
+
+// Intent: LAUN-19 part 1 - the "opened ... learned (N uses)" notice reads how often an abbreviation chose an app.
+#[test]
+fn uses_counts_choices_of_one_abbreviation_for_one_app() {
+    let mut e = Engine::new(None);
+    e.learn("sfi", "/Applications/Safari.app");
+    e.learn("SFI ", "/Applications/Safari.app");
+    e.learn("sfi", "/Applications/Notes.app");
+    assert_eq!(e.uses("sfi", "/Applications/Safari.app"), 2);
+    assert_eq!(e.uses("sfi", "/Applications/Mail.app"), 0);
+}
