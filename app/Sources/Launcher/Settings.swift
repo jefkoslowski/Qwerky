@@ -70,7 +70,7 @@ final class SettingsController {
         let r = themes.load(id)
         themes.setChoice(id)
         panel.apply(r.theme)
-        panel.themeWarning = r.warning
+        panel.themeWarning = core.warningLine(theme: r.warning)
         status.stringValue = r.warning ?? ""
     }
 

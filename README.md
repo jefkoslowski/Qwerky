@@ -7,4 +7,4 @@ Keyboard app launcher for macOS. Rust core (index, ranking, local learning) and 
 - Meter: `build/Launcher.app/Contents/MacOS/Launcher --measure`.
 - Shortcut: ⌘ Space. Turn off Spotlight's own shortcut first; Launcher never changes Spotlight's settings.
 - Themes: TOML files (colours, font, size, corners, opacity). Dark, Light and Retro are built in (`core/themes/`); add your own as `~/Library/Application Support/Launcher/themes/<name>.toml` (same keys as a built-in) and pick it in Settings > Theme. An invalid file falls back to Dark with a warning. Preview: `Launcher --theme <id> --snapshot <dir>`.
-- Data: `~/Library/Application Support/Launcher/learned.json`, erased by Settings > Forget. The app contains no network code.
+- Data: `~/Library/Application Support/Launcher/learned.bin`, one compact file (capped at 1,000 learned pairs, written in the background), erased by Settings > Forget. The app index is kept only in memory and rebuilt at each start. An old `learned.json` is migrated on first start; an unreadable `learned.bin` is kept as `learned.bin.bad-<time>` and the panel shows a warning. The app contains no network code.

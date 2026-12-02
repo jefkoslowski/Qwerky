@@ -72,6 +72,13 @@ pub extern "C" fn lc_forget(h: *mut Handle) {
     }
 }
 
+/// Warning text when the learned-data file could not be read at start, else an empty string.
+#[no_mangle]
+pub extern "C" fn lc_warning(h: *mut Handle) -> *mut c_char {
+    let w = unsafe { h.as_ref() }.and_then(|h| h.0.lock().unwrap().warning().map(String::from)).unwrap_or_default();
+    CString::new(w.replace('\0', "")).unwrap().into_raw()
+}
+
 #[no_mangle]
 pub extern "C" fn lc_free(p: *mut c_char) {
     if !p.is_null() {

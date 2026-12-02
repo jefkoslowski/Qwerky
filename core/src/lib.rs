@@ -1,12 +1,13 @@
 //! Launcher core: app index, ranking and local learning. No network code lives here.
 
 pub mod ffi;
+pub mod store;
 pub mod theme;
 
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use store::{Learned, Pair, Writer};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Serialize)]
@@ -24,24 +25,18 @@ pub struct Hit {
     pub reason: &'static str,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Usage {
-    count: u32,
-    last: u64,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-pub struct Learned {
-    aliases: HashMap<String, String>,
-    /// typed abbreviation -> app path -> times chosen
-    abbrev: HashMap<String, HashMap<String, u32>>,
-    usage: HashMap<String, Usage>,
+/// An app with its lowercase name and words prepared once, so a keystroke does no allocation per app.
+struct Prepared {
+    item: AppItem,
+    lower: String,
+    words: Vec<String>,
 }
 
 pub struct Engine {
-    apps: Vec<AppItem>,
+    apps: Vec<Prepared>,
     learned: Learned,
-    store: Option<PathBuf>,
+    writer: Option<Writer>,
+    warning: Option<String>,
 }
 
 pub fn default_roots() -> Vec<PathBuf> {
@@ -55,7 +50,7 @@ pub fn default_roots() -> Vec<PathBuf> {
     v
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -91,20 +86,18 @@ fn words(name: &str) -> Vec<String> {
 }
 
 /// Base match tier of `query` against `name`; None when it does not match.
-fn base_score(query: &str, name: &str) -> Option<f64> {
-    let q = query.to_lowercase();
-    let n = name.to_lowercase();
+/// `q` is already lowercase; `n` and `ws` are the app's prepared lowercase name and words.
+fn base_score(q: &str, n: &str, ws: &[String]) -> Option<f64> {
     if q.is_empty() {
         return None;
     }
     if n == q {
         return Some(1000.0);
     }
-    if n.starts_with(&q) {
+    if n.starts_with(q) {
         return Some(900.0);
     }
     // Each query token is a prefix of a later word, in order ("act mon" -> Activity Monitor).
-    let ws = words(name);
     let toks: Vec<&str> = q.split_whitespace().collect();
     let mut wi = 0;
     let mut all = !toks.is_empty();
@@ -120,7 +113,7 @@ fn base_score(query: &str, name: &str) -> Option<f64> {
     if all {
         return Some(800.0 - ws.len() as f64);
     }
-    if q.len() > 1 && n.contains(&q) {
+    if q.len() > 1 && n.contains(q) {
         return Some(600.0);
     }
     // Plain subsequence, rewarding matches at word starts.
@@ -143,33 +136,35 @@ fn base_score(query: &str, name: &str) -> Option<f64> {
 }
 
 impl Engine {
+    /// `store` is the learned.bin path. A sibling learned.json is migrated once; an unreadable
+    /// file is set aside and described by `warning()`.
     pub fn new(store: Option<PathBuf>) -> Self {
-        let learned = store
-            .as_ref()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        Engine { apps: Vec::new(), learned, store }
+        let (learned, warning) = match &store {
+            Some(p) => store::load(p),
+            None => (Learned::default(), None),
+        };
+        Engine { apps: Vec::new(), learned, writer: store.map(Writer::new), warning }
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
     }
 
     pub fn set_apps(&mut self, apps: Vec<AppItem>) {
-        self.apps = apps;
+        self.apps = apps
+            .into_iter()
+            .map(|item| Prepared { lower: item.name.to_lowercase(), words: words(&item.name), item })
+            .collect();
     }
 
     pub fn app_count(&self) -> usize {
         self.apps.len()
     }
 
-    fn save(&self) {
-        let Some(p) = &self.store else { return };
-        if let Some(dir) = p.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        if let Ok(s) = serde_json::to_string(&self.learned) {
-            let tmp = p.with_extension("tmp");
-            if fs::write(&tmp, s).is_ok() {
-                let _ = fs::rename(&tmp, p);
-            }
+    fn save(&mut self) {
+        self.learned.evict();
+        if let Some(w) = &self.writer {
+            w.submit(Some(self.learned.encode()));
         }
     }
 
@@ -177,18 +172,19 @@ impl Engine {
         let q = query.trim().to_lowercase();
         let t = now();
         let mut hits: Vec<Hit> = Vec::new();
-        for a in &self.apps {
+        for p in &self.apps {
+            let a = &p.item;
             let mut score;
             let mut reason = "match";
             if self.learned.aliases.get(&q).map_or(false, |p| *p == a.path) {
                 score = 100_000.0;
                 reason = "alias";
             } else if let Some(c) = self.learned.abbrev.get(&q).and_then(|m| m.get(&a.path)) {
-                score = 10_000.0 + *c as f64;
+                score = 10_000.0 + c.count as f64;
                 reason = "learned";
             } else if q.is_empty() {
                 score = 0.0;
-            } else if let Some(s) = base_score(&q, &a.name) {
+            } else if let Some(s) = base_score(&q, &p.lower, &p.words) {
                 score = s;
             } else {
                 continue;
@@ -215,7 +211,9 @@ impl Engine {
     pub fn learn(&mut self, query: &str, path: &str) {
         let q = query.trim().to_lowercase();
         if !q.is_empty() {
-            *self.learned.abbrev.entry(q).or_default().entry(path.to_string()).or_insert(0) += 1;
+            let pair: &mut Pair = self.learned.abbrev.entry(q).or_default().entry(path.to_string()).or_default();
+            pair.count += 1;
+            pair.day = store::today();
         }
         let u = self.learned.usage.entry(path.to_string()).or_default();
         u.count += 1;
@@ -233,8 +231,8 @@ impl Engine {
 
     pub fn forget(&mut self) {
         self.learned = Learned::default();
-        if let Some(p) = &self.store {
-            let _ = fs::remove_file(p);
+        if let Some(w) = &self.writer {
+            w.submit(None);
         }
     }
 }

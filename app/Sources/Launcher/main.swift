@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Launcher").path
-        core = Core(storePath: dir + "/learned.json")
+        core = Core(storePath: dir + "/learned.bin")
         themes = ThemeStore(dataDir: dir)
         super.init()
     }
@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         let t = themes.load(themes.choice)
         panel = PanelController(core: core, theme: t.theme)
-        panel.themeWarning = t.warning
+        panel.themeWarning = core.warningLine(theme: t.warning)
         hotkeyOK = registerHotkey { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
         settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK)
 
@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let i = args.firstIndex(of: "--theme"), args.count > i + 1 {
                 let r = themes.load(args[i + 1])
                 panel.apply(r.theme)
-                panel.themeWarning = r.warning
+                panel.themeWarning = core.warningLine(theme: r.warning)
             }
             let shots: [(String, String, Int, Int, String)] = [("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
             for (name, q, f, a, al) in shots {

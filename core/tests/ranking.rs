@@ -15,7 +15,7 @@ fn top(e: &Engine, q: &str) -> String {
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("launcher-test-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    d.join("learned.json")
+    d.join("learned.bin")
 }
 
 #[test]
