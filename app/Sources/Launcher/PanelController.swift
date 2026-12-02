@@ -230,6 +230,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         refresh()
     }
 
+    /// Types a query through the real asynchronous path (core rows now, plugin rows when they arrive); used by --async-proof.
+    func debugTypeAsync(_ query: String) {
+        field.stringValue = query
+        update(query: query)
+    }
+
+    var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name } }
+
     func snapshot(to path: String) {
         guard let v = panel.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
         v.cacheDisplay(in: v.bounds, to: rep)

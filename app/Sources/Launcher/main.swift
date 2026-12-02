@@ -50,6 +50,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await runMeasure(panel: panel)
                 exit(0)
             }
+        } else if let i = args.firstIndex(of: "--async-proof"), args.count > i + 1 {
+            let dir = args[i + 1]
+            Task { @MainActor in
+                let t0 = DispatchTime.now().uptimeNanoseconds
+                func ms() -> String { String(format: "%.1f ms", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6) }
+                panel.show()
+                panel.debugTypeAsync("saf")
+                print("A right after typing saf (\(ms())): \(panel.debugRows)")
+                panel.snapshot(to: "\(dir)/A-core-first.png")
+                try? await Task.sleep(for: .milliseconds(400))
+                print("B plugin answer arrived (\(ms())): \(panel.debugRows)")
+                panel.snapshot(to: "\(dir)/B-plugin-arrived.png")
+                panel.debugTypeAsync("saf")
+                panel.debugTypeAsync("12*3")
+                try? await Task.sleep(for: .milliseconds(400))
+                print("C saf then 12*3 at once (\(ms())): \(panel.debugRows)")
+                panel.snapshot(to: "\(dir)/C-stale-dropped.png")
+                panel.hide()
+                exit(0)
+            }
         } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             let dir = args[i + 1]
             if let i = args.firstIndex(of: "--theme"), args.count > i + 1 {
