@@ -1,5 +1,5 @@
 // Intent: LAUN-5 spec, piece 2 - TOML themes with colours, font, size, corners and transparency;
-// three built-ins (Escuro, Claro, Retrô); an invalid theme falls back to the default with a warning.
+// three built-ins (Dark, Light, Retro); an invalid theme falls back to the default with a warning.
 use launcher_core::theme::{list, resolve};
 use std::fs;
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ fn dir(name: &str) -> PathBuf {
 #[test]
 fn three_builtins_are_listed_in_order() {
     let names: Vec<String> = list(None).into_iter().map(|t| t.name).collect();
-    assert_eq!(names, ["Escuro", "Claro", "Retrô"]);
+    assert_eq!(names, ["Dark", "Light", "Retro"]);
 }
 
 #[test]
@@ -30,10 +30,10 @@ fn retro_theme_values_come_from_its_file() {
 fn user_file_adds_a_theme_and_overrides_a_builtin() {
     let d = dir("user");
     let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/themes/light.toml")).unwrap();
-    fs::write(d.join("mine.toml"), src.replace("Claro", "Meu").replace("opacity = 0.9", "opacity = 0.5")).unwrap();
+    fs::write(d.join("mine.toml"), src.replace("Light", "Mine").replace("opacity = 0.9", "opacity = 0.5")).unwrap();
     let r = resolve("mine", Some(&d));
-    assert_eq!((r.theme.name.as_str(), r.theme.opacity, r.warning.is_none()), ("Meu", 0.5, true));
-    assert!(list(Some(&d)).iter().any(|t| t.id == "mine" && t.name == "Meu"));
+    assert_eq!((r.theme.name.as_str(), r.theme.opacity, r.warning.is_none()), ("Mine", 0.5, true));
+    assert!(list(Some(&d)).iter().any(|t| t.id == "mine" && t.name == "Mine"));
 }
 
 #[test]

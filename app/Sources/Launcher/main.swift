@@ -30,10 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
         let menu = NSMenu()
-        menu.addItem(withTitle: L("Mostrar Launcher", "Show Launcher"), action: #selector(showPanel), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L("Ajustes…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Show Launcher", action: #selector(showPanel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: L("Sair", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
         // Apps installed or removed show up within the 0.5 s FSEvents latency plus a rescan.

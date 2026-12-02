@@ -27,7 +27,3 @@ final class Core: @unchecked Sendable {
     func forget() { lc_forget(handle) }
     @discardableResult func rescan() -> Int { Int(lc_rescan(handle)) }
 }
-
-func L(_ pt: String, _ en: String) -> String {
-    (Locale.preferredLanguages.first ?? "en").hasPrefix("pt") ? pt : en
-}

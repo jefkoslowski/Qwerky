@@ -1,6 +1,6 @@
 import AppKit
 
-/// Painéis (Quicksilver-style) launcher: subject, action and target panes, dark theme.
+/// Panes (Quicksilver-style) launcher: subject, action and target panes, dark theme.
 @MainActor
 final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let core: Core
@@ -13,7 +13,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var sel = 0
     private var focus = 0
     private var actionIdx = 0
-    private let actions = [L("Abrir", "Open"), L("Mostrar no Finder", "Show in Finder"), L("Definir apelido…", "Set alias…")]
+    private let actions = ["Open", "Show in Finder", "Set alias…"]
     private var iconCache: [String: NSImage] = [:]
     private let bg = NSView()
     private(set) var theme: Theme
@@ -26,7 +26,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     init(core: Core, theme: Theme) {
         self.core = core
         self.theme = theme
-        panes = [PaneView(caption: L("SUJEITO", "SUBJECT")), PaneView(caption: L("AÇÃO", "ACTION")), PaneView(caption: L("ALVO", "TARGET"))]
+        panes = [PaneView(caption: "SUBJECT"), PaneView(caption: "ACTION"), PaneView(caption: "TARGET")]
         let w = Self.paneW * 3 + Self.gap * 2 + 40
         panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: 330), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
@@ -53,8 +53,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             f.alignment = .center
             f.delegate = self
         }
-        field.placeholderString = L("Digite…", "Type…")
-        aliasField.placeholderString = L("apelido", "alias")
+        field.placeholderString = "Type…"
+        aliasField.placeholderString = "alias"
 
         let row = NSStackView(views: panes)
         row.spacing = Self.gap
@@ -159,7 +159,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             for (i, a) in actions.enumerated() { listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: a, badge: nil, selected: i == actionIdx)) }
         } else {
             for (i, h) in results.enumerated() {
-                let badge = h.reason == "match" ? nil : (h.reason == "alias" ? L("apelido", "alias") : L("aprendido", "learned"))
+                let badge = h.reason == "match" ? nil : (h.reason == "alias" ? "alias" : "learned")
                 listStack.addArrangedSubview(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge, selected: i == sel))
             }
         }
