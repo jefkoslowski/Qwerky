@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Rust core, then the Swift app, and assembles build/Launcher.app (ad-hoc signed; Apple signing is a later piece).
+# Builds the Rust core, then the Swift app, and assembles build/Launcher.app (ad-hoc signed; scripts/release.sh does the Apple signing).
 set -eu
 cd "$(dirname "$0")/.."
 (cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)

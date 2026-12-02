@@ -3,6 +3,7 @@
 Keyboard app launcher for macOS. Rust core (index, ranking, local learning) and a Swift/AppKit interface with the "Panes" (subject, action, target) layout in a dark theme.
 
 - Build: `scripts/build.sh` (Cargo for the core, SwiftPM for the app) produces `build/Launcher.app`, ad-hoc signed.
+- Release: `scripts/release.sh` re-signs with the hardened runtime and no entitlements (so no JIT or other exceptions) and packs `build/Launcher.dmg`; with no arguments it is a dry run using an ad-hoc signature. `scripts/release.sh --notarize` needs `LAUNCHER_SIGN_IDENTITY` (a Developer ID Application identity) and `LAUNCHER_NOTARY_PROFILE` (a `xcrun notarytool store-credentials` profile); it signs, submits the DMG to Apple, waits, staples the ticket and runs `spctl`.
 - Test: `scripts/test.sh` (ordering and learning against the real apps installed on the Mac).
 - Meter: `build/Launcher.app/Contents/MacOS/Launcher --measure`.
 - Shortcut: ⌘ Space. Turn off Spotlight's own shortcut first; Launcher never changes Spotlight's settings.
