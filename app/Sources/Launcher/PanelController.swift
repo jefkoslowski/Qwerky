@@ -164,7 +164,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
         }
         let rows = listStack.arrangedSubviews.count
-        let h: CGFloat = 18 + 150 + 12 + CGFloat(rows) * 30 + 16 + (themeWarning != nil && focus != 1 ? 30 : 0)
+        let h: CGFloat = 18 + 150 + 12 + CGFloat(rows) * 30 + 16
         var f = panel.frame
         let top = f.maxY
         f.size.height = max(h, 190)
