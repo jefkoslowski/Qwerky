@@ -6,7 +6,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let core: Core
     private let plugins: Plugins
     private let pluginQueue = DispatchQueue(label: "launcher.plugins")
-    /// Bumped on every keystroke so a late plugin answer for an older query is dropped.
+    /// Changes with each query and each show; a late plugin answer for an older number keeps its warnings but its rows are dropped.
     private var generation = 0
     /// Newest query number, readable from the plugin queue so superseded searches skip themselves.
     private let latest = LatestGeneration()
