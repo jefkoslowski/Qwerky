@@ -69,3 +69,15 @@ fn scan_finds_app_in_user_applications() {
     let names: Vec<String> = scan(&default_roots()).into_iter().map(|a| a.name).collect();
     assert!(names.contains(&"Claude Code URL Handler".to_string()));
 }
+
+// Intent: LAUN-21 - typing "finder" finds Finder, which lives only in /System/Library/CoreServices.
+#[test]
+fn finder_puts_finder_first() {
+    assert_eq!(top(&engine(None), "finder"), "Finder");
+}
+
+// Intent: LAUN-21 - the CoreServices/Applications utilities (Keychain Access, Archive Utility) are launchable.
+#[test]
+fn keychain_puts_keychain_access_first() {
+    assert_eq!(top(&engine(None), "keychain"), "Keychain Access");
+}

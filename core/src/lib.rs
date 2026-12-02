@@ -41,7 +41,7 @@ pub struct Engine {
 }
 
 pub fn default_roots() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]
+    let mut v: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices/Applications", "/System/Library/CoreServices/Finder.app"]
         .iter()
         .map(PathBuf::from)
         .collect();
@@ -56,9 +56,16 @@ pub(crate) fn now() -> u64 {
 }
 
 /// Lists `.app` bundles in each root, plus one level of plain subfolders (vendor folders).
+/// A root that is itself an `.app` bundle is listed directly (Finder is the only app in CoreServices worth showing).
 pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
     let mut out: Vec<AppItem> = Vec::new();
     for root in roots {
+        if let Some(stem) = root.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".app")) {
+            if root.is_dir() {
+                out.push(AppItem { name: stem.to_string(), path: root.to_string_lossy().to_string() });
+            }
+            continue;
+        }
         let Ok(rd) = fs::read_dir(root) else { continue };
         for e in rd.flatten() {
             let p = e.path();
