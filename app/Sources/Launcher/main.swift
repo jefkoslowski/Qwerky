@@ -1,0 +1,71 @@
+import AppKit
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let core: Core
+    var panel: PanelController!
+    var settings: SettingsController!
+    var item: NSStatusItem!
+    var watcher: AppWatcher?
+    var hotkeyOK = false
+    let args = CommandLine.arguments
+
+    override init() {
+        let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Launcher").path
+        core = Core(storePath: dir + "/learned.json")
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        panel = PanelController(core: core)
+        hotkeyOK = registerHotkey { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
+        settings = SettingsController(core: core, hotkeyOK: hotkeyOK)
+
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
+        let menu = NSMenu()
+        menu.addItem(withTitle: L("Mostrar Launcher", "Show Launcher"), action: #selector(showPanel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L("Ajustes…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: L("Sair", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+
+        // Apps installed or removed show up within the 0.5 s FSEvents latency plus a rescan.
+        let core = self.core
+        watcher = AppWatcher(roots: ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"]) { [weak self] in
+            core.rescan()
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload() } }
+        }
+
+        if args.contains("--measure") {
+            Task { @MainActor in
+                await runMeasure(panel: panel)
+                exit(0)
+            }
+        } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
+            let dir = args[i + 1]
+            let shots: [(String, String, Int, Int, String)] = [("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
+            for (name, q, f, a, al) in shots {
+                panel.debugState(query: q, focus: f, action: a, alias: al)
+                panel.snapshot(to: "\(dir)/\(name).png")
+            }
+            // Learn "sfi" -> Safari as a real choice would, then show it.
+            if let safari = core.search("saf").first { core.learn("sfi", path: safari.path) }
+            panel.debugState(query: "sfi")
+            panel.snapshot(to: "\(dir)/5-learned.png")
+            exit(0)
+        } else if args.contains("--show") {
+            panel.show()
+        }
+    }
+
+    @objc func showPanel() { panel.show() }
+    @objc func showSettings() { settings.show() }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()

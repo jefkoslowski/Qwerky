@@ -1,0 +1,4 @@
+module CCore {
+    header "launcher_core.h"
+    export *
+}

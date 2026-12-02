@@ -1,0 +1,71 @@
+// Intent: LAUN-5 spec, piece 1 - ordering and learning with real app names on this Mac.
+use launcher_core::{default_roots, scan, Engine};
+use std::path::PathBuf;
+
+fn engine(store: Option<PathBuf>) -> Engine {
+    let mut e = Engine::new(store);
+    e.set_apps(scan(&default_roots()));
+    e
+}
+
+fn top(e: &Engine, q: &str) -> String {
+    e.search(q, 5).first().map(|h| h.name.clone()).unwrap_or_default()
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("launcher-test-{}-{}", name, std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d.join("learned.json")
+}
+
+#[test]
+fn saf_puts_safari_first() {
+    assert_eq!(top(&engine(None), "saf"), "Safari");
+}
+
+#[test]
+fn act_mon_puts_activity_monitor_first() {
+    assert_eq!(top(&engine(None), "act mon"), "Activity Monitor");
+}
+
+#[test]
+fn chr_puts_chrome_before_claude_code_url_handler() {
+    let e = engine(None);
+    let names: Vec<String> = e.search("chr", 20).into_iter().map(|h| h.name).collect();
+    let chrome = names.iter().position(|n| n == "Google Chrome").expect("chrome listed");
+    if let Some(h) = names.iter().position(|n| n == "Claude Code URL Handler") {
+        assert!(chrome < h, "{names:?}");
+    }
+    assert_eq!(names[0], "Google Chrome");
+}
+
+#[test]
+fn choosing_safari_for_sfi_makes_sfi_return_safari_first_after_restart() {
+    let store = tmp("learn");
+    let mut e = engine(Some(store.clone()));
+    let safari = e.search("saf", 1)[0].path.clone();
+    e.learn("sfi", &safari);
+    drop(e);
+    let e2 = engine(Some(store));
+    let hits = e2.search("sfi", 3);
+    assert_eq!(hits[0].name, "Safari");
+    assert_eq!(hits[0].reason, "learned");
+}
+
+#[test]
+fn alias_ranks_above_everything_and_forget_clears_it() {
+    let store = tmp("alias");
+    let mut e = engine(Some(store.clone()));
+    let calc = e.search("calculator", 1)[0].path.clone();
+    e.set_alias("saf", &calc);
+    assert_eq!(top(&e, "saf"), "Calculator");
+    e.forget();
+    assert_eq!(top(&e, "saf"), "Safari");
+    assert!(!store.exists());
+}
+
+#[test]
+fn scan_finds_app_in_user_applications() {
+    let names: Vec<String> = scan(&default_roots()).into_iter().map(|a| a.name).collect();
+    assert!(names.contains(&"Claude Code URL Handler".to_string()));
+}

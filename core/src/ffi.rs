@@ -1,0 +1,80 @@
+//! C interface used by the Swift app. Every returned string must be released with `lc_free`.
+
+use crate::{default_roots, scan, Engine};
+use std::ffi::{c_char, CStr, CString};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+pub struct Handle(Mutex<Engine>);
+
+fn s(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
+/// `store_path` may be null for an engine that does not persist.
+#[no_mangle]
+pub extern "C" fn lc_new(store_path: *const c_char) -> *mut Handle {
+    let store = if store_path.is_null() { None } else { Some(PathBuf::from(s(store_path))) };
+    let mut e = Engine::new(store);
+    e.set_apps(scan(&default_roots()));
+    Box::into_raw(Box::new(Handle(Mutex::new(e))))
+}
+
+#[no_mangle]
+pub extern "C" fn lc_free_handle(h: *mut Handle) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+/// Rescans the app folders; returns the number of apps found.
+#[no_mangle]
+pub extern "C" fn lc_rescan(h: *mut Handle) -> usize {
+    let apps = scan(&default_roots());
+    let n = apps.len();
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().set_apps(apps);
+    }
+    n
+}
+
+/// JSON array of hits: [{name, path, score, reason}].
+#[no_mangle]
+pub extern "C" fn lc_search(h: *mut Handle, query: *const c_char, limit: usize) -> *mut c_char {
+    let out = match unsafe { h.as_ref() } {
+        Some(h) => serde_json::to_string(&h.0.lock().unwrap().search(&s(query), limit)).unwrap_or_else(|_| "[]".into()),
+        None => "[]".into(),
+    };
+    CString::new(out).unwrap().into_raw()
+}
+
+#[no_mangle]
+pub extern "C" fn lc_learn(h: *mut Handle, query: *const c_char, path: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().learn(&s(query), &s(path));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_set_alias(h: *mut Handle, alias: *const c_char, path: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().set_alias(&s(alias), &s(path));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_forget(h: *mut Handle) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().forget();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_free(p: *mut c_char) {
+    if !p.is_null() {
+        drop(unsafe { CString::from_raw(p) });
+    }
+}

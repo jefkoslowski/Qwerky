@@ -1,0 +1,13 @@
+#pragma once
+#include <stddef.h>
+
+typedef struct Handle Handle;
+
+Handle *lc_new(const char *store_path);
+void lc_free_handle(Handle *h);
+size_t lc_rescan(Handle *h);
+char *lc_search(Handle *h, const char *query, size_t limit);
+void lc_learn(Handle *h, const char *query, const char *path);
+void lc_set_alias(Handle *h, const char *alias, const char *path);
+void lc_forget(Handle *h);
+void lc_free(char *p);
