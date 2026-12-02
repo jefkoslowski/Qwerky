@@ -1,0 +1,13 @@
+name = "Claro"
+font_family = "system"
+font_size = 13.0
+corner_radius = 18.0
+opacity = 0.9
+
+[colors]
+background = "#F5F5F7"
+pane = "#0000000D"
+text = "#1D1D1F"
+secondary = "#6E6E73"
+accent = "#0071E3"
+border = "#0000001F"

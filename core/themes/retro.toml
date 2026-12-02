@@ -1,0 +1,13 @@
+name = "Retrô"
+font_family = "Menlo"
+font_size = 13.0
+corner_radius = 2.0
+opacity = 1.0
+
+[colors]
+background = "#0B1A0B"
+pane = "#33FF3314"
+text = "#33FF33"
+secondary = "#1FA01F"
+accent = "#FFB000"
+border = "#33FF3366"

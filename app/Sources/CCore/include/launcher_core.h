@@ -11,3 +11,5 @@ void lc_learn(Handle *h, const char *query, const char *path);
 void lc_set_alias(Handle *h, const char *alias, const char *path);
 void lc_forget(Handle *h);
 void lc_free(char *p);
+char *lc_theme_resolve(const char *id, const char *user_dir);
+char *lc_theme_list(const char *user_dir);

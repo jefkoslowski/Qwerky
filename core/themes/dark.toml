@@ -1,0 +1,13 @@
+name = "Escuro"
+font_family = "system"
+font_size = 13.0
+corner_radius = 18.0
+opacity = 0.85
+
+[colors]
+background = "#1E1E22"
+pane = "#FFFFFF0D"
+text = "#FFFFFF"
+secondary = "#9A9AA2"
+accent = "#0A84FF"
+border = "#FFFFFF1F"

@@ -1,6 +1,7 @@
 //! Launcher core: app index, ranking and local learning. No network code lives here.
 
 pub mod ffi;
+pub mod theme;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

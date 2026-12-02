@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let core: Core
+    let themes: ThemeStore
     var panel: PanelController!
     var settings: SettingsController!
     var item: NSStatusItem!
@@ -14,14 +15,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Launcher").path
         core = Core(storePath: dir + "/learned.json")
+        themes = ThemeStore(dataDir: dir)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        panel = PanelController(core: core)
+        let t = themes.load(themes.choice)
+        panel = PanelController(core: core, theme: t.theme)
+        panel.themeWarning = t.warning
         hotkeyOK = registerHotkey { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
-        settings = SettingsController(core: core, hotkeyOK: hotkeyOK)
+        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK)
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
@@ -46,6 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             let dir = args[i + 1]
+            if let i = args.firstIndex(of: "--theme"), args.count > i + 1 {
+                let r = themes.load(args[i + 1])
+                panel.apply(r.theme)
+                panel.themeWarning = r.warning
+            }
             let shots: [(String, String, Int, Int, String)] = [("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
             for (name, q, f, a, al) in shots {
                 panel.debugState(query: q, focus: f, action: a, alias: al)

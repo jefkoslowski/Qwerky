@@ -15,12 +15,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var actionIdx = 0
     private let actions = [L("Abrir", "Open"), L("Mostrar no Finder", "Show in Finder"), L("Definir apelido…", "Set alias…")]
     private var iconCache: [String: NSImage] = [:]
+    private let bg = NSView()
+    private(set) var theme: Theme
+    /// Shown under the panes when the chosen theme was unusable.
+    var themeWarning: String? { didSet { refresh() } }
 
     private static let paneW: CGFloat = 140
     private static let gap: CGFloat = 16
 
-    init(core: Core) {
+    init(core: Core, theme: Theme) {
         self.core = core
+        self.theme = theme
         panes = [PaneView(caption: L("SUJEITO", "SUBJECT")), PaneView(caption: L("AÇÃO", "ACTION")), PaneView(caption: L("ALVO", "TARGET"))]
         let w = Self.paneW * 3 + Self.gap * 2 + 40
         panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: 330), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -31,16 +36,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.delegate = self
         panel.hidesOnDeactivate = false
 
-        let fx = NSVisualEffectView(frame: panel.contentView!.bounds)
+        let fx = bg
+        fx.frame = panel.contentView!.bounds
         fx.autoresizingMask = [.width, .height]
-        fx.material = .hudWindow
-        fx.state = .active
         fx.wantsLayer = true
-        fx.layer?.cornerRadius = 18
         fx.layer?.masksToBounds = true
         panel.contentView = fx
 
@@ -49,8 +51,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             f.drawsBackground = false
             f.focusRingType = .none
             f.alignment = .center
-            f.font = .systemFont(ofSize: 15, weight: .medium)
-            f.textColor = .white
             f.delegate = self
         }
         field.placeholderString = L("Digite…", "Type…")
@@ -75,6 +75,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             listStack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 20),
             listStack.trailingAnchor.constraint(equalTo: fx.trailingAnchor, constant: -20),
         ])
+        apply(theme)
+    }
+
+    /// Restyles the open or hidden panel at once; rows are rebuilt by `refresh`.
+    func apply(_ t: Theme) {
+        theme = t
+        panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
+        bg.layer?.backgroundColor = t.background.cgColor
+        bg.layer?.cornerRadius = CGFloat(t.corner_radius)
+        for f in [field, aliasField] {
+            f.font = t.font(2, weight: .medium)
+            f.textColor = t.text
+        }
+        for p in panes { p.apply(t) }
         refresh()
     }
 
@@ -133,17 +147,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panes[2].dimmed = !aliasMode
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if let w = themeWarning, focus != 1 {
+            let l = NSTextField(wrappingLabelWithString: w)
+            l.font = theme.font(-2)
+            l.textColor = theme.accent
+            l.preferredMaxLayoutWidth = 380
+            listStack.addArrangedSubview(l)
+        }
         // The result list drops under the active pane; with the action pane focused it lists actions.
         if focus == 1 {
-            for (i, a) in actions.enumerated() { listStack.addArrangedSubview(RowView(icon: nil, title: a, badge: nil, selected: i == actionIdx)) }
+            for (i, a) in actions.enumerated() { listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: a, badge: nil, selected: i == actionIdx)) }
         } else {
             for (i, h) in results.enumerated() {
                 let badge = h.reason == "match" ? nil : (h.reason == "alias" ? L("apelido", "alias") : L("aprendido", "learned"))
-                listStack.addArrangedSubview(RowView(icon: icon(h.path), title: h.name, badge: badge, selected: i == sel))
+                listStack.addArrangedSubview(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge, selected: i == sel))
             }
         }
         let rows = listStack.arrangedSubviews.count
-        let h: CGFloat = 18 + 150 + 12 + CGFloat(rows) * 30 + 16
+        let h: CGFloat = 18 + 150 + 12 + CGFloat(rows) * 30 + 16 + (themeWarning != nil && focus != 1 ? 30 : 0)
         var f = panel.frame
         let top = f.maxY
         f.size.height = max(h, 190)
@@ -238,24 +259,18 @@ final class PaneView: NSView {
     private let fieldHolder = NSView()
     private var field: NSTextField?
 
-    var active = false { didSet { layer?.borderColor = (active ? NSColor.controlAccentColor : NSColor.white.withAlphaComponent(0.12)).cgColor } }
+    private var theme: Theme?
+    var active = false { didSet { layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
     var dimmed = false { didSet { alphaValue = dimmed ? 0.45 : 1 } }
 
     init(caption: String) {
         captionLabel = NSTextField(labelWithString: caption)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
         layer?.borderWidth = 1.5
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.05).cgColor
-        captionLabel.font = .systemFont(ofSize: 9, weight: .semibold)
-        captionLabel.textColor = .secondaryLabelColor
-        nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        nameLabel.textColor = .white
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.contentTintColor = .secondaryLabelColor
         for v in [captionLabel, fieldHolder, iconView, nameLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
@@ -280,6 +295,18 @@ final class PaneView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func apply(_ t: Theme) {
+        theme = t
+        layer?.cornerRadius = min(CGFloat(t.corner_radius), 12)
+        layer?.backgroundColor = t.pane.cgColor
+        captionLabel.font = t.font(-4, weight: .semibold)
+        captionLabel.textColor = t.secondary
+        nameLabel.font = t.font(-1, weight: .medium)
+        nameLabel.textColor = t.text
+        iconView.contentTintColor = t.secondary
+        layer?.borderColor = (active ? t.accent : t.border).cgColor
+    }
+
     func setField(_ f: NSTextField) {
         field = f
         f.translatesAutoresizingMaskIntoConstraints = false
@@ -300,22 +327,22 @@ final class PaneView: NSView {
 
 @MainActor
 final class RowView: NSView {
-    init(icon: NSImage?, title: String, badge: String?, selected: Bool) {
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?, selected: Bool) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 7
-        if selected { layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.55).cgColor }
+        layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)
+        if selected { layer?.backgroundColor = theme.accent.withAlphaComponent(0.55).cgColor }
         let img = NSImageView(image: icon ?? NSImage())
         img.widthAnchor.constraint(equalToConstant: 22).isActive = true
         img.heightAnchor.constraint(equalToConstant: 22).isActive = true
         let t = NSTextField(labelWithString: title)
-        t.font = .systemFont(ofSize: 13)
-        t.textColor = .white
+        t.font = theme.font()
+        t.textColor = theme.text
         var views: [NSView] = icon == nil ? [t] : [img, t]
         if let badge {
             let b = NSTextField(labelWithString: badge)
-            b.font = .systemFont(ofSize: 10, weight: .medium)
-            b.textColor = .secondaryLabelColor
+            b.font = theme.font(-3, weight: .medium)
+            b.textColor = theme.secondary
             views.append(b)
         }
         let s = NSStackView(views: views)

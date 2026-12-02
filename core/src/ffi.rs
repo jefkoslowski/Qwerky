@@ -78,3 +78,19 @@ pub extern "C" fn lc_free(p: *mut c_char) {
         drop(unsafe { CString::from_raw(p) });
     }
 }
+
+/// JSON `{id, theme, warning}` for theme `id`; `user_dir` may be null. Falls back to the default theme with a warning.
+#[no_mangle]
+pub extern "C" fn lc_theme_resolve(id: *const c_char, user_dir: *const c_char) -> *mut c_char {
+    let dir = if user_dir.is_null() { None } else { Some(PathBuf::from(s(user_dir))) };
+    let out = serde_json::to_string(&crate::theme::resolve(&s(id), dir.as_deref())).unwrap_or_default();
+    CString::new(out).unwrap().into_raw()
+}
+
+/// JSON array of `{id, name}`: built-in themes, then files in `user_dir`.
+#[no_mangle]
+pub extern "C" fn lc_theme_list(user_dir: *const c_char) -> *mut c_char {
+    let dir = if user_dir.is_null() { None } else { Some(PathBuf::from(s(user_dir))) };
+    let out = serde_json::to_string(&crate::theme::list(dir.as_deref())).unwrap_or_else(|_| "[]".into());
+    CString::new(out).unwrap().into_raw()
+}
