@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let core: Core
+    let plugins: Plugins
     let themes: ThemeStore
     var panel: PanelController!
     var settings: SettingsController!
@@ -15,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Launcher").path
         core = Core(storePath: dir + "/learned.bin")
+        plugins = Plugins(userDir: dir + "/plugins")
         themes = ThemeStore(dataDir: dir)
         super.init()
     }
@@ -22,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let t = themes.load(themes.choice)
-        panel = PanelController(core: core, theme: t.theme)
+        panel = PanelController(core: core, plugins: plugins, theme: t.theme)
         panel.themeWarning = core.warningLine(theme: t.warning)
         hotkeyOK = registerHotkey { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
         settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK)
@@ -64,6 +66,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let safari = core.search("saf").first { core.learn("sfi", path: safari.path) }
             panel.debugState(query: "sfi")
             panel.snapshot(to: "\(dir)/5-learned.png")
+            // Plugin results, and the copy action on a private pasteboard so the real clipboard is left alone.
+            for (name, q) in [("6-calculator", "12*3"), ("7-emoji", ":heart")] {
+                panel.debugState(query: q)
+                panel.snapshot(to: "\(dir)/\(name).png")
+            }
+            let scratch = NSPasteboard(name: NSPasteboard.Name("local.launcher.snapshot"))
+            panel.pasteboard = scratch
+            for q in ["12*3", ":heart"] {
+                panel.debugState(query: q)
+                panel.run()
+                print("copied \(q) -> \(scratch.string(forType: .string) ?? "nothing")")
+            }
+            scratch.releaseGlobally()
             exit(0)
         } else if args.contains("--show") {
             panel.show()

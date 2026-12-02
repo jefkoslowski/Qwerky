@@ -101,3 +101,39 @@ pub extern "C" fn lc_theme_list(user_dir: *const c_char) -> *mut c_char {
     let out = serde_json::to_string(&crate::theme::list(dir.as_deref())).unwrap_or_else(|_| "[]".into());
     CString::new(out).unwrap().into_raw()
 }
+
+pub struct PluginHandle(Mutex<crate::plugins::PluginHost>);
+
+/// Plugin host with its own lock, so a slow plugin never holds up `lc_search`. `user_dir` may be null.
+#[no_mangle]
+pub extern "C" fn lp_new(user_dir: *const c_char) -> *mut PluginHandle {
+    let dir = if user_dir.is_null() { None } else { Some(PathBuf::from(s(user_dir))) };
+    Box::into_raw(Box::new(PluginHandle(Mutex::new(crate::plugins::PluginHost::new(dir.as_deref())))))
+}
+
+#[no_mangle]
+pub extern "C" fn lp_free_handle(h: *mut PluginHandle) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+/// JSON `{hits: [{plugin, title, subtitle, copy}], warnings: []}`; warnings are those raised by this search.
+#[no_mangle]
+pub extern "C" fn lp_search(h: *mut PluginHandle, query: *const c_char) -> *mut c_char {
+    let out = match unsafe { h.as_ref() } {
+        Some(h) => serde_json::to_string(&h.0.lock().unwrap().search(&s(query))).unwrap_or_default(),
+        None => String::new(),
+    };
+    CString::new(if out.is_empty() { "{\"hits\":[],\"warnings\":[]}".into() } else { out }).unwrap().into_raw()
+}
+
+/// JSON array of warnings from loading plugins, then from any search so far.
+#[no_mangle]
+pub extern "C" fn lp_warnings(h: *mut PluginHandle) -> *mut c_char {
+    let out = match unsafe { h.as_ref() } {
+        Some(h) => serde_json::to_string(h.0.lock().unwrap().warnings()).unwrap_or_else(|_| "[]".into()),
+        None => "[]".into(),
+    };
+    CString::new(out).unwrap().into_raw()
+}

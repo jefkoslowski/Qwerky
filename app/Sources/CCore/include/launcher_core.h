@@ -14,3 +14,10 @@ char *lc_warning(Handle *h);
 void lc_free(char *p);
 char *lc_theme_resolve(const char *id, const char *user_dir);
 char *lc_theme_list(const char *user_dir);
+
+typedef struct PluginHandle PluginHandle;
+
+PluginHandle *lp_new(const char *user_dir);
+void lp_free_handle(PluginHandle *h);
+char *lp_search(PluginHandle *h, const char *query);
+char *lp_warnings(PluginHandle *h);

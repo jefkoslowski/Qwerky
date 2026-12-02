@@ -1,6 +1,7 @@
 //! Launcher core: app index, ranking and local learning. No network code lives here.
 
 pub mod ffi;
+pub mod plugins;
 pub mod store;
 pub mod theme;
 

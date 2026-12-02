@@ -2,7 +2,7 @@
 # Builds the Rust core, then the Swift app, and assembles build/Launcher.app (ad-hoc signed; Apple signing is a later piece).
 set -eu
 cd "$(dirname "$0")/.."
-(cd core && RUSTFLAGS="-D warnings" cargo build --release)
+(cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)
 (cd app && swift build -c release)
 APP=build/Launcher.app
 rm -rf "$APP"

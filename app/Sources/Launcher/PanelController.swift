@@ -4,6 +4,13 @@ import AppKit
 @MainActor
 final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let core: Core
+    private let plugins: Plugins
+    private let pluginQueue = DispatchQueue(label: "launcher.plugins")
+    /// Bumped on every keystroke so a late plugin answer for an older query is dropped.
+    private var generation = 0
+    /// Where a plugin's copy action writes; a test can point it at a private pasteboard.
+    var pasteboard: NSPasteboard = .general
+    private var pluginWarnings: [String] = []
     let panel: LauncherPanel
     private let field = NSTextField()
     private let aliasField = NSTextField()
@@ -23,8 +30,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private static let paneW: CGFloat = 140
     private static let gap: CGFloat = 16
 
-    init(core: Core, theme: Theme) {
+    init(core: Core, plugins: Plugins, theme: Theme) {
         self.core = core
+        self.plugins = plugins
+        pluginWarnings = plugins.warnings
         self.theme = theme
         panes = [PaneView(caption: "SUBJECT"), PaneView(caption: "ACTION"), PaneView(caption: "TARGET")]
         let w = Self.paneW * 3 + Self.gap * 2 + 40
@@ -124,9 +133,31 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     // MARK: state
 
-    func update(query: String) {
+    /// Core results show at once; plugin results are appended when they arrive, never holding the list up.
+    /// `waitForPlugins` makes that arrival synchronous, for snapshots.
+    func update(query: String, waitForPlugins: Bool = false) {
+        generation += 1
+        let gen = generation
         results = query.isEmpty ? [] : core.search(query)
         sel = 0
+        refresh()
+        guard !query.isEmpty else { return }
+        if waitForPlugins {
+            append(plugins.search(query), generation: gen)
+            return
+        }
+        let plugins = self.plugins
+        pluginQueue.async { [weak self] in
+            let answer = plugins.search(query)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.append(answer, generation: gen) } }
+        }
+    }
+
+    private func append(_ answer: PluginAnswer, generation gen: Int) {
+        guard gen == generation else { return }
+        pluginWarnings.append(contentsOf: answer.warnings)
+        guard !answer.hits.isEmpty || !answer.warnings.isEmpty else { return }
+        results.append(contentsOf: answer.hits)
         refresh()
     }
 
@@ -139,26 +170,34 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func refresh() {
         let hit = results.indices.contains(sel) ? results[sel] : nil
-        panes[0].set(icon: hit.map { icon($0.path) }, text: hit?.name ?? "", showsField: true)
-        panes[1].set(icon: nil, text: actions[actionIdx], showsField: false, symbol: "bolt.fill")
-        let aliasMode = actionIdx == 2
+        let pluginHit = hit?.isPlugin == true
+        panes[0].set(icon: pluginHit ? nil : hit.map { icon($0.path) }, text: hit?.name ?? "", showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : nil)
+        panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : actions[actionIdx], showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
+        let aliasMode = actionIdx == 2 && !pluginHit
         panes[2].set(icon: nil, text: aliasMode ? "" : "—", showsField: aliasMode, symbol: aliasMode ? "character.cursor.ibeam" : nil)
         for (i, p) in panes.enumerated() { p.active = i == focus }
         panes[2].dimmed = !aliasMode
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if let w = themeWarning, focus != 1 {
-            let l = NSTextField(wrappingLabelWithString: w)
+        let warning = ([themeWarning] + pluginWarnings.suffix(3).map { Optional($0) }).compactMap { $0 }.joined(separator: "\n")
+        if !warning.isEmpty, focus != 1 {
+            let l = NSTextField(wrappingLabelWithString: warning)
             l.font = theme.font(-2)
             l.textColor = theme.accent
             l.preferredMaxLayoutWidth = 380
             listStack.addArrangedSubview(l)
         }
         // The result list drops under the active pane; with the action pane focused it lists actions.
-        if focus == 1 {
+        if focus == 1 && pluginHit {
+            listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: "Copy", badge: nil, selected: true))
+        } else if focus == 1 {
             for (i, a) in actions.enumerated() { listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: a, badge: nil, selected: i == actionIdx)) }
         } else {
             for (i, h) in results.enumerated() {
+                if h.isPlugin {
+                    listStack.addArrangedSubview(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle, selected: i == sel))
+                    continue
+                }
                 let badge = h.reason == "match" ? nil : (h.reason == "alias" ? "alias" : "learned")
                 listStack.addArrangedSubview(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge, selected: i == sel))
             }
@@ -177,7 +216,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func debugState(query: String, focus: Int = 0, action: Int = 0, alias: String = "") {
         show()
         field.stringValue = query
-        update(query: query)
+        update(query: query, waitForPlugins: true)
         actionIdx = action
         aliasField.stringValue = alias
         self.focus = focus
@@ -196,9 +235,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(n == 2 ? aliasField : field)
     }
 
-    private func run() {
+    func run() {
         guard results.indices.contains(sel) else { return }
         let hit = results[sel]
+        if hit.isPlugin {
+            guard let text = hit.copy else { return }
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            hide()
+            return
+        }
         let url = URL(fileURLWithPath: hit.path)
         switch actionIdx {
         case 2:
@@ -228,6 +274,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
+            if focus == 0 && !results.isEmpty && results[self.sel].isPlugin { return true }
             if focus == 0 && !results.isEmpty { setFocus(1) } else if focus == 1 && actionIdx == 2 { setFocus(2) }
         case #selector(NSResponder.insertBacktab(_:)):
             if focus > 0 { setFocus(focus - 1) }

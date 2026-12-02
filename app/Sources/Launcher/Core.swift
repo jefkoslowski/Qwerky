@@ -6,6 +6,47 @@ struct Hit: Decodable, Sendable {
     let path: String
     let score: Double
     let reason: String
+    /// Plugin results only: the plugin's own line under the title, and the text to copy when chosen.
+    var subtitle: String? = nil
+    var copy: String? = nil
+
+    var isPlugin: Bool { reason == "plugin" }
+}
+
+private struct PluginHit: Decodable {
+    let plugin: String
+    let title: String
+    let subtitle: String
+    let copy: String?
+}
+
+struct PluginAnswer: Sendable {
+    let hits: [Hit]
+    let warnings: [String]
+}
+
+/// Luau plugins, behind a lock of their own so a slow plugin never holds up `Core.search`.
+final class Plugins: @unchecked Sendable {
+    private let handle: OpaquePointer
+
+    init(userDir: String) {
+        handle = lp_new(userDir)!
+    }
+
+    private func json(_ p: UnsafeMutablePointer<CChar>?) -> Data {
+        guard let p else { return Data() }
+        defer { lc_free(p) }
+        return Data(String(cString: p).utf8)
+    }
+
+    func search(_ query: String) -> PluginAnswer {
+        struct Answer: Decodable { let hits: [PluginHit]; let warnings: [String] }
+        guard let a = try? JSONDecoder().decode(Answer.self, from: json(lp_search(handle, query))) else { return PluginAnswer(hits: [], warnings: []) }
+        let hits = a.hits.map { Hit(name: $0.title, path: "", score: 0, reason: "plugin", subtitle: $0.subtitle.isEmpty ? $0.plugin : "\($0.plugin) · \($0.subtitle)", copy: $0.copy) }
+        return PluginAnswer(hits: hits, warnings: a.warnings)
+    }
+
+    var warnings: [String] { (try? JSONDecoder().decode([String].self, from: json(lp_warnings(handle)))) ?? [] }
 }
 
 /// Thin wrapper over the Rust core; the core serialises access with its own lock.

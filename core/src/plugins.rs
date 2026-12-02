@@ -1,0 +1,190 @@
+//! Sandboxed Luau plugins: one VM per plugin, no network, files or processes, a time limit per call.
+//! A plugin that fails or runs too long is turned off for the session and reported as a warning.
+
+use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
+use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// Longest a plugin may take to load or answer one query.
+pub const CALL_LIMIT: Duration = Duration::from_millis(50);
+const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
+const MAX_HITS: usize = 9;
+const MAX_TEXT: usize = 10_000;
+const MAX_SCRIPT: u64 = 256 * 1024;
+
+/// Plugins shipped inside the app: (manifest, script).
+const BUILTIN: [(&str, &str, &str); 2] = [
+    ("built-in Calculator", include_str!("../plugins/calculator/plugin.toml"), include_str!("../plugins/calculator/main.luau")),
+    ("built-in Emoji", include_str!("../plugins/emoji/plugin.toml"), include_str!("../plugins/emoji/main.luau")),
+];
+
+#[derive(Deserialize)]
+struct Manifest {
+    name: String,
+    version: String,
+    #[serde(default)]
+    permissions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PluginHit {
+    pub plugin: String,
+    pub title: String,
+    pub subtitle: String,
+    /// Text to put on the clipboard when the result is chosen; only set when the plugin holds the "clipboard" permission.
+    pub copy: Option<String>,
+}
+
+#[derive(Default, Debug, Serialize)]
+pub struct PluginResults {
+    pub hits: Vec<PluginHit>,
+    /// Warnings raised by this search only.
+    pub warnings: Vec<String>,
+}
+
+struct Plugin {
+    name: String,
+    clipboard: bool,
+    lua: Lua,
+    query: Function,
+    deadline: Rc<Cell<Option<Instant>>>,
+    off: bool,
+}
+
+pub struct PluginHost {
+    plugins: Vec<Plugin>,
+    limit: Duration,
+    warnings: Vec<String>,
+}
+
+impl PluginHost {
+    /// Built-in plugins plus every `<user_dir>/<plugin>/{plugin.toml,main.luau}`.
+    pub fn new(user_dir: Option<&Path>) -> Self {
+        Self::with_limit(user_dir, CALL_LIMIT)
+    }
+
+    pub fn with_limit(user_dir: Option<&Path>, limit: Duration) -> Self {
+        let mut host = PluginHost { plugins: Vec::new(), limit, warnings: Vec::new() };
+        for (origin, manifest, script) in BUILTIN {
+            host.add(origin, manifest, script);
+        }
+        if let Some(dir) = user_dir {
+            let mut dirs: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            dirs.sort();
+            for d in dirs {
+                let origin = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let script_path = d.join("main.luau");
+                let too_big = fs::metadata(&script_path).map(|m| m.len() > MAX_SCRIPT).unwrap_or(false);
+                match (fs::read_to_string(d.join("plugin.toml")), fs::read_to_string(&script_path)) {
+                    (Ok(m), Ok(s)) if !too_big => host.add(&origin, &m, &s),
+                    _ => host.warnings.push(format!("Plugin folder {origin} skipped: needs plugin.toml and a main.luau under 256 KB")),
+                }
+            }
+        }
+        host
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    pub fn plugin_names(&self) -> Vec<&str> {
+        self.plugins.iter().filter(|p| !p.off).map(|p| p.name.as_str()).collect()
+    }
+
+    fn add(&mut self, origin: &str, manifest: &str, script: &str) {
+        match self.load(manifest, script) {
+            Ok(p) => self.plugins.push(p),
+            Err(e) => self.warnings.push(format!("Plugin {origin} skipped: {e}")),
+        }
+    }
+
+    fn load(&self, manifest: &str, script: &str) -> Result<Plugin, String> {
+        let m: Manifest = toml::from_str(manifest).map_err(|e| format!("invalid manifest ({})", e.message()))?;
+        if m.name.trim().is_empty() || m.version.trim().is_empty() {
+            return Err("manifest needs a name and a version".into());
+        }
+        if let Some(p) = m.permissions.iter().find(|p| p.as_str() != "clipboard") {
+            return Err(format!("unknown permission \"{p}\""));
+        }
+        if self.plugins.iter().any(|p| p.name == m.name) {
+            return Err(format!("another plugin is already named {}", m.name));
+        }
+        // Only the pure-computation libraries; Luau has no io or network library to begin with.
+        let lua = Lua::new_with(StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::UTF8 | StdLib::BIT, LuaOptions::default()).map_err(|e| e.to_string())?;
+        lua.set_memory_limit(MEMORY_LIMIT).map_err(|e| e.to_string())?;
+        let deadline: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let d = deadline.clone();
+        // Errors on every check once the deadline has passed, so a pcall inside the plugin cannot swallow the stop.
+        lua.set_interrupt(move |_| match d.get() {
+            Some(t) if Instant::now() > t => Err(mlua::Error::runtime("time limit exceeded")),
+            _ => Ok(VmState::Continue),
+        });
+        let g = lua.globals();
+        for k in ["require", "loadstring", "load", "dofile", "loadfile", "getfenv", "setfenv", "collectgarbage", "newproxy"] {
+            g.set(k, Value::Nil).map_err(|e| e.to_string())?;
+        }
+        lua.sandbox(true).map_err(|e| e.to_string())?;
+
+        deadline.set(Some(Instant::now() + self.limit));
+        let loaded = lua.load(script).set_name(&m.name).eval::<Table>();
+        deadline.set(None);
+        let table = loaded.map_err(|e| format!("could not load ({})", first_line(&e)))?;
+        let query: Function = table.get("query").map_err(|_| "main.luau must return a table with a query function".to_string())?;
+        Ok(Plugin { name: m.name, clipboard: m.permissions.iter().any(|p| p == "clipboard"), lua, query, deadline, off: false })
+    }
+
+    /// Asks every active plugin; a plugin that errors or exceeds the time limit is turned off.
+    pub fn search(&mut self, query: &str) -> PluginResults {
+        let mut out = PluginResults::default();
+        let limit = self.limit;
+        for p in self.plugins.iter_mut().filter(|p| !p.off) {
+            p.deadline.set(Some(Instant::now() + limit));
+            let answer = p.query.call::<Value>(query);
+            let parsed = answer.and_then(|v| collect(&p.lua, &p.name, p.clipboard, v));
+            p.deadline.set(None);
+            match parsed {
+                Ok(mut hits) => out.hits.append(&mut hits),
+                Err(e) => {
+                    p.off = true;
+                    out.warnings.push(format!("Plugin {} turned off: {}", p.name, first_line(&e)));
+                }
+            }
+        }
+        self.warnings.extend(out.warnings.iter().cloned());
+        out
+    }
+}
+
+fn first_line(e: &mlua::Error) -> String {
+    e.to_string().lines().next().unwrap_or("").to_string()
+}
+
+fn clip(s: String) -> String {
+    s.chars().take(MAX_TEXT).collect()
+}
+
+fn collect(_lua: &Lua, plugin: &str, clipboard: bool, v: Value) -> mlua::Result<Vec<PluginHit>> {
+    let Value::Table(list) = v else {
+        return Err(mlua::Error::runtime("query must return a list of results"));
+    };
+    let mut hits = Vec::new();
+    for item in list.sequence_values::<Table>().take(MAX_HITS) {
+        let item = item?;
+        let title: String = item.get("title")?;
+        let subtitle: Option<String> = item.get("subtitle")?;
+        let mut copy = None;
+        if let Some(action) = item.get::<Option<Table>>("action")? {
+            let kind: String = action.get("kind")?;
+            if kind == "copy" && clipboard {
+                copy = Some(clip(action.get::<String>("text")?));
+            }
+        }
+        hits.push(PluginHit { plugin: plugin.to_string(), title: clip(title), subtitle: clip(subtitle.unwrap_or_default()), copy });
+    }
+    Ok(hits)
+}

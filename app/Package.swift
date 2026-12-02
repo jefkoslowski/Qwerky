@@ -11,7 +11,7 @@ let package = Package(
             dependencies: ["CCore"],
             path: "Sources/Launcher",
             // The Rust core is built first by scripts/build.sh; this path is relative to the package root.
-            linkerSettings: [.unsafeFlags(["-L", "../core/target/release", "-llauncher_core"])]
+            linkerSettings: [.unsafeFlags(["-L", "../core/target/release", "-llauncher_core", "-lc++"])]
         ),
     ]
 )
