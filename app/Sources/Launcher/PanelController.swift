@@ -72,12 +72,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var leaderProblems: [String] = []
     /// Where leader.txt lives; nil leaves the tree empty.
     var leaderDir: String?
+    /// Clipboard mode reads this; nil shows an empty list.
+    var history: ClipboardHistory?
     private let emojiGrid = EmojiGrid()
     private var emojiItems: [EmojiItem] = []
     private var emojiSel = 0
     /// What the shown row is, whether or not it takes the item actions: the row a person sees chosen.
     private var shownHit: Hit? {
-        (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
+        mode != .clipboard && (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
     }
     /// The shown item when it is an app, file or folder; Text answers have their own actions.
     private var current: Hit? { shownHit.flatMap { $0.isText ? nil : $0 } }
@@ -140,7 +142,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Panel size from Settings (Compact, Regular, Large) scales the panes' width.
     private(set) var scale: CGFloat = 1
     private var paneW: CGFloat { Self.basePaneW * scale }
-    private var minW: CGFloat { Self.baseMinW * scale }
+    /// Wide enough for the whole mode tab strip.
+    private var minW: CGFloat { max(Self.baseMinW * scale, modeBar.fittingSize.width + 24) }
     private var paneWidths: [NSLayoutConstraint] = []
     /// Where the panel opens: on the screen with the pointer, or always on the main display.
     var opensOnMainDisplay = false
@@ -320,6 +323,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         coreHits = suggestions()
         pluginHits = []
         results = coreHits
+        if mode == .clipboard { loadClipboard(query: "") }
         let wasVisible = panel.isVisible
         refresh(animated: false)
         if let f = screen?.visibleFrame, !wasVisible, let r = beside {
@@ -443,6 +447,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .text: updateText(query, generation: gen, waitForPlugins: waitForPlugins); return
         case .emoji: emojiItems = EmojiCatalog.search(query); emojiSel = 0; refresh(); return
         case .leader: refresh(); return
+        case .clipboard: loadClipboard(query: query, keeping: keeping); refresh(); return
         case .search: break
         }
         if let dir = levels.last?.dir {
@@ -591,7 +596,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func refresh(animated: Bool = true) {
         let hasQuery = !field.stringValue.isEmpty
         let browsing = !levels.isEmpty
-        let leading = mode == .leader || mode == .emoji
+        let leading = mode == .leader || mode == .emoji || mode == .clipboard
         let hit = !leading && (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
         let actionVisible = hit != nil
@@ -605,6 +610,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
         switch mode {
         case .leader: panes[0].set(icon: nil, text: leaderTrail, showsField: false, symbol: "keyboard")
+        case .clipboard: panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", showsField: true, symbol: "doc.on.clipboard")
         case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
         default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : nil)
         }
@@ -692,7 +698,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 c.preferredMaxLayoutWidth = minW - 40
                 listStack.addArrangedSubview(c)
             }
-            if browsing {
+            if mode == .clipboard {
+                caption(results.isEmpty ? (hasQuery ? "Nothing found for “\(field.stringValue)”" : "Nothing copied yet. What you copy appears here.") : "↵ Paste · ⌘P Pin · ⌘⌫ Delete")
+            } else if browsing {
                 caption(trail())
             } else if let a = pendingAlias {
                 caption("Alias “\(a)” · choose what it opens")
@@ -703,7 +711,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             if mode == .text && results.isEmpty && hasQuery && pendingAnswers == 0 {
                 caption("No answer for “\(field.stringValue)”")
-            } else if results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
+            } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
                 if !browsing && pendingAlias == nil {
                     add(RowView(theme: theme, icon: nil, title: "Create alias “\(field.stringValue)”…", badge: nil), selected: true)
@@ -713,7 +721,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
             scroll = max(0, min(scroll, results.count - Self.maxRows))
             for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
-                if h.isPlugin || h.isText {
+                if h.isPlugin || h.isText || h.isClip {
                     add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
                 }
@@ -902,6 +910,46 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(m == .leader ? nil : field)
     }
 
+    /// Clipboard mode: what was copied, pinned first, narrowed to the entries holding every word typed; the row `keeping` stays chosen.
+    private func loadClipboard(query: String, keeping: String? = nil) {
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        let now = Date()
+        let list = (history?.listed ?? []).filter { e in words.allSatisfy { e.text.lowercased().contains($0) } }
+        coreHits = list.map { e in
+            let parts = (e.pinned ? ["Pinned"] : []) + [e.app].compactMap { $0 } + [ClipboardHistory.age(e.date, now: now)]
+            return Hit(name: ClipboardHistory.preview(e.text), path: e.text, score: 0, reason: "clip", subtitle: parts.joined(separator: " · "), copy: e.text)
+        }
+        pluginHits = []
+        results = coreHits
+        sel = keeping.flatMap { k in results.firstIndex { $0.path == k } } ?? 0
+        scroll = 0
+    }
+
+    /// Opens the panel on the clipboard history, as the menu bar item and ⇧⌘V do.
+    func showClipboard() {
+        show()
+        setMode(.clipboard)
+    }
+
+    private func pinClipboard() {
+        guard results.indices.contains(sel), let h = history else { return }
+        let text = results[sel].path
+        h.togglePin(text)
+        update(query: field.stringValue, keeping: text)
+    }
+
+    private func deleteClipboard() {
+        guard results.indices.contains(sel), let h = history else { return }
+        h.delete(results[sel].path)
+        update(query: field.stringValue)
+    }
+
+    private func runClipboard() {
+        guard results.indices.contains(sel), let text = results[sel].copy else { return }
+        paste(text, what: "“\(ClipboardHistory.preview(text).prefix(24))”")
+        history?.markSeen()
+    }
+
     private func loadLeader() {
         guard let dir = leaderDir else { leaderRoots = []; leaderProblems = []; return }
         (leaderRoots, leaderProblems) = Leader.load(dir: dir)
@@ -1044,6 +1092,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) { setMode(m); return true }
         if mode == .leader && flags.isSubset(of: .shift) { return leaderKey(e) }
         if mode == .emoji && flags == .command && (e.keyCode == 36 || e.keyCode == 76) { runEmoji(paste: true); return true }
+        if mode == .clipboard && flags == .command {
+            if e.keyCode == 35 { pinClipboard(); return true }
+            if e.keyCode == 51 { deleteClipboard(); return true }
+        }
         if mode == .text && flags == .command, shownHit?.isText == true {
             if e.keyCode == 36 || e.keyCode == 76 { return trigger(.paste) }
             if e.keyCode == 32 { return trigger(.upper) }
@@ -1136,6 +1188,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func run() {
         if let m = menu, m.indices.contains(menuIdx) { runMenu(m[menuIdx]); return }
         if mode == .text { runText(); return }
+        if mode == .clipboard { runClipboard(); return }
         if mode == .emoji { runEmoji(paste: false); return }
         if mode == .leader { return }
         let typed = field.stringValue
@@ -1231,6 +1284,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
+            if mode == .clipboard { return true }
             let hasQuery = (!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty
             if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
             if menu != nil { return true }

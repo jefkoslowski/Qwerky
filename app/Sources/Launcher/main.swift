@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let dataDir: String
     var prefs: Prefs
     let hotkeys = HotkeyCenter()
+    let history: ClipboardHistory
 
     override init() {
         let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
@@ -27,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prefs = Prefs.load(dir: dir)
         core = Core(storePath: dir + "/learned.bin")
         plugins = Plugins(userDir: dir + "/plugins")
+        history = ClipboardHistory(dir: dir)
         themes = ThemeStore(dataDir: dir)
         super.init()
     }
@@ -39,6 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         core.setLearning(prefs.learn)
         core.prune(days: prefs.keepDays == 0 ? nil : prefs.keepDays)
         core.setIndexRoots(prefs.indexFolders)
+        history.days = prefs.clipboardDays
+        history.ignoreManagers = prefs.ignorePasswordManagers
+        history.prune()
+        // The proofs name a mode of their own with a --flag; only a normal run watches the real clipboard.
+        if !args.contains(where: { $0.hasPrefix("--") }) { history.start() }
         let t = themes.load(themes.choice)
         // A choice saved under an old theme id moves to the theme that replaced it.
         if t.warning == nil && t.id != themes.choice { themes.setChoice(t.id) }
@@ -48,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.opensOnMainDisplay = prefs.appearOn == .main
         panel.defaultMode = prefs.defaultMode
         panel.leaderDir = dataDir
+        panel.history = history
         hotkeys.setAction { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
         hotkeyOK = hotkeys.register(prefs.hotkey)
         hotkeys.setItemAction { [weak self] i in
@@ -73,6 +81,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.isVisible = prefs.showMenuIcon
         let menu = NSMenu()
         menu.addItem(withTitle: "Show Launcher", action: #selector(showPanel), keyEquivalent: "").target = self
+        let clip = menu.addItem(withTitle: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
+        clip.target = self
+        hotkeys.setClipboardAction { [weak self] in MainActor.assumeIsolated { self?.showClipboard() } }
+        // ⇧⌘V is shown on the item only while this registration holds, so the menu never promises a shortcut another app owns.
+        if hotkeys.registerClipboard(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))) {
+            clip.keyEquivalent = "v"
+            clip.keyEquivalentModifierMask = [.command, .shift]
+        } else {
+            Log.shared.error("⇧⌘V is taken by another app, so Clipboard History has no shortcut.")
+        }
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -458,6 +476,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if env["LAUNCHER_DATA_DIR"] == nil { print("The actions proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runActionsProof(dir: dir)
+        } else if let i = args.firstIndex(of: "--clipboard-proof"), args.count > i + 1 {
+            // Clipboard history over a scratch data folder and a private pasteboard, through the panel window's key dispatch.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The clipboard proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runClipboardProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
             // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
@@ -612,6 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showPanel() { panel.show() }
+    @objc func showClipboard() { panel.showClipboard() }
     @objc func showSettings() { settings.show() }
 
     /// With a Dock icon, a click on it opens Settings.
@@ -662,6 +686,8 @@ extension AppDelegate: SettingsHost {
             panel.reload()
         }
         if old.learn != next.learn { core.setLearning(next.learn) }
+        if old.clipboardDays != next.clipboardDays { history.days = next.clipboardDays; history.prune() }
+        if old.ignorePasswordManagers != next.ignorePasswordManagers { history.ignoreManagers = next.ignorePasswordManagers }
         if old.keepDays != next.keepDays { core.prune(days: next.keepDays == 0 ? nil : next.keepDays) }
         if old.ignoreHidden != next.ignoreHidden { core.setSkipHidden(next.ignoreHidden); if readsIndex { rebuildIndex() } }
         if old.indexFolders != next.indexFolders {
@@ -728,6 +754,8 @@ extension AppDelegate: SettingsHost {
         let fm = FileManager.default
         for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
         resetSettings()
+        // Last, so no save queued by the settings reset can bring the file back.
+        history.clear()
         panel.reload()
     }
 }

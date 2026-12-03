@@ -479,18 +479,23 @@ extension SettingsController {
             group([
                 row("Everything stays on this Mac", "Launcher reads only the names of files and folders under the folders you chose, never their contents. It uses no network and sends nothing anywhere."),
             ]),
+            header("Clipboard history"),
+            group([
+                row("Keep history for", "Text you copy, from any app, is kept on this Mac only. Pinned items stay. Copies marked secret or temporary are never kept.", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: host.prefs.clipboardDays) ?? 1) { [unowned self] i in host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] } }),
+                row("Ignore password managers", "Leave out what is copied from 1Password, Bitwarden, Keychain Access and Passwords.", control: toggle(host.prefs.ignorePasswordManagers) { [unowned self] on in host.change { $0.ignorePasswordManagers = on } }),
+            ]),
             header("Permissions"),
             group([
-                row("Accessibility", "Not needed for searching or opening. Launcher does not use it yet.", control: buttons([label(AXIsProcessTrusted() ? "Allowed" : "Not allowed", color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Accessibility") }])),
+                row("Accessibility", "Not needed for searching or opening. Only Paste uses it, to send ⌘V to the app in front; without it Paste only copies.", control: buttons([label(AXIsProcessTrusted() ? "Allowed" : "Not allowed", color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Accessibility") }])),
                 row("Full Disk Access", "Needed only to search folders macOS protects, such as Mail.", control: buttons([label(hasFullDiskAccess(), color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_AllFiles") }])),
             ]),
             header("Your data"),
             group([
-                row("What is stored", "Learned abbreviations and counts, your aliases, these settings and your theme choice, in \(tilde(host.dataDir)). Nothing else.", control: button("Show what is stored") { [unowned self] in
+                row("What is stored", "Learned abbreviations and counts, your aliases, your clipboard history, these settings and your theme choice, in \(tilde(host.dataDir)). Nothing else.", control: button("Show what is stored") { [unowned self] in
                     try? FileManager.default.createDirectory(atPath: host.dataDir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: host.dataDir))
                 }),
-                row("Delete all data…", "Erases learned data, aliases, settings and the theme choice. Your plugins and theme files stay.", control: button("Delete all data…", danger: true) { [unowned self] in confirmDeleteAll() }),
+                row("Delete all data…", "Erases learned data, aliases, clipboard history, settings and the theme choice. Your plugins and theme files stay.", control: button("Delete all data…", danger: true) { [unowned self] in confirmDeleteAll() }),
             ]),
         ]
     }
@@ -498,7 +503,7 @@ extension SettingsController {
     private func confirmDeleteAll() {
         let alert = NSAlert()
         alert.messageText = "Delete all data?"
-        alert.informativeText = "This erases everything Launcher learned, your aliases and your settings, and goes back to the default theme. Plugins and theme files you added stay."
+        alert.informativeText = "This erases everything Launcher learned, your aliases, your clipboard history and your settings, and goes back to the default theme. Plugins and theme files you added stay."
         alert.alertStyle = .warning
         let go = alert.addButton(withTitle: "Delete all data"); go.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")

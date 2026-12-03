@@ -139,7 +139,7 @@ extension AppDelegate {
             var p = Prefs()
             p.defaultMode = .leader
             check("default_mode is saved in config.toml and read back", { if case .success(let q) = Prefs.parse(p.toml()) { return q.defaultMode == .leader && p.toml().contains("default_mode = \"leader\"") }; return false }())
-            check("an unknown default_mode fails the import", { if case .failure = Prefs.parse("default_mode = \"clipboard\"\n") { return true }; return false }())
+            check("an unknown default_mode fails the import", { if case .failure = Prefs.parse("default_mode = \"calendar\"\n") { return true }; return false }())
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED")
             exit(failed == 0 ? 0 : 1)
         }

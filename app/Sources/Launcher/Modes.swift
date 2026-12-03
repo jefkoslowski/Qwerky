@@ -3,18 +3,18 @@ import ApplicationServices
 
 /// What the panel is for right now. Search is the launcher; the others take over the same panel.
 enum Mode: Int, CaseIterable, Sendable {
-    case search, text, leader, emoji
+    case search, text, leader, clipboard, emoji
 
-    var title: String { ["Search", "Text", "Leader", "Emoji"][rawValue] }
-    /// ⌘4 is kept for Clipboard, which the plan builds as its own part.
-    var digit: String { ["1", "2", "3", "5"][rawValue] }
-    var keyCode: UInt16 { [18, 19, 20, 23][rawValue] }
+    var title: String { ["Search", "Text", "Leader", "Clipboard", "Emoji"][rawValue] }
+    var digit: String { ["1", "2", "3", "4", "5"][rawValue] }
+    var keyCode: UInt16 { [18, 19, 20, 21, 23][rawValue] }
     var configName: String { title.lowercased() }
     var placeholder: String {
         switch self {
         case .search: return "Type…"
         case .text: return "Type a sum, unit, time zone or currency…"
         case .leader: return "Press a key"
+        case .clipboard: return "Search copies…"
         case .emoji: return "Search emoji…"
         }
     }
@@ -364,7 +364,7 @@ final class EmojiGrid: NSView {
 
 // MARK: tab strip
 
-/// Search ⌘1, Text ⌘2, Leader ⌘3, Emoji ⌘5, drawn as a row of pills; the chosen one is lit.
+/// Search ⌘1, Text ⌘2, Leader ⌘3, Clipboard ⌘4, Emoji ⌘5, drawn as a row of pills; the chosen one is lit.
 @MainActor
 final class ModeBar: NSView {
     private final class Pill: NSTextField {

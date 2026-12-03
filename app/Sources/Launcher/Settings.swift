@@ -55,7 +55,7 @@ enum SettingsTab: Int, CaseIterable {
     /// Words the sidebar search also matches.
     var keywords: String {
         ["hotkey shortcut login dock menu bar panel size screen display", "alias abbreviation hotkey item", "learn history forget abbreviation", "theme glass dark light folder reload",
-         "plugin calculator emoji unit converter install permission memory", "folder index files hidden rebuild", "privacy accessibility full disk access delete data stored",
+         "plugin calculator emoji unit converter install permission memory", "folder index files hidden rebuild", "privacy accessibility full disk access delete data stored clipboard history retention password managers",
          "log level config toml export import reset speed memory diagnostics", "version signature licenses verified apple update"][rawValue]
     }
 }
