@@ -250,7 +250,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func apply(_ t: Theme) {
         theme = t
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        if isVisible && animates {
+        // The crossfade draws the old theme's picture pinned to the layer's corner, so across a margin change it would sit off its place by the window's growth. Such a swap is drawn only at each theme's own place: the new theme fades in instead.
+        let marginChanges = (Backdrop.usesShapes(t) ? Backdrop.glassMargin : 0) != backdrop.margin
+        debugCrossfaded = false
+        if isVisible && animates && !marginChanges {
+            debugCrossfaded = true
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.2
@@ -334,6 +338,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         emojiGrid.theme = t
         // A theme change resizes the window at once, under the crossfade: the window's clear margin changes with the theme, and a glide would draw the glass that many points off its place meanwhile.
         refresh(animated: false)
+        if isVisible && animates && marginChanges {
+            panel.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { c in c.duration = 0.2; panel.animator().alphaValue = 1 }
+        }
     }
 
     // MARK: show / hide
@@ -956,6 +964,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                      : (backdrop.margin == 0 && panel.hasShadow && abs(room) < 0.5)
     }
     /// Top edge of the glass as it is on screen, from the window and the glass view, not from this controller's bookkeeping.
+    /// Whether the last theme change crossfaded the content layer.
+    private(set) var debugCrossfaded = false
     var debugGlassTop: CGFloat { panel.frame.minY + backdrop.glassFrame.maxY }
     /// Whether the first clipboard row's title is cut: drawn narrower than its text.
     var debugFirstTitleCut: Bool {
@@ -965,9 +975,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
-    /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
     var debugWindowNumber: Int { panel.windowNumber }
 
+    /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
     func captureScreen(to path: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
