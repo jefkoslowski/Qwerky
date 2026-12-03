@@ -177,7 +177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Creates one empty disposable file in the real ~/Downloads, finds it through the panel's search and deletes it again, whatever happens.
             Task { @MainActor in
                 let file = NSHomeDirectory() + "/Downloads/foto-launcher-proof.png"
-                defer { try? FileManager.default.removeItem(atPath: file) }
+                // Never touch a file that is not this proof's own.
+                if FileManager.default.fileExists(atPath: file) { print("~/Downloads/foto-launcher-proof.png already exists; not touching it."); exit(3) }
                 print("index status at start: \(core.indexStatus.map { "\($0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) files=\($0.files) access=\($0.access)" })"); fflush(stdout)
                 // The first read can wait on macOS folder prompts: wait until the counts stop changing for 3 s.
                 var last = -1, steady = 0
@@ -203,6 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .milliseconds(600))
                 print("panel list: \(panel.debugList)"); fflush(stdout)
                 panel.hide()
+                try? FileManager.default.removeItem(atPath: file)
+                print("proof file still in ~/Downloads after deleting it: \(FileManager.default.fileExists(atPath: file))"); fflush(stdout)
                 exit(0)
             }
         } else if args.contains("--busy-proof") {
