@@ -19,6 +19,9 @@ final class Backdrop: NSView {
     /// they reached only 3.8:1, under the 4.5:1 Apple asks of small text. This tint keeps the glass near the theme's own colour over any
     /// window while its edges, highlights and a trace of what is behind still show; `--contrast-proof` measures the labels it carries.
     static let glassTint: CGFloat = 0.8
+    /// The same for the macOS 15 blur, which over a white window turns lighter than glass (#B0ADAD under Liquid Dark, its labels at 1.0:1):
+    /// at the glass's 0.8 they reached only 4.0:1. `--contrast-proof --no-glass` measures it.
+    static let blurTint: CGFloat = 0.9
 
     /// A glass shape for a pane or the list, tinted with `t`'s background; nil before macOS 26.
     static func glassShape(radius: CGFloat, theme t: Theme) -> NSView? {
@@ -105,6 +108,11 @@ final class Backdrop: NSView {
                 v.material = .hudWindow
                 v.blendingMode = .behindWindow
                 v.state = .active
+                let tint = NSView(frame: v.bounds)
+                tint.wantsLayer = true
+                tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(Self.blurTint).cgColor
+                tint.autoresizingMask = [.width, .height]
+                v.addSubview(tint)
                 v.addSubview(content)
                 view = v
             }
