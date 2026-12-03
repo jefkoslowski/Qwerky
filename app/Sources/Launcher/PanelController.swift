@@ -35,6 +35,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var rowView = NSView()
     /// True while the panel is open only to show a theme change made in Settings; it closes with that window.
     private var previewing = false
+    private var pendingTheme: Theme?
     /// True during the 120 ms fade-out: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
     private var hiding = false
     private let toast = Toast()
@@ -162,6 +163,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func toggle() { isVisible && !hiding && !previewing ? hide() : show() }
 
     func show(takeKey: Bool = true, beside: NSRect? = nil) {
+        applyPending()
         let mouse = NSEvent.mouseLocation
         let screen = beside.flatMap { r in NSScreen.screens.first { $0.frame.intersects(r) } }
             ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
@@ -234,12 +236,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// A theme picked in Settings shows on the open panel, so its crossfade can be watched; the panel does not take focus from Settings.
     func preview(_ t: Theme, beside settings: NSRect?) {
-        if panel.isVisible && !hiding { apply(t); return }
+        if panel.isVisible && !hiding { pendingTheme = nil; apply(t); return }
         previewing = true
         show(takeKey: false, beside: settings)
+        pendingTheme = t
         DispatchQueue.main.asyncAfter(deadline: .now() + (animates ? 0.25 : 0)) { [weak self] in
-            MainActor.assumeIsolated { if self?.previewing == true { self?.apply(t) } }
+            MainActor.assumeIsolated { self?.applyPending() }
         }
+    }
+
+    /// The newest picked theme must reach the panel whatever ends the preview first: the timer, Settings closing or the shortcut.
+    private func applyPending() {
+        guard let t = pendingTheme else { return }
+        pendingTheme = nil
+        apply(t)
     }
 
     /// To the right of `r`, else to its left, else above or below it; never over it, so the theme picker stays clickable.
@@ -257,6 +267,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// Settings closed or lost focus: the preview panel goes away.
     func endPreview() {
+        applyPending()
         guard previewing else { return }
         previewing = false
         hide()

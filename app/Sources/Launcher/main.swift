@@ -94,6 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.endPreview()
                 try? await Task.sleep(for: .seconds(1))
                 print("after Settings closes: panel visible=\(panel.isVisible)")
+                // A pick followed at once by closing Settings, or by the shortcut, must still reach the panel.
+                panel.preview(themes.load("quicksilver-classic").theme, beside: settings.windowFrame)
+                panel.endPreview()
+                print("pick then Settings closes: theme=\(panel.theme.name)")
+                try? await Task.sleep(for: .seconds(1))
+                panel.preview(themes.load("daylight").theme, beside: settings.windowFrame)
+                panel.toggle()
+                print("pick then shortcut: theme=\(panel.theme.name)")
+                try? await Task.sleep(for: .seconds(1))
                 exit(0)
             }
         } else if args.contains("--motion-proof") {
