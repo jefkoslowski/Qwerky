@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var settings: SettingsController!
     var item: NSStatusItem!
     var watcher: AppWatcher?
+    var indexWatchers: [AppWatcher] = []
+    var refresher: IndexRefresher?
     var hotkeyOK = false
     let args = CommandLine.arguments
 
@@ -29,7 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = PanelController(core: core, plugins: plugins, theme: t.theme)
         panel.themeWarning = core.warningLine(theme: t.warning)
         hotkeyOK = registerHotkey { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
-        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK)
+        let refresher = IndexRefresher(core: core) { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload(); self?.settings.refreshIndex() } }
+        }
+        self.refresher = refresher
+        let indexRoots = core.indexRoots
+        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK, rebuildIndex: { indexRoots.forEach { refresher.request(root: $0) } })
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
@@ -47,9 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload() } }
         }
 
+        // Names are read in the background, so results from apps never wait. --measure reads them itself to time and weigh the index.
+        if !args.contains("--measure") { indexRoots.forEach { refresher.request(root: $0) } }
+        if !args.contains("--measure") { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root]) { refresher.request(root: root) } } }
+
         if args.contains("--measure") {
             Task { @MainActor in
-                await runMeasure(panel: panel)
+                await runMeasure(panel: panel, core: core)
                 exit(0)
             }
         } else if let i = args.firstIndex(of: "--async-proof"), args.count > i + 1 {
@@ -106,6 +117,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1))
                 log("pick then Settings closed at once")
                 print("saved choice=\(themes.choice)")
+                exit(0)
+            }
+        } else if let i = args.firstIndex(of: "--files-proof"), args.count > i + 1 {
+            // Searches, browses and the empty state through the panel window's key dispatch over the folders in LAUNCHER_INDEX_DIRS; used by validation.
+            let dir = args[i + 1]
+            panel.animates = false
+            Task { @MainActor in
+                @MainActor func pause(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
+                @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) } }
+                @MainActor func clear(_ n: Int) { for _ in 0..<n { panel.debugKey("\u{7f}", code: 51) } }
+                @MainActor func log(_ what: String, shot: String? = nil) { print("\(what): list=\(panel.debugList) \(panel.debugSummary)"); fflush(stdout); if let shot { panel.snapshot(to: "\(dir)/\(shot).png") } }
+                await pause(2)
+                print("index: \(core.indexStatus)")
+                panel.toggle(); await pause()
+                await type("foto.png"); await pause(); log("typed foto.png", shot: "1-foto")
+                clear(8)
+                try? FileManager.default.createDirectory(atPath: core.indexRoots[0], withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: core.indexRoots[0] + "/novo-arquivo.txt", contents: Data("x".utf8))
+                let t0 = DispatchTime.now().uptimeNanoseconds
+                var found = false
+                while !found && DispatchTime.now().uptimeNanoseconds - t0 < 4_000_000_000 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    found = core.searchAll("novo-arquivo").contains { $0.name == "novo-arquivo.txt" }
+                }
+                print(String(format: "new file searchable after %.2f s (found=%@)", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9, "\(found)"))
+                clear(0); await type("viagem"); await pause(); log("typed viagem", shot: "2-folder")
+                panel.debugKey("\u{F703}", code: 124); await pause(); log("Right: browse", shot: "3-browse")
+                await type("foto"); await pause(); log("typed foto inside the folder")
+                clear(4); await pause()
+                panel.debugKey("\u{F701}", code: 125); panel.debugKey("\u{F703}", code: 124); await pause(); log("Down to a file, Right: nothing happens")
+                panel.debugKey("\u{F702}", code: 123); await pause(); log("Left: back to the typed query", shot: "4-back")
+                panel.debugKey("\u{F702}", code: 123); await pause(); log("Left at the top level: nothing happens")
+                panel.debugTypeAsync(""); await type("qzx"); await pause(); log("typed qzx", shot: "5-empty")
+                panel.debugTypeAsync(""); await type("12*"); panel.debugKey("3", code: 0); log("12*3 right after the keystroke (plugin pending)"); await pause(); log("12*3 after the plugin answered")
+                panel.debugTypeAsync(""); await type("qzx"); await pause()
+                panel.debugKey("\r", code: 36); await pause(); log("Enter on Create alias", shot: "6-alias")
+                await type("foto.p"); await pause(); panel.debugKey("\r", code: 36); await pause(0.5)
+                print("alias qzx now finds: \(core.searchAll("qzx").map { $0.name })")
+                exit(0)
+            }
+        } else if let i = args.firstIndex(of: "--index-settings-proof"), args.count > i + 1 {
+            // Settings with the folders in LAUNCHER_INDEX_DIRS: counts, and "No access" for a refused folder.
+            let dir = args[i + 1]
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                settings.show()
+                try? await Task.sleep(for: .seconds(1))
+                settings.snapshot(to: "\(dir)/settings-index.png")
+                print("windowNumber=\(settings.windowNumber)"); fflush(stdout)
+                try? await Task.sleep(for: .seconds(4))
+                print("status: \(core.indexStatus)")
                 exit(0)
             }
         } else if args.contains("--enter-proof") {

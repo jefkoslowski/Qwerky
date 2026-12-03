@@ -4,7 +4,7 @@ import Darwin
 /// Automatic meter: prints p95 of main-thread work to show the panel and to refresh the list per key,
 /// in milliseconds and in 60 Hz frames, plus idle footprint and CPU.
 @MainActor
-func runMeasure(panel: PanelController) async {
+func runMeasure(panel: PanelController, core: Core) async {
     func footprintMB() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -17,6 +17,22 @@ func runMeasure(panel: PanelController) async {
         block()
         return Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6
     }
+    // The file-name index: read here (not in the background) so its time and memory can be reported.
+    let before = footprintMB()
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    let n = core.indexScan()
+    let secs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9
+    print(String(format: "index_names=%d read_s=%.2f footprint_before_mb=%.1f footprint_after_mb=%.1f index_added_mb=%.1f", n, secs, before, footprintMB(), footprintMB() - before))
+    // A change in a folder reads it again; the old and new copies exist together for a moment, so the second read shows the peak left behind.
+    _ = core.indexScan()
+    print(String(format: "footprint_after_second_read_mb=%.1f", footprintMB()))
+    for f in core.indexStatus { print("index_folder \(f.path) names=\(f.files) access=\(f.access)") }
+    var searchT: [Double] = []
+    for q in ["foto", "a", "img", "doc", "pdf png", "zzzq"] { for _ in 0..<5 { searchT.append(ms { _ = core.search(q) }) } }
+    print(String(format: "app_search_p95_ms=%.2f", p95(searchT)))
+    var allT: [Double] = []
+    for q in ["foto", "a", "img", "doc", "pdf png", "zzzq"] { for _ in 0..<5 { allT.append(ms { _ = core.searchAll(q) }) } }
+    print(String(format: "file_search_p95_ms=%.2f (runs in the background)", p95(allT)))
     var showT: [Double] = [], keyT: [Double] = []
     for _ in 0..<60 {
         showT.append(ms { panel.show(); panel.panel.displayIfNeeded() })

@@ -12,8 +12,11 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private let hotkeyOK: Bool
     private let loginBox = NSButton(checkboxWithTitle: "Open at login", target: nil, action: nil)
     private let status = NSTextField(labelWithString: "")
+    private let indexInfo = NSTextField(wrappingLabelWithString: "")
+    private let rebuildIndex: () -> Void
 
-    init(core: Core, themes: ThemeStore, panel: PanelController, hotkeyOK: Bool) {
+    init(core: Core, themes: ThemeStore, panel: PanelController, hotkeyOK: Bool, rebuildIndex: @escaping () -> Void) {
+        self.rebuildIndex = rebuildIndex
         self.core = core
         self.themes = themes
         self.panel = panel
@@ -32,14 +35,30 @@ final class SettingsController: NSObject, NSWindowDelegate {
         themePicker.selectItem(at: i)
         themePicker.sendAction(themePicker.action, to: themePicker.target)
     }
+    var windowNumber: Int { window?.windowNumber ?? 0 }
+    func snapshot(to path: String) {
+        guard let v = window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
     func debugClose() { window?.performClose(nil) }
 
     func show() {
         if window == nil { build() }
         reloadThemes()
+        refreshIndex()
         loginBox.state = SMAppService.mainApp.status == .enabled ? .on : .off
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    /// One line per indexed folder: its name count, or "No access" when macOS refused it.
+    func refreshIndex() {
+        let lines = core.indexStatus.filter { $0.access != "missing" }.map { f -> String in
+            let name = (f.path as NSString).abbreviatingWithTildeInPath
+            return f.access == "denied" ? "\(name): No access" : "\(name): \(f.files.formatted()) items"
+        }
+        indexInfo.stringValue = lines.isEmpty ? "Searched folders: reading…" : "Searched folders\n" + lines.joined(separator: "\n")
     }
 
     private func build() {
@@ -56,12 +75,18 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let folder = NSButton(title: "Open themes folder", target: self, action: #selector(openThemes))
         let themeRow = NSStackView(views: [themeLabel, themePicker, folder])
         themeRow.spacing = 8
-        let stack = NSStackView(views: [hint, open, loginBox, themeRow, forget, status])
+        indexInfo.preferredMaxLayoutWidth = 380
+        indexInfo.textColor = .secondaryLabelColor
+        let access = NSButton(title: "Open System Settings…", target: self, action: #selector(openFiles))
+        let rebuild = NSButton(title: "Rebuild index", target: self, action: #selector(rebuild))
+        let indexRow = NSStackView(views: [access, rebuild])
+        indexRow.spacing = 8
+        let stack = NSStackView(views: [hint, open, loginBox, themeRow, indexInfo, indexRow, forget, status])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 320), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 460), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Launcher Settings"
         w.contentView = stack
         w.isReleasedWhenClosed = false
@@ -92,6 +117,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
     @objc private func openThemes() {
         try? FileManager.default.createDirectory(atPath: themes.themesDir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(URL(fileURLWithPath: themes.themesDir))
+    }
+
+    @objc private func openFiles() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+    }
+
+    @objc private func rebuild() {
+        indexInfo.stringValue = "Searched folders: reading…"
+        rebuildIndex()
     }
 
     @objc private func openKeyboard() {

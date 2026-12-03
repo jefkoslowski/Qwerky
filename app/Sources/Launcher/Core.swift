@@ -9,8 +9,11 @@ struct Hit: Decodable, Sendable {
     /// Plugin results only: "plugin · subtitle", drawn as a badge beside the title, and the text to copy when chosen.
     var subtitle: String? = nil
     var copy: String? = nil
+    /// "app", "file" or "folder"; absent on plugin results.
+    var kind: String? = nil
 
     var isPlugin: Bool { reason == "plugin" }
+    var isFolder: Bool { kind == "folder" }
 }
 
 private struct PluginHit: Decodable {
@@ -57,8 +60,18 @@ final class Core: @unchecked Sendable {
         handle = lc_new(storePath)!
     }
 
+    /// Apps only, instant.
     func search(_ query: String, limit: Int = 6) -> [Hit] {
-        guard let p = lc_search(handle, query, limit) else { return [] }
+        decode(lc_search(handle, query, limit))
+    }
+
+    /// Apps, files and folders ranked together; reads the file index, so keep it off the main thread while typing.
+    func searchAll(_ query: String, limit: Int = 6) -> [Hit] {
+        decode(lc_search_all(handle, query, limit))
+    }
+
+    private func decode(_ p: UnsafeMutablePointer<CChar>?) -> [Hit] {
+        guard let p else { return [] }
         defer { lc_free(p) }
         return (try? JSONDecoder().decode([Hit].self, from: Data(String(cString: p).utf8))) ?? []
     }
@@ -77,9 +90,75 @@ final class Core: @unchecked Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
+    /// Names under the chosen folders, in the background; nil rescans all of them. Returns how many names are indexed.
+    @discardableResult func indexScan(root: String? = nil) -> Int { Int(lc_index_scan(handle, root)) }
+
+    var indexRoots: [String] {
+        guard let p = lc_index_roots() else { return [] }
+        defer { lc_free(p) }
+        return (try? JSONDecoder().decode([String].self, from: Data(String(cString: p).utf8))) ?? []
+    }
+
+    struct Folder: Decodable, Sendable {
+        let path: String
+        let files: Int
+        /// "ok", "denied" or "missing"
+        let access: String
+    }
+
+    var indexStatus: [Folder] {
+        guard let p = lc_index_status(handle) else { return [] }
+        defer { lc_free(p) }
+        return (try? JSONDecoder().decode([Folder].self, from: Data(String(cString: p).utf8))) ?? []
+    }
+
+    func browse(_ dir: String, query: String, limit: Int = 60) -> [Hit] {
+        guard let p = lc_browse(handle, dir, query, limit) else { return [] }
+        defer { lc_free(p) }
+        return (try? JSONDecoder().decode([Hit].self, from: Data(String(cString: p).utf8))) ?? []
+    }
+
     func learn(_ query: String, path: String) { lc_learn(handle, query, path) }
     func uses(_ query: String, path: String) -> Int { Int(lc_uses(handle, query, path)) }
     func setAlias(_ alias: String, path: String) { lc_set_alias(handle, alias, path) }
     func forget() { lc_forget(handle) }
     @discardableResult func rescan() -> Int { Int(lc_rescan(handle)) }
+}
+
+/// Keeps the file-name index current. FSEvents calls `request`; changes in one folder are read again on a queue of their own,
+/// at most once at a time, and a busy scan holds back the next one for four times its length so a long download cannot keep the disk busy.
+final class IndexRefresher: @unchecked Sendable {
+    private let core: Core
+    private let queue = DispatchQueue(label: "launcher.index", qos: .utility)
+    private let lock = NSLock()
+    private var pending = Set<String>()
+    private var scheduled = false
+    private let onDone: @Sendable () -> Void
+
+    init(core: Core, onDone: @escaping @Sendable () -> Void) {
+        self.core = core
+        self.onDone = onDone
+    }
+
+    func request(root: String) {
+        lock.lock()
+        pending.insert(root)
+        let start = !scheduled
+        scheduled = true
+        lock.unlock()
+        if start { queue.async { self.drain() } }
+    }
+
+    private func drain() {
+        lock.lock()
+        let roots = pending
+        pending = []
+        scheduled = false
+        lock.unlock()
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        for r in roots.sorted() { core.indexScan(root: r) }
+        onDone()
+        let took = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9
+        Thread.sleep(forTimeInterval: took * 4)
+    }
 }

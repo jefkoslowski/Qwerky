@@ -29,7 +29,7 @@ pub struct Pair {
     pub day: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Learned {
     pub aliases: HashMap<String, String>,
     /// typed abbreviation -> app path -> pair

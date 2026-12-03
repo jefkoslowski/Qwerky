@@ -1,6 +1,6 @@
 //! C interface used by the Swift app. Every returned string must be released with `lc_free`.
 
-use crate::{default_roots, scan, Engine};
+use crate::{default_roots, files, scan, Engine};
 use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -41,11 +41,69 @@ pub extern "C" fn lc_rescan(h: *mut Handle) -> usize {
     n
 }
 
-/// JSON array of hits: [{name, path, score, reason}].
+/// JSON array of app hits: [{name, path, score, reason, kind}]. Instant: files are searched by `lc_search_all`.
 #[no_mangle]
 pub extern "C" fn lc_search(h: *mut Handle, query: *const c_char, limit: usize) -> *mut c_char {
     let out = match unsafe { h.as_ref() } {
-        Some(h) => serde_json::to_string(&h.0.lock().unwrap().search(&s(query), limit)).unwrap_or_else(|_| "[]".into()),
+        Some(h) => serde_json::to_string(&h.0.lock().unwrap().search_apps(&s(query), limit)).unwrap_or_else(|_| "[]".into()),
+        None => "[]".into(),
+    };
+    CString::new(out).unwrap().into_raw()
+}
+
+/// Like `lc_search` with files and folders ranked in. The file search runs without the engine's lock, so it never holds up `lc_search`.
+#[no_mangle]
+pub extern "C" fn lc_search_all(h: *mut Handle, query: *const c_char, limit: usize) -> *mut c_char {
+    let q = s(query);
+    let out = match unsafe { h.as_ref() } {
+        Some(h) => {
+            let (apps, view) = {
+                let e = h.0.lock().unwrap();
+                (e.search_apps(&q, limit), e.files_view())
+            };
+            serde_json::to_string(&crate::merge(apps, view.search(&q, limit), limit)).unwrap_or_else(|_| "[]".into())
+        }
+        None => "[]".into(),
+    };
+    CString::new(out).unwrap().into_raw()
+}
+
+/// JSON array of the chosen folders whose names are indexed.
+#[no_mangle]
+pub extern "C" fn lc_index_roots() -> *mut c_char {
+    let v: Vec<String> = files::index_roots().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    CString::new(serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())).unwrap().into_raw()
+}
+
+/// Reads the names under `root` (every chosen folder when null) and swaps them in; the walk holds no lock.
+/// Returns the number of names now indexed.
+#[no_mangle]
+pub extern "C" fn lc_index_scan(h: *mut Handle, root: *const c_char) -> usize {
+    let roots = if root.is_null() { files::index_roots() } else { vec![PathBuf::from(s(root))] };
+    let Some(h) = (unsafe { h.as_ref() }) else { return 0 };
+    for r in roots {
+        let budget = files::TOTAL_NAMES.saturating_sub(h.0.lock().unwrap().file_count_except(&r));
+        let scanned = files::scan_root(&r, budget);
+        h.0.lock().unwrap().set_root(scanned);
+    }
+    h.0.lock().unwrap().file_count()
+}
+
+/// JSON array `[{path, files, access}]` with access `ok`, `denied` or `missing`.
+#[no_mangle]
+pub extern "C" fn lc_index_status(h: *mut Handle) -> *mut c_char {
+    let out = match unsafe { h.as_ref() } {
+        Some(h) => serde_json::to_string(&h.0.lock().unwrap().index_status()).unwrap_or_else(|_| "[]".into()),
+        None => "[]".into(),
+    };
+    CString::new(out).unwrap().into_raw()
+}
+
+/// Hits for the children of `dir`, narrowed by `query`.
+#[no_mangle]
+pub extern "C" fn lc_browse(h: *mut Handle, dir: *const c_char, query: *const c_char, limit: usize) -> *mut c_char {
+    let out = match unsafe { h.as_ref() } {
+        Some(h) => serde_json::to_string(&h.0.lock().unwrap().browse(std::path::Path::new(&s(dir)), &s(query), limit)).unwrap_or_else(|_| "[]".into()),
         None => "[]".into(),
     };
     CString::new(out).unwrap().into_raw()

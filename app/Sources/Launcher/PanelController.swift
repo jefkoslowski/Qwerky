@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// Panes (Quicksilver-style) launcher. It opens with the subject pane alone; the action pane joins when there is a result and the target pane only when the action needs one.
 @MainActor
@@ -6,6 +7,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let core: Core
     private let plugins: Plugins
     private let pluginQueue = DispatchQueue(label: "launcher.plugins")
+    private let fileQueue = DispatchQueue(label: "launcher.files", qos: .userInitiated)
     /// Changes with each query and each show; a late plugin answer for an older number keeps its warnings but its rows are dropped.
     private var generation = 0
     /// Newest query number, readable from the plugin queue so superseded searches skip themselves.
@@ -18,10 +20,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let aliasField = NSTextField()
     private let panes: [PaneView]
     private let listStack = NSStackView()
+    /// What the list shows: `coreHits` (apps now; apps, files and folders once the file search answers) then `pluginHits`.
     private var results: [Hit] = []
+    private var coreHits: [Hit] = []
+    private var pluginHits: [Hit] = []
     private var sel = 0
     private var focus = 0
     private var actionIdx = 0
+    /// Folders entered with → (the last one is shown); each remembers the query and row to return to with ←.
+    private struct Level { let dir: String; let backQuery: String; let backSel: Int }
+    private var levels: [Level] = []
+    /// Set after "Create alias" on the empty state: the next result chosen gets this alias.
+    private var pendingAlias: String?
+    /// Searches (files, plugins) that have not answered the newest keystroke yet; "Nothing found" waits for none.
+    private var pendingAnswers = 0
+    private var scroll = 0
+    /// Set by `reload`: the path to keep highlighted when the list is rebuilt.
+    private var keeping: String?
+    private static let maxRows = 8
     private let actions = ["Open", "Show in Finder", "Set alias…"]
     private var iconCache: [String: NSImage] = [:]
     private let backdrop = Backdrop()
@@ -174,12 +190,19 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let fading = hiding
         hiding = false
         field.stringValue = ""
+        field.placeholderString = "Type…"
+        levels = []
+        pendingAlias = nil
+        pendingAnswers = 0
+        scroll = 0
         aliasField.stringValue = ""
         focus = 0
         actionIdx = 0
         sel = 0
         highlightShown = false
-        results = suggestions()
+        coreHits = suggestions()
+        pluginHits = []
+        results = coreHits
         let wasVisible = panel.isVisible
         refresh(animated: false)
         if let f = screen?.visibleFrame, !wasVisible, let r = beside {
@@ -275,26 +298,60 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Re-runs the current query, for example after the app list changed.
-    func reload() { if isVisible { update(query: field.stringValue) } }
+    /// The highlight stays on the same item, since the index can change while someone is choosing; a folder being browsed is read live and needs none.
+    func reload() {
+        guard isVisible, levels.isEmpty else { return }
+        update(query: field.stringValue, keeping: results.indices.contains(sel) ? results[sel].path : nil)
+    }
 
     // MARK: state
 
     /// Core results show at once; plugin results are appended when they arrive, never holding the list up.
     /// `waitForPlugins` makes that arrival synchronous, for snapshots.
-    func update(query: String, waitForPlugins: Bool = false) {
+    func update(query: String, waitForPlugins: Bool = false, keeping: String? = nil) {
+        self.keeping = keeping
         generation += 1
         let gen = generation
         latest.set(gen)
-        results = query.isEmpty ? suggestions() : core.search(query)
-        sel = 0
-        refresh()
-        guard !query.isEmpty else { return }
+        pendingAnswers = 0
+        scroll = 0
+        pluginHits = []
+        if let dir = levels.last?.dir {
+            coreHits = core.browse(dir, query: query)
+            results = coreHits
+            sel = 0
+            refresh()
+            return
+        }
+        guard !query.isEmpty else {
+            coreHits = suggestions()
+            results = coreHits
+            sel = 0
+            refresh()
+            return
+        }
         if waitForPlugins {
+            coreHits = core.searchAll(query)
+            results = coreHits
+            sel = selection(in: results)
+            refresh()
             append(plugins.search(query), generation: gen)
             return
         }
+        // Apps answer now; the file search and the plugins join when they are done.
+        coreHits = core.search(query)
+        results = coreHits
+        sel = selection(in: results)
+        pendingAnswers = 2
+        refresh()
+        let core = self.core
         let plugins = self.plugins
         let latest = self.latest
+        fileQueue.async { [weak self] in
+            guard latest.get() == gen else { return }
+            let hits = core.searchAll(query)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.appendFiles(hits, generation: gen) } }
+        }
         pluginQueue.async { [weak self] in
             guard latest.get() == gen else { return }
             let answer = plugins.search(query)
@@ -302,31 +359,74 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
+    private func selection(in list: [Hit]) -> Int {
+        keeping.flatMap { p in list.firstIndex { $0.path == p } } ?? 0
+    }
+
+    /// The file search answered: its list replaces the apps-only one, and the highlight stays on the row the person moved to.
+    private func appendFiles(_ hits: [Hit], generation gen: Int) {
+        guard gen == generation else { return }
+        pendingAnswers -= 1
+        let keep = (sel > 0 && results.indices.contains(sel) ? results[sel].path : nil) ?? keeping
+        coreHits = hits
+        results = coreHits + pluginHits
+        sel = keep.flatMap { p in results.firstIndex { $0.path == p } } ?? 0
+        refresh()
+    }
+
     private func append(_ answer: PluginAnswer, generation gen: Int) {
         // A plugin turned off by a superseded search must still be reported, but its rows are stale.
         pluginWarnings.append(contentsOf: answer.warnings)
         let current = gen == generation
-        guard current && !answer.hits.isEmpty || !answer.warnings.isEmpty else { return }
-        if current { results.append(contentsOf: answer.hits) }
+        let wasPending = current && pendingAnswers > 0
+        if current { pendingAnswers = max(pendingAnswers - 1, 0) }
+        guard current && !answer.hits.isEmpty || !answer.warnings.isEmpty || wasPending && results.isEmpty else { return }
+        if current {
+            pluginHits = answer.hits
+            results = coreHits + pluginHits
+        }
         refresh()
     }
 
-    private func icon(_ path: String) -> NSImage {
-        if let i = iconCache[path] { return i }
-        let i = NSWorkspace.shared.icon(forFile: path)
-        iconCache[path] = i
+    /// Apps show their own icon. Files and folders show their type's icon, one per extension, so a long list of results stays light.
+    private func icon(_ h: Hit) -> NSImage {
+        let key: String
+        let make: () -> NSImage
+        switch h.kind {
+        case "file":
+            let ext = (h.path as NSString).pathExtension.lowercased()
+            key = "ext:" + ext
+            make = { NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data) }
+        case "folder":
+            key = "folder"
+            make = { NSWorkspace.shared.icon(for: .folder) }
+        default:
+            key = h.path
+            make = { NSWorkspace.shared.icon(forFile: h.path) }
+        }
+        if let i = iconCache[key] { return i }
+        let i = Self.small(make())
+        iconCache[key] = i
         return i
+    }
+
+    /// Keeps one 128-pixel picture of an icon instead of every size the system can draw it at; a cache of full icons grew by tens of megabytes.
+    private static func small(_ icon: NSImage) -> NSImage {
+        var rect = NSRect(x: 0, y: 0, width: 128, height: 128)
+        guard let cg = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return icon }
+        return NSImage(cgImage: cg, size: NSSize(width: 64, height: 64))
     }
 
     private func refresh(animated: Bool = true) {
         let hasQuery = !field.stringValue.isEmpty
-        let hit = hasQuery && results.indices.contains(sel) ? results[sel] : nil
+        let browsing = !levels.isEmpty
+        let hit = (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
         let actionVisible = hit != nil
         let targetVisible = actionVisible && !pluginHit && actionIdx == 2
         if focus == 2 && !targetVisible { focus = actionVisible ? 1 : 0 }
         if focus == 1 && !actionVisible { focus = 0 }
-        panes[0].set(icon: pluginHit ? nil : hit.map { icon($0.path) }, text: hit?.name ?? "", showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : nil)
+        panes[0].set(icon: pluginHit ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : nil)
         panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : actions[actionIdx], showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
         panes[2].set(icon: nil, text: "", showsField: true, symbol: "character.cursor.ibeam")
         for (i, p) in panes.enumerated() { p.active = i == focus }
@@ -359,19 +459,36 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if focus == 1 {
             for (i, a) in actions.enumerated() { add(RowView(theme: theme, icon: nil, title: a, badge: nil), selected: i == actionIdx) }
         } else {
-            if !hasQuery && !results.isEmpty {
-                let c = NSTextField(labelWithString: "Suggestions · by use")
+            func caption(_ text: String) {
+                let c = NSTextField(labelWithString: text)
                 c.font = theme.font(-3, weight: .semibold)
                 c.textColor = theme.secondary
+                c.lineBreakMode = .byTruncatingHead
+                c.preferredMaxLayoutWidth = Self.minW - 40
                 listStack.addArrangedSubview(c)
             }
-            for (i, h) in results.enumerated() {
+            if browsing {
+                caption(trail())
+            } else if let a = pendingAlias {
+                caption("Alias “\(a)” · choose what it opens")
+            } else if !hasQuery && !results.isEmpty {
+                caption("Suggestions · by use")
+            }
+            if results.isEmpty && (browsing || hasQuery && pendingAnswers == 0) {
+                caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
+                if !browsing && pendingAlias == nil {
+                    add(RowView(theme: theme, icon: nil, title: "Create alias “\(field.stringValue)”…", badge: nil), selected: true)
+                }
+            }
+            // A long list (a folder's children) shows a window of rows that follows the selection.
+            if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
+            scroll = max(0, min(scroll, results.count - Self.maxRows))
+            for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
                 if h.isPlugin {
                     add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
                 }
-                let badge = h.reason == "match" ? nil : (h.reason == "alias" ? "alias" : "learned")
-                add(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge), selected: i == sel)
+                add(RowView(theme: theme, icon: icon(h), title: h.name, badge: badge(h, browsing: browsing)), selected: i == sel)
             }
         }
         listGlass?.isHidden = listStack.arrangedSubviews.isEmpty
@@ -398,6 +515,25 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             panel.setFrame(f, display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
         }
+    }
+
+    /// "learned", "alias" or the type and place of a file or folder ("Folder · ~/Downloads"); apps show only the first two.
+    private func badge(_ h: Hit, browsing: Bool) -> String? {
+        var parts: [String] = []
+        if h.reason == "alias" { parts.append("alias") } else if h.reason == "learned" { parts.append("learned") }
+        if h.kind == "file" || h.kind == "folder" {
+            parts.append(h.isFolder ? "Folder" : "File")
+            if !browsing { parts.append(Self.shortPath((h.path as NSString).deletingLastPathComponent)) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func shortPath(_ p: String) -> String { (p as NSString).abbreviatingWithTildeInPath }
+
+    /// "~/Downloads › Viagem": the first folder entered in full, then each level's name.
+    private func trail() -> String {
+        guard let first = levels.first else { return "" }
+        return ([Self.shortPath(first.dir)] + levels.dropFirst().map { ($0.dir as NSString).lastPathComponent }).joined(separator: " › ")
     }
 
     private func moveHighlight(to row: RowView?, animated: Bool) {
@@ -442,12 +578,32 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
     var debugContentSize: CGSize { backdrop.content.frame.size }
-    var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name } }
+    var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name + ($0.kind.map { " [\($0)]" } ?? "") } }
+    /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
+    var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
     func snapshot(to path: String) {
         guard let v = panel.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
         v.cacheDisplay(in: v.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// → on a folder lists its children; ← goes back to the query and row it was entered from.
+    private func enterFolder() {
+        guard focus == 0, results.indices.contains(sel), results[sel].isFolder else { return }
+        levels.append(Level(dir: results[sel].path, backQuery: field.stringValue, backSel: sel))
+        field.stringValue = ""
+        update(query: "")
+    }
+
+    private func leaveFolder() {
+        guard let l = levels.popLast() else { return }
+        field.stringValue = l.backQuery
+        // Setting the text leaves the caret at the start; typing and → must continue from the end.
+        field.currentEditor()?.selectedRange = NSRange(location: (l.backQuery as NSString).length, length: 0)
+        update(query: l.backQuery)
+        sel = min(l.backSel, max(results.count - 1, 0))
+        refresh()
     }
 
     private func setFocus(_ n: Int) {
@@ -457,8 +613,23 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     func run() {
+        let typed = field.stringValue
+        if results.isEmpty, !typed.isEmpty, levels.isEmpty, pendingAnswers == 0, pendingAlias == nil {
+            // Empty state: the alias is made once the person picks what it opens.
+            pendingAlias = typed
+            field.stringValue = ""
+            field.placeholderString = "What does “\(typed)” open?"
+            update(query: "")
+            return
+        }
         guard results.indices.contains(sel) else { return }
         let hit = results[sel]
+        if let alias = pendingAlias, !hit.isPlugin {
+            core.setAlias(alias, path: hit.path)
+            notify("Alias “\(alias)” → \(hit.name)", typed: "", path: hit.path)
+            hide()
+            return
+        }
         if hit.isPlugin {
             guard let text = hit.copy else { return }
             pasteboard.clearContents()
@@ -467,7 +638,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         let url = URL(fileURLWithPath: hit.path)
-        let typed = field.stringValue
         switch actionIdx {
         case 2:
             let alias = aliasField.stringValue
@@ -479,7 +649,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             notify("Showed \(hit.name) in Finder", typed: typed, path: hit.path)
         default:
             core.learn(typed, path: hit.path)
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            if hit.kind == "app" || hit.kind == nil {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                NSWorkspace.shared.open(url)
+            }
             notify("Opened \(hit.name)", typed: typed, path: hit.path)
         }
         hide()
@@ -510,9 +684,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
-            let hasQuery = !field.stringValue.isEmpty && !results.isEmpty
+            let hasQuery = (!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty
             if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
-            if focus == 0 && hasQuery { setFocus(1) } else if focus == 1 && actionIdx == 2 { setFocus(2) }
+            if focus == 0 && hasQuery && pendingAlias == nil { setFocus(1) } else if focus == 1 && actionIdx == 2 { setFocus(2) }
         case #selector(NSResponder.insertBacktab(_:)):
             if focus > 0 { setFocus(focus - 1) }
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
@@ -523,6 +697,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 self.sel = (self.sel + d + results.count) % results.count
             }
             refresh()
+        case #selector(NSResponder.moveRight(_:)):
+            // Only at the end of the typed text; elsewhere the arrow still moves the caret.
+            guard focus == 0, textView.selectedRange.location == (textView.string as NSString).length, results.indices.contains(self.sel), results[self.sel].isFolder else { return false }
+            enterFolder()
+        case #selector(NSResponder.moveLeft(_:)):
+            guard focus == 0, !levels.isEmpty, textView.selectedRange.location == 0 else { return false }
+            leaveFolder()
         default:
             return false
         }
@@ -670,7 +851,9 @@ final class PaneView: NSView {
 
 @MainActor
 final class RowView: NSView {
+    let title: String
     init(theme: Theme, icon: NSImage?, title: String, badge: String?) {
+        self.title = title
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)
@@ -685,6 +868,10 @@ final class RowView: NSView {
             let b = NSTextField(labelWithString: badge)
             b.font = theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
+            // A long path gives way (its middle is cut) before the title does.
+            b.lineBreakMode = .byTruncatingMiddle
+            b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            t.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             views.append(b)
         }
         let s = NSStackView(views: views)
@@ -694,6 +881,7 @@ final class RowView: NSView {
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 28),
             s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
             widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
         ])

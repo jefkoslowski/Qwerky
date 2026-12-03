@@ -1,11 +1,16 @@
 //! Launcher core: app index, ranking and local learning. No network code lives here.
 
 pub mod ffi;
+pub mod files;
 pub mod plugins;
 pub mod store;
 pub mod theme;
 
+use files::{FolderStatus, RootIndex};
 use serde::Serialize;
+use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::fs;
 use std::path::{Path, PathBuf};
 use store::{Learned, Pair, Writer};
@@ -24,18 +29,24 @@ pub struct Hit {
     pub score: f64,
     /// "alias", "learned" or "match"
     pub reason: &'static str,
+    /// "app", "file" or "folder"
+    pub kind: &'static str,
 }
 
-/// An app with its lowercase name and words prepared once, so a keystroke does no allocation per app.
+/// An app with its lowercase name prepared once, so a keystroke does no allocation per app.
 struct Prepared {
     item: AppItem,
     lower: String,
-    words: Vec<String>,
 }
 
 pub struct Engine {
     apps: Vec<Prepared>,
-    learned: Learned,
+    /// What a file search reads. They are shared, so a search can run after the engine's lock is released while a later change copies them.
+    app_paths: Arc<HashSet<String>>,
+    roots: Vec<Arc<RootIndex>>,
+    /// File names (last path component) that learning mentions, so a search builds a full path only for those.
+    learned_names: Arc<HashSet<String>>,
+    learned: Arc<Learned>,
     writer: Option<Writer>,
     warning: Option<String>,
 }
@@ -89,58 +100,196 @@ pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
     out
 }
 
-fn words(name: &str) -> Vec<String> {
-    name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
+/// A trimmed lowercase query with the pieces every name is compared against, made once per search.
+struct Query {
+    q: String,
+    toks: Vec<String>,
+    /// The query's letters without spaces: any match needs them in this order inside the name.
+    letters: Vec<char>,
 }
 
-/// Base match tier of `query` against `name`; None when it does not match.
-/// `q` is already lowercase; `n` and `ws` are the app's prepared lowercase name and words.
-fn base_score(q: &str, n: &str, ws: &[String]) -> Option<f64> {
-    if q.is_empty() {
+impl Query {
+    fn new(q: &str) -> Self {
+        let q = q.trim().to_lowercase();
+        Query { toks: q.split_whitespace().map(String::from).collect(), letters: q.chars().filter(|c| !c.is_whitespace()).collect(), q }
+    }
+
+    fn in_order_in(&self, n: &str) -> bool {
+        let mut i = 0;
+        for c in n.chars() {
+            if i < self.letters.len() && c == self.letters[i] {
+                i += 1;
+            }
+        }
+        i == self.letters.len()
+    }
+}
+
+fn words(n: &str) -> impl Iterator<Item = &str> {
+    n.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+}
+
+/// Base match tier of the query against the lowercase name `n`; None when it does not match.
+fn base_score(q: &Query, n: &str) -> Option<f64> {
+    if q.q.is_empty() {
         return None;
     }
-    if n == q {
+    if n == q.q {
         return Some(1000.0);
     }
-    if n.starts_with(q) {
+    if n.starts_with(&q.q) {
         return Some(900.0);
     }
     // Each query token is a prefix of a later word, in order ("act mon" -> Activity Monitor).
-    let toks: Vec<&str> = q.split_whitespace().collect();
-    let mut wi = 0;
-    let mut all = !toks.is_empty();
-    for t in &toks {
-        match ws[wi..].iter().position(|w| w.starts_with(t)) {
-            Some(p) => wi += p + 1,
-            None => {
-                all = false;
-                break;
-            }
+    if !q.toks.is_empty() {
+        let mut it = words(n);
+        if q.toks.iter().all(|t| it.any(|w| w.starts_with(t.as_str()))) {
+            return Some(800.0 - words(n).count() as f64);
         }
     }
-    if all {
-        return Some(800.0 - ws.len() as f64);
-    }
-    if q.len() > 1 && n.contains(q) {
+    if q.q.len() > 1 && n.contains(&q.q) {
         return Some(600.0);
     }
     // Plain subsequence, rewarding matches at word starts.
-    let qc: Vec<char> = q.chars().filter(|c| !c.is_whitespace()).collect();
-    let nc: Vec<char> = n.chars().collect();
     let mut qi = 0;
     let mut bonus = 0.0;
-    for (i, c) in nc.iter().enumerate() {
-        if qi < qc.len() && *c == qc[qi] {
-            if i == 0 || !nc[i - 1].is_alphanumeric() {
+    let mut prev: Option<char> = None;
+    let mut len = 0usize;
+    for c in n.chars() {
+        len += 1;
+        if qi < q.letters.len() && c == q.letters[qi] {
+            if prev.map_or(true, |p| !p.is_alphanumeric()) {
                 bonus += 20.0;
             }
             qi += 1;
         }
+        prev = Some(c);
     }
-    if qi == qc.len() && !qc.is_empty() {
-        return Some(300.0 + bonus - (nc.len() as f64) * 0.1);
+    if qi == q.letters.len() && !q.letters.is_empty() {
+        return Some(300.0 + bonus - (len as f64) * 0.1);
     }
     None
+}
+
+/// Frequency (capped) plus recency (decays over ~a week); never outranks a better match tier.
+fn boost(l: &Learned, path: &str, t: u64) -> f64 {
+    match l.usage.get(path) {
+        Some(u) => (u.count.min(20) as f64) * 0.5 + 10.0 / (1.0 + t.saturating_sub(u.last) as f64 / 86_400.0),
+        None => 0.0,
+    }
+}
+
+/// Final score and reason for one candidate whose name scored `base`.
+fn score(l: &Learned, q: &Query, t: u64, path: &str, base: Option<f64>) -> Option<(f64, &'static str)> {
+    let (s, reason) = if l.aliases.get(&q.q).map_or(false, |p| p == path) {
+        (100_000.0, "alias")
+    } else if let Some(c) = l.abbrev.get(&q.q).and_then(|m| m.get(path)) {
+        (10_000.0 + c.count as f64, "learned")
+    } else if q.q.is_empty() {
+        (0.0, "match")
+    } else {
+        (base?, "match")
+    };
+    Some((s + boost(l, path, t), reason))
+}
+
+/// Best score first; on a tie an app comes before a file, then the shorter name, then alphabetical.
+fn hit_order(a: &Hit, b: &Hit) -> Ordering {
+    b.score
+        .partial_cmp(&a.score)
+        .unwrap_or(Ordering::Equal)
+        .then((a.kind != "app").cmp(&(b.kind != "app")))
+        .then(a.name.len().cmp(&b.name.len()))
+        .then(a.name.cmp(&b.name))
+}
+
+/// Joins app hits and file hits into one ranked list.
+pub fn merge(mut apps: Vec<Hit>, files: Vec<Hit>, limit: usize) -> Vec<Hit> {
+    apps.extend(files);
+    apps.sort_by(hit_order);
+    apps.truncate(limit);
+    apps
+}
+
+/// A snapshot of the file index and of what learning knows, searchable without the engine's lock.
+pub struct FilesView {
+    roots: Vec<Arc<RootIndex>>,
+    learned: Arc<Learned>,
+    names: Arc<HashSet<String>>,
+    app_paths: Arc<HashSet<String>>,
+}
+
+impl FilesView {
+    pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
+        let q = Query::new(query);
+        if q.q.is_empty() {
+            return Vec::new();
+        }
+        let t = now();
+        let limit = limit.max(1);
+        let l = &*self.learned;
+        // Names that learning mentions get a full path and their boost; they are few.
+        let mut learned: Vec<Hit> = Vec::new();
+        // Every other name scores exactly its base, so only the `limit` best are kept, best first: (score, root, index).
+        let mut top: Vec<(f64, usize, usize)> = Vec::new();
+        // An alias or learned abbreviation finds its file whatever the name looks like.
+        let forced: Vec<&str> = l
+            .aliases
+            .get(&q.q)
+            .into_iter()
+            .chain(l.abbrev.get(&q.q).into_iter().flat_map(|m| m.keys()))
+            .filter_map(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
+            .collect();
+        let order = |a: &(f64, usize, usize), b: &(f64, usize, usize)| {
+            let (ra, rb) = (&self.roots[a.1], &self.roots[b.1]);
+            let (na, nb) = (ra.name(&ra.entries[a.2]), rb.name(&rb.entries[b.2]));
+            b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then(na.len().cmp(&nb.len())).then(na.cmp(nb))
+        };
+        for (ri, r) in self.roots.iter().enumerate() {
+            for (ei, e) in r.entries.iter().enumerate() {
+                let lower = r.lower(e);
+                let in_order = q.in_order_in(lower);
+                let chosen = !forced.is_empty() && forced.contains(&r.file_name(e));
+                if !in_order && !chosen {
+                    continue;
+                }
+                let base = if in_order { base_score(&q, lower) } else { None };
+                if chosen || self.names.contains(r.file_name(e)) {
+                    let path = r.path(e);
+                    if e.kind == files::Kind::App && self.app_paths.contains(&path) {
+                        continue;
+                    }
+                    if let Some((score, reason)) = score(l, &q, t, &path, base) {
+                        learned.push(Hit { name: r.name(e).to_string(), path, score, reason, kind: e.kind.as_str() });
+                    }
+                    continue;
+                }
+                let Some(b) = base else { continue };
+                let cand = (b, ri, ei);
+                if top.len() == limit && b < top[limit - 1].0 {
+                    continue;
+                }
+                let at = top.partition_point(|x| order(x, &cand) == Ordering::Less);
+                if at >= limit {
+                    continue;
+                }
+                if e.kind == files::Kind::App && self.app_paths.contains(&r.path(e)) {
+                    continue;
+                }
+                top.insert(at, cand);
+                top.truncate(limit);
+            }
+        }
+        let mut hits = learned;
+        hits.extend(top.iter().map(|c| {
+            let r = &self.roots[c.1];
+            let e = &r.entries[c.2];
+            Hit { name: r.name(e).to_string(), path: r.path(e), score: c.0, reason: "match", kind: e.kind.as_str() }
+        }));
+        hits.sort_by(hit_order);
+        hits.truncate(limit);
+        hits
+    }
 }
 
 impl Engine {
@@ -151,7 +300,9 @@ impl Engine {
             Some(p) => store::load(p),
             None => (Learned::default(), None),
         };
-        Engine { apps: Vec::new(), learned, writer: store.map(Writer::new), warning }
+        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), writer: store.map(Writer::new), warning };
+        e.rebuild_names();
+        e
     }
 
     pub fn warning(&self) -> Option<&str> {
@@ -159,9 +310,10 @@ impl Engine {
     }
 
     pub fn set_apps(&mut self, apps: Vec<AppItem>) {
+        self.app_paths = Arc::new(apps.iter().map(|a| a.path.clone()).collect());
         self.apps = apps
             .into_iter()
-            .map(|item| Prepared { lower: item.name.to_lowercase(), words: words(&item.name), item })
+            .map(|item| Prepared { lower: item.name.to_lowercase(), item })
             .collect();
     }
 
@@ -169,48 +321,78 @@ impl Engine {
         self.apps.len()
     }
 
+    fn rebuild_names(&mut self) {
+        let l = &self.learned;
+        let paths = l.usage.keys().chain(l.aliases.values()).chain(l.abbrev.values().flat_map(|m| m.keys()));
+        self.learned_names = Arc::new(paths.filter_map(|p| Path::new(p).file_name().and_then(|n| n.to_str()).map(String::from)).collect());
+    }
+
     fn save(&mut self) {
-        self.learned.evict();
+        Arc::make_mut(&mut self.learned).evict();
+        self.rebuild_names();
         if let Some(w) = &self.writer {
             w.submit(Some(self.learned.encode()));
         }
     }
 
-    pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
-        let q = query.trim().to_lowercase();
+    /// Replaces the names of one chosen folder (the scan ran outside the lock).
+    pub fn set_root(&mut self, r: RootIndex) {
+        match self.roots.iter_mut().find(|x| x.root == r.root) {
+            Some(x) => *x = Arc::new(r),
+            None => self.roots.push(Arc::new(r)),
+        }
+    }
+
+    /// Names held for every chosen folder except `root`.
+    pub fn file_count_except(&self, root: &Path) -> usize {
+        self.roots.iter().filter(|r| r.root != root).map(|r| r.entries.len()).sum()
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.roots.iter().map(|r| r.entries.len()).sum()
+    }
+
+    pub fn index_status(&self) -> Vec<FolderStatus> {
+        self.roots.iter().map(|r| FolderStatus { path: r.root.to_string_lossy().into_owned(), files: r.entries.len(), access: r.access }).collect()
+    }
+
+    /// Matches among apps only; instant. Files come from `files_view().search`.
+    pub fn search_apps(&self, query: &str, limit: usize) -> Vec<Hit> {
+        let q = Query::new(query);
         let t = now();
         let mut hits: Vec<Hit> = Vec::new();
         for p in &self.apps {
-            let a = &p.item;
-            let mut score;
-            let mut reason = "match";
-            if self.learned.aliases.get(&q).map_or(false, |p| *p == a.path) {
-                score = 100_000.0;
-                reason = "alias";
-            } else if let Some(c) = self.learned.abbrev.get(&q).and_then(|m| m.get(&a.path)) {
-                score = 10_000.0 + c.count as f64;
-                reason = "learned";
-            } else if q.is_empty() {
-                score = 0.0;
-            } else if let Some(s) = base_score(&q, &p.lower, &p.words) {
-                score = s;
-            } else {
-                continue;
+            if let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base_score(&q, &p.lower)) {
+                hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app" });
             }
-            if let Some(u) = self.learned.usage.get(&a.path) {
-                // Frequency (capped) plus recency (decays over ~a week); never outranks a better match tier.
-                let age_days = t.saturating_sub(u.last) as f64 / 86_400.0;
-                score += (u.count.min(20) as f64) * 0.5 + 10.0 / (1.0 + age_days);
-            }
-            hits.push(Hit { name: a.name.clone(), path: a.path.clone(), score, reason });
         }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.name.len().cmp(&b.name.len()))
-                .then(a.name.cmp(&b.name))
-        });
+        hits.sort_by(hit_order);
+        hits.truncate(limit);
+        hits
+    }
+
+    /// Everything a file search needs, cheap to take; the search itself holds no lock.
+    pub fn files_view(&self) -> FilesView {
+        FilesView { roots: self.roots.clone(), learned: self.learned.clone(), names: self.learned_names.clone(), app_paths: self.app_paths.clone() }
+    }
+
+    /// Apps and files together.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
+        merge(self.search_apps(query, limit), self.files_view().search(query, limit), limit)
+    }
+
+    /// Children of `dir` read now, narrowed and ordered by `query` (folders first when it is empty).
+    pub fn browse(&self, dir: &Path, query: &str, limit: usize) -> Vec<Hit> {
+        let q = Query::new(query);
+        let mut hits: Vec<Hit> = Vec::new();
+        for c in files::children(dir) {
+            let score = if q.q.is_empty() { Some(0.0) } else { base_score(&q, &c.lower) };
+            if let Some(score) = score {
+                hits.push(Hit { name: c.name, path: c.path, score, reason: "match", kind: c.kind.as_str() });
+            }
+        }
+        // Stable: equal scores keep the folders-first, by-name order of `children`.
+        hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         hits.truncate(limit);
         hits
     }
@@ -224,11 +406,11 @@ impl Engine {
     pub fn learn(&mut self, query: &str, path: &str) {
         let q = query.trim().to_lowercase();
         if !q.is_empty() {
-            let pair: &mut Pair = self.learned.abbrev.entry(q).or_default().entry(path.to_string()).or_default();
+            let pair: &mut Pair = Arc::make_mut(&mut self.learned).abbrev.entry(q).or_default().entry(path.to_string()).or_default();
             pair.count += 1;
             pair.day = store::today();
         }
-        let u = self.learned.usage.entry(path.to_string()).or_default();
+        let u = Arc::make_mut(&mut self.learned).usage.entry(path.to_string()).or_default();
         u.count += 1;
         u.last = now();
         self.save();
@@ -237,13 +419,14 @@ impl Engine {
     pub fn set_alias(&mut self, alias: &str, path: &str) {
         let a = alias.trim().to_lowercase();
         if !a.is_empty() {
-            self.learned.aliases.insert(a, path.to_string());
+            Arc::make_mut(&mut self.learned).aliases.insert(a, path.to_string());
             self.save();
         }
     }
 
     pub fn forget(&mut self) {
-        self.learned = Learned::default();
+        self.learned = Arc::default();
+        self.learned_names = Arc::default();
         if let Some(w) = &self.writer {
             w.submit(None);
         }
