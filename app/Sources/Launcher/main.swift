@@ -60,7 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
-        let readsIndex = indexProof || !args.contains { $0.hasPrefix("--") }
+        // --real-downloads-proof is the one proof that reads the real folders, and only runs on the captain's consent.
+        let readsIndex = indexProof || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
         if readsIndex { indexRoots.forEach { refresher.request(root: $0) } }
         if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root], onPaths: { dirs, lost in refresher.request(root: root, changed: lost ? nil : dirs) }) } }
 
@@ -170,6 +171,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await type("foto.p"); await pause(); panel.debugKey("\r", code: 36); await pause(0.5)
                 print("alias qzx now finds: \(core.searchAll("qzx").map { $0.name })")
                 try? FileManager.default.removeItem(atPath: core.indexRoots[0] + "/novo-arquivo.txt")
+                exit(0)
+            }
+        } else if args.contains("--real-downloads-proof") {
+            // Creates one empty disposable file in the real ~/Downloads, finds it through the panel's search and deletes it again, whatever happens.
+            Task { @MainActor in
+                let file = NSHomeDirectory() + "/Downloads/foto-launcher-proof.png"
+                defer { try? FileManager.default.removeItem(atPath: file) }
+                print("index status at start: \(core.indexStatus.map { "\($0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) files=\($0.files) access=\($0.access)" })"); fflush(stdout)
+                // The first read can wait on macOS folder prompts: wait until the counts stop changing for 3 s.
+                var last = -1, steady = 0
+                let t0 = DispatchTime.now().uptimeNanoseconds
+                while steady < 6 && DispatchTime.now().uptimeNanoseconds - t0 < 120_000_000_000 {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let total = core.indexStatus.reduce(0) { $0 + $1.files }
+                    steady = total == last && total > 0 ? steady + 1 : 0
+                    last = total
+                }
+                print("index status after reading: \(core.indexStatus.map { "\($0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) files=\($0.files) access=\($0.access)" })"); fflush(stdout)
+                FileManager.default.createFile(atPath: file, contents: Data())
+                let t1 = DispatchTime.now().uptimeNanoseconds
+                var rows: [Hit] = []
+                while DispatchTime.now().uptimeNanoseconds - t1 < 5_000_000_000 {
+                    rows = core.searchAll("foto-launcher-proof")
+                    if rows.first?.path == file { break }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                print(String(format: "first row after %.2f s: %@ kind=%@ path=%@", Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e9, rows.first?.name ?? "none", rows.first?.kind ?? "-", (rows.first?.path ?? "-").replacingOccurrences(of: NSHomeDirectory(), with: "~")))
+                panel.toggle(); try? await Task.sleep(for: .milliseconds(400))
+                for c in "foto-launcher-proof" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(30)) }
+                try? await Task.sleep(for: .milliseconds(600))
+                print("panel list: \(panel.debugList)"); fflush(stdout)
+                panel.hide()
                 exit(0)
             }
         } else if args.contains("--busy-proof") {
