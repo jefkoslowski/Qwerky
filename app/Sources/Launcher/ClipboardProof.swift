@@ -83,7 +83,10 @@ extension AppDelegate {
             settings.show(.privacy); await pause(0.8)
             check("Settings › Privacy has the switch and a Clipboard access row that reads Off", settings.debugPageText.contains("Keep a clipboard history") && settings.debugRowControlText("Clipboard access") == "Off", settings.debugRowControlText("Clipboard access"))
             macOS = .ask
+            settings.debugScroll(to: 150); await pause(0.2)
+            let scrolled = settings.debugScrollY
             settings.debugUse(row: "Keep a clipboard history"); await pause(0.4)
+            check("turning the switch on leaves the Privacy page scrolled where it was", scrolled > 100 && settings.debugScrollY == scrolled, "\(scrolled) \(settings.debugScrollY)")
             check("the switch turns the history on, in the setting, the history and config.toml", prefs.clipboardOn && history.enabled && ((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("clipboard_history = true"))
             check("while macOS still asks, the history waits", history.access == .waiting)
             check("the access row reads Waiting for you as soon as the switch is turned on, without reopening the page", settings.debugRowControlText("Clipboard access") == "Waiting for you", settings.debugRowControlText("Clipboard access"))
@@ -92,6 +95,7 @@ extension AppDelegate {
             check("a copy made while macOS asks is not kept", history.entries.isEmpty, "\(texts(history))")
             macOS = .alwaysDeny
             settings.debugBecomeKey(); await pause(0.3)
+            check("coming back to Settings leaves the Privacy page scrolled where it was", settings.debugScrollY == scrolled, "\(scrolled) \(settings.debugScrollY)")
             check("coming back from System Settings, the access row reads Blocked after macOS's answer changed", settings.debugRowControlText("Clipboard access") == "Blocked", settings.debugRowControlText("Clipboard access"))
             check("when macOS blocks Launcher the history says so", history.access == .denied)
             await copy("denied-copy")

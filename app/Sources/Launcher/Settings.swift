@@ -98,7 +98,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     func windowDidResignKey(_ notification: Notification) { panel.endPreview() }
     /// Privacy shows answers that change in System Settings (Accessibility, Full Disk Access, the clipboard's Paste from Other Apps),
     /// so coming back from there reads them again.
-    func windowDidBecomeKey(_ notification: Notification) { if tab == .privacy { rebuildPage() } }
+    func windowDidBecomeKey(_ notification: Notification) { if tab == .privacy { rebuildPage(keepingScroll: true) } }
     func debugBecomeKey() { windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification)) }
     /// The state label in the row titled `title`, as drawn now.
     func debugRowControlText(_ title: String) -> String {
@@ -281,7 +281,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
 
     // MARK: page
 
-    func rebuildPage() {
+    /// `keepingScroll`: a refresh while someone reads the page leaves it where it was instead of returning to the top.
+    func rebuildPage(keepingScroll: Bool = false) {
+        let y = scroll.contentView.bounds.origin.y
         liveTimer?.invalidate(); liveTimer = nil
         handlers = []
         titleLabel.stringValue = tab.title
@@ -323,8 +325,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
         ])
-        scroll.documentView?.scroll(.zero)
+        if keepingScroll {
+            doc.layoutSubtreeIfNeeded()
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(y, max(0, doc.frame.height - scroll.contentView.bounds.height))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        } else {
+            scroll.documentView?.scroll(.zero)
+        }
     }
+    func debugScroll(to y: CGFloat) { scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView) }
+    var debugScrollY: CGFloat { scroll.contentView.bounds.origin.y }
 
     /// Every string on the page on screen, for the proofs.
     var debugPageText: String {
