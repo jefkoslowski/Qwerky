@@ -966,6 +966,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
+    var debugWindowNumber: Int { panel.windowNumber }
+
     func captureScreen(to path: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

@@ -14,6 +14,16 @@ extension AppDelegate {
             @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) } }
             @MainActor func key(_ c: String, _ code: UInt16, _ m: NSEvent.ModifierFlags = []) async { panel.debugKey(c, code: code, modifiers: m); await pause(0.25) }
             @MainActor func shot(_ n: String) { panel.captureScreen(to: "\(dir)/\(n).png") }
+            /// A recording of the panel window across a theme swap, so the 0.2 s crossfade is on film; evidence, nothing asserts on it. The recorder needs a moment to start, so the swap waits for it.
+            @MainActor func swapRecording(_ n: String, _ swap: () -> Void) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                p.arguments = ["-v", "-V", "2", "-l", "\(panel.debugWindowNumber)", "\(dir)/\(n).mov"]
+                try? p.run()
+                Thread.sleep(forTimeInterval: 0.8)
+                swap()
+                p.waitUntilExit()
+            }
             @MainActor func fresh() async { panel.hide(); await pause(0.3); panel.toggle(); await pause(0.4) }
             @MainActor func rows() -> [String] { panel.debugListWithBadges }
             @MainActor func texts(_ h: ClipboardHistory) -> [String] { h.listed.map(\.text) }
@@ -203,7 +213,7 @@ extension AppDelegate {
             check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             panel.animates = true
             let glassTop = panel.debugGlassTop
-            panel.apply(themes.load("retro-phosphor").theme)
+            swapRecording("swap-glass-to-solid") { panel.apply(themes.load("retro-phosphor").theme) }
             check("the moment a solid theme is applied, what the panel draws has not moved", abs(panel.debugGlassTop - glassTop) < 0.5, "\(glassTop) → \(panel.debugGlassTop)")
             panel.animates = false
             await pause(0.3)
@@ -214,7 +224,7 @@ extension AppDelegate {
             shot("6-clipboard-plain")
             check("after the panel widens, the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             panel.animates = true
-            panel.apply(themes.load(themes.choice).theme)
+            swapRecording("swap-solid-to-glass") { panel.apply(themes.load(themes.choice).theme) }
             check("the moment the glass theme comes back, what the panel draws has not moved", abs(panel.debugGlassTop - glassTop) < 0.5, "\(glassTop) → \(panel.debugGlassTop)")
             panel.animates = false
             await pause(0.3)
