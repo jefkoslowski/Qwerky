@@ -40,3 +40,18 @@ These are known limits. Each is listed so a designer does not read a Doop mock-u
 ## Keeping this file true
 
 When a limit changes, update the row here in the same change. If a new screen needs something not in the table, add a row before it is prototyped.
+
+## Left out of Doop on purpose
+
+- **⌘4 Clipboard history.** It is not built on `main`. It exists only on the clipboard history branch (task LAUN-29), which is not merged. Doop has no ⌘4 tab, no Clipboard screen and no Clipboard tile until that work is merged. When it merges, add the ⌘4 tab, its screen and the tile in the same change.
+- **Frames for not-yet-built features** are kept out of the launcher flow until they are built or merged.
+
+## Planned gaps in the Doop update
+
+These are gaps in the current Doop prototype that are not closed yet:
+
+- **Fonts.** The app uses the system font for the default theme; Doop uses a web substitute, so glyph widths and line heights can differ from the captures.
+- **Liquid Glass and the desktop backdrop.** Doop frames use a sample desktop and translucent fills, not real glass.
+- **Real query text.** The captures use "saf"; some frames use "sfi" to match the existing flow. Do not treat those words as the app's fixed behaviour.
+- **Footer hints.** Some captures do not show the bottom hint bar, so the Doop footer is an approximation until a capture shows it.
+- **Shared components.** The launcher panel and the Settings window frame are being built once as Doop shared components; frames that use them are checked against the captures, but not every frame has been checked yet.
