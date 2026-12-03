@@ -3,6 +3,8 @@
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 /// Names kept in all chosen folders together. A guard against a runaway folder, not a working limit: far above what a person keeps in them.
 pub const TOTAL_NAMES: usize = 3_000_000;
@@ -172,6 +174,9 @@ pub struct FolderStatus {
 
 /// The chosen folders. `LAUNCHER_INDEX_DIRS` (colon-separated) replaces the defaults, for tests and proofs.
 pub fn index_roots() -> Vec<PathBuf> {
+    if let Some(v) = CHOSEN.lock().unwrap().clone() {
+        return v;
+    }
     if let Some(v) = std::env::var_os("LAUNCHER_INDEX_DIRS") {
         return std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect();
     }
@@ -183,8 +188,22 @@ pub fn index_roots() -> Vec<PathBuf> {
     v
 }
 
+/// Folders the person chose in Settings; replaces the defaults and `LAUNCHER_INDEX_DIRS`. None means "use those".
+static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+pub fn set_index_roots(roots: Option<Vec<PathBuf>>) {
+    *CHOSEN.lock().unwrap() = roots;
+}
+
+static SKIP_HIDDEN: AtomicBool = AtomicBool::new(true);
+
+/// Whether names starting with a dot are left out of the index (the default). Takes effect at the next read of a folder.
+pub fn set_skip_hidden(skip: bool) {
+    SKIP_HIDDEN.store(skip, Ordering::Relaxed);
+}
+
 fn skipped(name: &str) -> bool {
-    name.starts_with('.') || name == "node_modules"
+    (name.starts_with('.') && SKIP_HIDDEN.load(Ordering::Relaxed)) || name == "node_modules"
 }
 
 fn extension_is_package(name: &str) -> bool {

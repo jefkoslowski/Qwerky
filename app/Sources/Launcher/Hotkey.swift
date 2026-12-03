@@ -3,17 +3,88 @@ import Foundation
 
 nonisolated(unsafe) private var hotkeyAction: (@Sendable () -> Void)?
 
-/// Registers ⌘Space as a global shortcut. Returns false when another app holds it (Spotlight by default).
+/// A global shortcut: a Carbon key code and modifier mask (cmdKey, optionKey, controlKey, shiftKey).
+struct Hotkey: Equatable, Sendable {
+    var key: UInt32
+    var mods: UInt32
+
+    static let standard = Hotkey(key: UInt32(kVK_Space), mods: UInt32(cmdKey))
+    /// What to offer when the chosen combination belongs to another app.
+    /// ⌘ becomes ⌃ (⌘ Space → ⌃ Space), then ⌃ becomes ⌥, and a shortcut with neither gains ⌃.
+    var alternative: Hotkey {
+        var m = mods
+        if m & UInt32(cmdKey) != 0 { m = (m & ~UInt32(cmdKey)) | UInt32(controlKey) }
+        else if m & UInt32(controlKey) != 0 { m = (m & ~UInt32(controlKey)) | UInt32(optionKey) }
+        else { m |= UInt32(controlKey) }
+        return Hotkey(key: key, mods: m)
+    }
+
+    /// "⌘ Space", with the modifiers in the order macOS menus write them.
+    var text: String { (modifierSymbols + [keyName]).joined(separator: " ") }
+    var modifierSymbols: [String] {
+        [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")].filter { mods & UInt32($0.0) != 0 }.map(\.1)
+    }
+    var keyName: String { Hotkey.names[key] ?? "Key \(key)" }
+
+    /// The keys a shortcut can use that have no printable name of their own.
+    private static let names: [UInt32: String] = {
+        var n: [UInt32: String] = [
+            UInt32(kVK_Space): "Space", UInt32(kVK_Return): "Return", UInt32(kVK_Tab): "Tab", UInt32(kVK_Delete): "Delete", UInt32(kVK_Escape): "Esc",
+            UInt32(kVK_LeftArrow): "←", UInt32(kVK_RightArrow): "→", UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓",
+        ]
+        let f: [Int] = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12]
+        for (i, c) in f.enumerated() { n[UInt32(c)] = "F\(i + 1)" }
+        let letters: [(Int, String)] = [(kVK_ANSI_A, "A"), (kVK_ANSI_B, "B"), (kVK_ANSI_C, "C"), (kVK_ANSI_D, "D"), (kVK_ANSI_E, "E"), (kVK_ANSI_F, "F"), (kVK_ANSI_G, "G"), (kVK_ANSI_H, "H"), (kVK_ANSI_I, "I"), (kVK_ANSI_J, "J"), (kVK_ANSI_K, "K"), (kVK_ANSI_L, "L"), (kVK_ANSI_M, "M"), (kVK_ANSI_N, "N"), (kVK_ANSI_O, "O"), (kVK_ANSI_P, "P"), (kVK_ANSI_Q, "Q"), (kVK_ANSI_R, "R"), (kVK_ANSI_S, "S"), (kVK_ANSI_T, "T"), (kVK_ANSI_U, "U"), (kVK_ANSI_V, "V"), (kVK_ANSI_W, "W"), (kVK_ANSI_X, "X"), (kVK_ANSI_Y, "Y"), (kVK_ANSI_Z, "Z"), (kVK_ANSI_0, "0"), (kVK_ANSI_1, "1"), (kVK_ANSI_2, "2"), (kVK_ANSI_3, "3"), (kVK_ANSI_4, "4"), (kVK_ANSI_5, "5"), (kVK_ANSI_6, "6"), (kVK_ANSI_7, "7"), (kVK_ANSI_8, "8"), (kVK_ANSI_9, "9"), (kVK_ANSI_Comma, ","), (kVK_ANSI_Period, "."), (kVK_ANSI_Slash, "/"), (kVK_ANSI_Semicolon, ";"), (kVK_ANSI_Quote, "'"), (kVK_ANSI_Minus, "-"), (kVK_ANSI_Equal, "=")]
+        for (c, t) in letters { n[UInt32(c)] = t }
+        return n
+    }()
+
+    /// The Carbon mask for the modifier keys an event carries.
+    static func mask(_ f: NSEvent.ModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if f.contains(.command) { m |= UInt32(cmdKey) }
+        if f.contains(.option) { m |= UInt32(optionKey) }
+        if f.contains(.control) { m |= UInt32(controlKey) }
+        if f.contains(.shift) { m |= UInt32(shiftKey) }
+        return m
+    }
+}
+
+import AppKit
+
+/// Owns the one global shortcut. Another app holding the combination makes `register` fail, and the previous shortcut keeps working.
 @MainActor
-func registerHotkey(_ action: @escaping @Sendable () -> Void) -> Bool {
-    hotkeyAction = action
-    var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-    InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-        DispatchQueue.main.async { hotkeyAction?() }
-        return noErr
-    }, 1, &spec, nil, nil)
-    var ref: EventHotKeyRef?
-    let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: 1)
-    let status = RegisterEventHotKey(UInt32(kVK_Space), UInt32(cmdKey), id, GetApplicationEventTarget(), 0, &ref)
-    return status == noErr
+final class HotkeyCenter {
+    private var ref: EventHotKeyRef?
+    private var installed = false
+    private(set) var current: Hotkey?
+
+    func setAction(_ action: @escaping @Sendable () -> Void) { hotkeyAction = action }
+
+    /// True when `key` is now the shortcut.
+    func register(_ key: Hotkey) -> Bool {
+        if !installed {
+            installed = true
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+                DispatchQueue.main.async { hotkeyAction?() }
+                return noErr
+            }, 1, &spec, nil, nil)
+        }
+        let previous = ref
+        if let previous { UnregisterEventHotKey(previous); ref = nil }
+        var next: EventHotKeyRef?
+        let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: 1)
+        if RegisterEventHotKey(key.key, key.mods, id, GetApplicationEventTarget(), 0, &next) == noErr {
+            ref = next
+            current = key
+            return true
+        }
+        // The new combination is taken: put the old one back so the launcher never ends up with none.
+        if let old = current {
+            var back: EventHotKeyRef?
+            if RegisterEventHotKey(old.key, old.mods, id, GetApplicationEventTarget(), 0, &back) == noErr { ref = back }
+        }
+        return false
+    }
 }

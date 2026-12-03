@@ -237,3 +237,104 @@ pub extern "C" fn lp_warnings(h: *mut PluginHandle) -> *mut c_char {
     };
     CString::new(out).unwrap().into_raw()
 }
+
+/// Replaces the folders whose names are indexed with the JSON array `roots_json`; `"null"` goes back to the defaults.
+#[no_mangle]
+pub extern "C" fn lc_set_index_roots(roots_json: *const c_char) {
+    files::set_index_roots(serde_json::from_str::<Option<Vec<PathBuf>>>(&s(roots_json)).unwrap_or(None));
+}
+
+/// Stops indexing `root` and drops its names.
+#[no_mangle]
+pub extern "C" fn lc_index_drop(h: *mut Handle, root: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().drop_root(std::path::Path::new(&s(root)));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_set_skip_hidden(skip: bool) {
+    files::set_skip_hidden(skip);
+}
+
+fn json_out<T: serde::Serialize>(v: &T, empty: &str) -> *mut c_char {
+    CString::new(serde_json::to_string(v).unwrap_or_else(|_| empty.into())).unwrap().into_raw()
+}
+
+/// JSON `{abbreviations, launches, top: [[abbreviation, path, times], ...]}` with at most `top` rows.
+#[no_mangle]
+pub extern "C" fn lc_learning_stats(h: *mut Handle, top: usize) -> *mut c_char {
+    match unsafe { h.as_ref() } {
+        Some(h) => json_out(&h.0.lock().unwrap().learning_stats(top), "{}"),
+        None => json_out(&crate::LearningStats { abbreviations: 0, launches: 0, top: Vec::new() }, "{}"),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_set_learning(h: *mut Handle, on: bool) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().set_learning(on);
+    }
+}
+
+/// Drops what is older than `days`; 0 keeps everything.
+#[no_mangle]
+pub extern "C" fn lc_prune(h: *mut Handle, days: u32) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().prune(if days == 0 { None } else { Some(days) });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_forget_abbreviation(h: *mut Handle, abbrev: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().forget_abbreviation(&s(abbrev));
+    }
+}
+
+/// Forgets abbreviations and counts; aliases stay.
+#[no_mangle]
+pub extern "C" fn lc_forget_learning(h: *mut Handle) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().forget_learning();
+    }
+}
+
+/// JSON array of `[alias, path]`.
+#[no_mangle]
+pub extern "C" fn lc_aliases(h: *mut Handle) -> *mut c_char {
+    match unsafe { h.as_ref() } {
+        Some(h) => json_out(&h.0.lock().unwrap().aliases(), "[]"),
+        None => json_out(&Vec::<(String, String)>::new(), "[]"),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lc_remove_alias(h: *mut Handle, alias: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().remove_alias(&s(alias));
+    }
+}
+
+/// JSON `{call_ms, memory_mb, plugins: [{name, version, permissions, origin, off}]}`.
+#[no_mangle]
+pub extern "C" fn lp_list(h: *mut PluginHandle) -> *mut c_char {
+    match unsafe { h.as_ref() } {
+        Some(h) => json_out(&h.0.lock().unwrap().list(), "{}"),
+        None => CString::new("{}").unwrap().into_raw(),
+    }
+}
+
+/// Reads the plugin folder `dir` without installing it: JSON `{name, version, permissions}` or `{error}`.
+#[no_mangle]
+pub extern "C" fn lp_inspect(dir: *const c_char) -> *mut c_char {
+    json_out(&crate::plugins::inspect(std::path::Path::new(&s(dir))), "{}")
+}
+
+/// Loads the plugins again from their folder, so one just installed or removed takes effect.
+#[no_mangle]
+pub extern "C" fn lp_reload(h: *mut PluginHandle) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().reload();
+    }
+}

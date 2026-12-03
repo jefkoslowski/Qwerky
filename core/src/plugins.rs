@@ -5,21 +5,22 @@ use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Longest a plugin may take to load or answer one query.
 pub const CALL_LIMIT: Duration = Duration::from_millis(50);
-const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
+pub const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
 const MAX_HITS: usize = 9;
 const MAX_TEXT: usize = 10_000;
 const MAX_SCRIPT: u64 = 256 * 1024;
 
 /// Plugins shipped inside the app: (origin, manifest, script).
-const BUILTIN: [(&str, &str, &str); 2] = [
+const BUILTIN: [(&str, &str, &str); 3] = [
     ("built-in Calculator", include_str!("../plugins/calculator/plugin.toml"), include_str!("../plugins/calculator/main.luau")),
     ("built-in Emoji", include_str!("../plugins/emoji/plugin.toml"), include_str!("../plugins/emoji/main.luau")),
+    ("built-in Unit converter", include_str!("../plugins/units/plugin.toml"), include_str!("../plugins/units/main.luau")),
 ];
 
 #[derive(Deserialize)]
@@ -48,6 +49,10 @@ pub struct PluginResults {
 
 struct Plugin {
     name: String,
+    version: String,
+    permissions: Vec<String>,
+    /// "built-in" or the folder name under the user's plugins folder.
+    origin: String,
     clipboard: bool,
     /// Owns the VM; `query` and the interrupt closure are only valid while it lives.
     _lua: Lua,
@@ -60,6 +65,39 @@ pub struct PluginHost {
     plugins: Vec<Plugin>,
     limit: Duration,
     warnings: Vec<String>,
+    user_dir: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+pub struct PluginInfo {
+    pub name: String,
+    pub version: String,
+    pub permissions: Vec<String>,
+    /// "built-in" or the plugin's folder name.
+    pub origin: String,
+    /// Turned off for this session after an error or a slow answer.
+    pub off: bool,
+}
+
+#[derive(Serialize)]
+pub struct PluginList {
+    pub call_ms: u64,
+    pub memory_mb: usize,
+    pub plugins: Vec<PluginInfo>,
+}
+
+/// Reads a plugin folder the way loading would, without keeping it: its manifest, or why it cannot be used.
+pub fn inspect(dir: &Path) -> serde_json::Value {
+    let (Ok(manifest), Ok(script)) = (fs::read_to_string(dir.join("plugin.toml")), fs::read_to_string(dir.join("main.luau"))) else {
+        return serde_json::json!({ "error": "The folder needs a plugin.toml and a main.luau." });
+    };
+    if fs::metadata(dir.join("main.luau")).map(|m| m.len() > MAX_SCRIPT).unwrap_or(true) {
+        return serde_json::json!({ "error": "main.luau must be under 256 KB." });
+    }
+    match PluginHost::with_limit(None, CALL_LIMIT).load("", &manifest, &script) {
+        Ok(p) => serde_json::json!({ "name": p.name, "version": p.version, "permissions": p.permissions }),
+        Err(e) => serde_json::json!({ "error": e }),
+    }
 }
 
 impl PluginHost {
@@ -69,7 +107,7 @@ impl PluginHost {
     }
 
     pub fn with_limit(user_dir: Option<&Path>, limit: Duration) -> Self {
-        let mut host = PluginHost { plugins: Vec::new(), limit, warnings: Vec::new() };
+        let mut host = PluginHost { plugins: Vec::new(), limit, warnings: Vec::new(), user_dir: user_dir.map(Path::to_path_buf) };
         for (origin, manifest, script) in BUILTIN {
             host.add(origin, manifest, script);
         }
@@ -93,18 +131,31 @@ impl PluginHost {
         &self.warnings
     }
 
+    pub fn list(&self) -> PluginList {
+        PluginList {
+            call_ms: self.limit.as_millis() as u64,
+            memory_mb: MEMORY_LIMIT / (1024 * 1024),
+            plugins: self.plugins.iter().map(|p| PluginInfo { name: p.name.clone(), version: p.version.clone(), permissions: p.permissions.clone(), origin: p.origin.clone(), off: p.off }).collect(),
+        }
+    }
+
+    /// Loads every plugin again from the same folder; plugins that were turned off start fresh.
+    pub fn reload(&mut self) {
+        *self = PluginHost::with_limit(self.user_dir.clone().as_deref(), self.limit);
+    }
+
     pub fn plugin_names(&self) -> Vec<&str> {
         self.plugins.iter().filter(|p| !p.off).map(|p| p.name.as_str()).collect()
     }
 
     fn add(&mut self, origin: &str, manifest: &str, script: &str) {
-        match self.load(manifest, script) {
+        match self.load(origin, manifest, script) {
             Ok(p) => self.plugins.push(p),
             Err(e) => self.warnings.push(format!("Plugin {origin} skipped: {e}")),
         }
     }
 
-    fn load(&self, manifest: &str, script: &str) -> Result<Plugin, String> {
+    fn load(&self, origin: &str, manifest: &str, script: &str) -> Result<Plugin, String> {
         let m: Manifest = toml::from_str(manifest).map_err(|e| format!("invalid manifest ({})", e.message()))?;
         if m.name.trim().is_empty() || m.version.trim().is_empty() {
             return Err("manifest needs a name and a version".into());
@@ -139,7 +190,8 @@ impl PluginHost {
         deadline.set(None);
         let table = loaded.map_err(|e| format!("could not load ({})", first_line(&e)))?;
         let query: Function = table.get("query").map_err(|_| "main.luau must return a table with a query function".to_string())?;
-        Ok(Plugin { name: m.name, clipboard: m.permissions.iter().any(|p| p == "clipboard"), _lua: lua, query, deadline, off: false })
+        let origin = origin.strip_prefix("built-in ").map_or(origin, |_| "built-in").to_string();
+        Ok(Plugin { name: m.name, version: m.version, clipboard: m.permissions.iter().any(|p| p == "clipboard"), permissions: m.permissions, origin, _lua: lua, query, deadline, off: false })
     }
 
     /// Asks every active plugin; a plugin that errors or exceeds the time limit is turned off.

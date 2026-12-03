@@ -39,6 +39,17 @@ struct Prepared {
     lower: String,
 }
 
+/// What Settings > Learning shows.
+#[derive(Debug, Serialize)]
+pub struct LearningStats {
+    /// Typed abbreviations that are remembered for an item.
+    pub abbreviations: usize,
+    /// Times an item was opened since learning began.
+    pub launches: u64,
+    /// The most used abbreviations, most used first: (abbreviation, item path, times).
+    pub top: Vec<(String, String, u32)>,
+}
+
 pub struct Engine {
     apps: Vec<Prepared>,
     /// What a file search reads. They are shared, so a search can run after the engine's lock is released while a later change copies them.
@@ -49,6 +60,8 @@ pub struct Engine {
     learned: Arc<Learned>,
     writer: Option<Writer>,
     warning: Option<String>,
+    /// Off: choosing an item records nothing.
+    learning: bool,
 }
 
 pub fn default_roots() -> Vec<PathBuf> {
@@ -60,6 +73,11 @@ pub fn default_roots() -> Vec<PathBuf> {
         v.push(Path::new(&h).join("Applications"));
     }
     v
+}
+
+/// The folders that would be indexed right now.
+pub fn index_roots_for_tests() -> Vec<PathBuf> {
+    files::index_roots()
 }
 
 pub(crate) fn now() -> u64 {
@@ -300,7 +318,7 @@ impl Engine {
             Some(p) => store::load(p),
             None => (Learned::default(), None),
         };
-        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), writer: store.map(Writer::new), warning };
+        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), writer: store.map(Writer::new), warning, learning: true };
         e.rebuild_names();
         e
     }
@@ -393,6 +411,9 @@ impl Engine {
 
     /// Records that `path` was chosen after typing `query`.
     pub fn learn(&mut self, query: &str, path: &str) {
+        if !self.learning {
+            return;
+        }
         let q = query.trim().to_lowercase();
         if !q.is_empty() {
             let pair: &mut Pair = Arc::make_mut(&mut self.learned).abbrev.entry(q).or_default().entry(path.to_string()).or_default();
@@ -413,6 +434,68 @@ impl Engine {
         }
     }
 
+    pub fn set_learning(&mut self, on: bool) {
+        self.learning = on;
+    }
+
+    /// Drops abbreviations and counts older than `days` (by their last use); None keeps everything. Aliases stay.
+    pub fn prune(&mut self, days: Option<u32>) {
+        let Some(days) = days else { return };
+        let t = store::today().saturating_sub(days);
+        let l = Arc::make_mut(&mut self.learned);
+        let before = l.pair_count() + l.usage.len();
+        for m in l.abbrev.values_mut() {
+            m.retain(|_, p| p.day >= t);
+        }
+        l.abbrev.retain(|_, m| !m.is_empty());
+        l.usage.retain(|_, u| u.last / 86_400 >= t as u64);
+        if l.pair_count() + l.usage.len() != before {
+            self.save();
+        }
+    }
+
+    pub fn learning_stats(&self, top: usize) -> LearningStats {
+        let l = &self.learned;
+        let mut all: Vec<(String, String, u32)> = l.abbrev.iter().flat_map(|(q, m)| m.iter().map(move |(p, v)| (q.clone(), p.clone(), v.count))).collect();
+        all.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1)));
+        all.truncate(top);
+        LearningStats { abbreviations: l.pair_count(), launches: l.usage.values().map(|u| u.count as u64).sum(), top: all }
+    }
+
+    /// Forgets what one typed abbreviation learned.
+    pub fn forget_abbreviation(&mut self, abbrev: &str) {
+        if Arc::make_mut(&mut self.learned).abbrev.remove(&abbrev.trim().to_lowercase()).is_some() {
+            self.save();
+        }
+    }
+
+    /// Forgets every abbreviation and use count; aliases stay.
+    pub fn forget_learning(&mut self) {
+        let l = Arc::make_mut(&mut self.learned);
+        l.abbrev.clear();
+        l.usage.clear();
+        self.save();
+    }
+
+    /// Aliases with the item each opens, sorted by alias.
+    pub fn aliases(&self) -> Vec<(String, String)> {
+        let mut v: Vec<_> = self.learned.aliases.iter().map(|(a, p)| (a.clone(), p.clone())).collect();
+        v.sort();
+        v
+    }
+
+    pub fn remove_alias(&mut self, alias: &str) {
+        if Arc::make_mut(&mut self.learned).aliases.remove(&alias.trim().to_lowercase()).is_some() {
+            self.save();
+        }
+    }
+
+    /// Stops indexing a folder and drops its names.
+    pub fn drop_root(&mut self, root: &Path) {
+        self.roots.retain(|r| r.root != root);
+    }
+
+    /// Erases everything learned, aliases included, and deletes the learned-data file.
     pub fn forget(&mut self) {
         self.learned = Arc::default();
         self.learned_names = Arc::default();

@@ -50,7 +50,37 @@ final class Plugins: @unchecked Sendable {
     }
 
     var warnings: [String] { (try? JSONDecoder().decode([String].self, from: json(lp_warnings(handle)))) ?? [] }
+
+    struct Info: Decodable, Sendable {
+        let name: String
+        let version: String
+        let permissions: [String]
+        /// "built-in" or the plugin's folder name.
+        let origin: String
+        let off: Bool
+    }
+    struct Listing: Decodable, Sendable {
+        let call_ms: Int
+        let memory_mb: Int
+        let plugins: [Info]
+    }
+
+    var list: Listing { (try? JSONDecoder().decode(Listing.self, from: json(lp_list(handle)))) ?? Listing(call_ms: 0, memory_mb: 0, plugins: []) }
+
+    /// A plugin folder's name, version and permissions, or the reason it cannot be used.
+    static func inspect(_ dir: String) -> Result<(name: String, version: String, permissions: [String]), PluginError> {
+        guard let p = lp_inspect(dir) else { return .failure(PluginError(message: "Could not read the folder.")) }
+        defer { lc_free(p) }
+        let o = (try? JSONSerialization.jsonObject(with: Data(String(cString: p).utf8))) as? [String: Any] ?? [:]
+        if let e = o["error"] as? String { return .failure(PluginError(message: e)) }
+        return .success((o["name"] as? String ?? "", o["version"] as? String ?? "", o["permissions"] as? [String] ?? []))
+    }
+
+    /// Loads the plugins again from their folder.
+    func reload() { lp_reload(handle) }
 }
+
+struct PluginError: Error { let message: String }
 
 /// Thin wrapper over the Rust core; the core serialises access with its own lock.
 final class Core: @unchecked Sendable {
@@ -127,6 +157,50 @@ final class Core: @unchecked Sendable {
         defer { lc_free(p) }
         return (try? JSONDecoder().decode([Hit].self, from: Data(String(cString: p).utf8))) ?? []
     }
+
+    struct Learning: Decodable, Sendable {
+        let abbreviations: Int
+        let launches: Int
+        /// Abbreviation, item path and times chosen, most used first.
+        let top: [Row]
+        struct Row: Decodable, Sendable {
+            let abbreviation: String, path: String, times: Int
+            init(from d: Decoder) throws {
+                var c = try d.unkeyedContainer()
+                abbreviation = try c.decode(String.self); path = try c.decode(String.self); times = try c.decode(Int.self)
+            }
+        }
+    }
+
+    func learning(top: Int = 8) -> Learning {
+        guard let p = lc_learning_stats(handle, top) else { return Learning(abbreviations: 0, launches: 0, top: []) }
+        defer { lc_free(p) }
+        return (try? JSONDecoder().decode(Learning.self, from: Data(String(cString: p).utf8))) ?? Learning(abbreviations: 0, launches: 0, top: [])
+    }
+
+    func setLearning(_ on: Bool) { lc_set_learning(handle, on) }
+    /// Drops what is older than `days`; nil keeps everything.
+    func prune(days: Int?) { lc_prune(handle, UInt32(days ?? 0)) }
+    func forgetAbbreviation(_ a: String) { lc_forget_abbreviation(handle, a) }
+    /// Abbreviations and counts only; aliases stay.
+    func forgetLearning() { lc_forget_learning(handle) }
+
+    /// Alias and the path it opens, sorted by alias.
+    var aliases: [(alias: String, path: String)] {
+        guard let p = lc_aliases(handle) else { return [] }
+        defer { lc_free(p) }
+        let rows = (try? JSONDecoder().decode([[String]].self, from: Data(String(cString: p).utf8))) ?? []
+        return rows.compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+    }
+    func removeAlias(_ a: String) { lc_remove_alias(handle, a) }
+
+    /// Replaces the indexed folders; nil goes back to the defaults.
+    func setIndexRoots(_ roots: [String]?) {
+        let json = roots.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+        lc_set_index_roots(json)
+    }
+    func dropIndexRoot(_ root: String) { lc_index_drop(handle, root) }
+    func setSkipHidden(_ skip: Bool) { lc_set_skip_hidden(skip) }
 
     func learn(_ query: String, path: String) { lc_learn(handle, query, path) }
     func uses(_ query: String, path: String) -> Int { Int(lc_uses(handle, query, path)) }

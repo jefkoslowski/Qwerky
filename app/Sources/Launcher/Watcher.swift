@@ -33,4 +33,15 @@ final class AppWatcher: @unchecked Sendable {
         FSEventStreamSetDispatchQueue(s, DispatchQueue(label: "launcher.watch"))
         FSEventStreamStart(s)
     }
+
+    /// Stops the stream; `box` must outlive it, which is why this runs before the watcher goes away.
+    func stop() {
+        guard let s = stream else { return }
+        FSEventStreamStop(s)
+        FSEventStreamInvalidate(s)
+        FSEventStreamRelease(s)
+        stream = nil
+    }
+
+    deinit { stop() }
 }

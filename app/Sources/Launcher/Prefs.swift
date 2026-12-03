@@ -1,0 +1,108 @@
+import Carbon
+import Foundation
+
+enum PanelSize: String, CaseIterable { case compact = "Compact", regular = "Regular", large = "Large"
+    var scale: CGFloat { self == .compact ? 0.9 : self == .large ? 1.25 : 1 }
+}
+enum AppearOn: String, CaseIterable { case cursor = "Screen with cursor", main = "Main display" }
+
+/// Every setting, kept in `config.toml` in the data folder. The file is written after each change and can be revealed, exported and imported.
+struct Prefs: Equatable {
+    var hotkey = Hotkey.standard
+    var showMenuIcon = true
+    var showDockIcon = false
+    var panelSize = PanelSize.regular
+    var appearOn = AppearOn.cursor
+    var learn = true
+    /// Days of learned history kept; 0 keeps it forever.
+    var keepDays = 0
+    var ignoreHidden = true
+    var logLevel = LogLevel.errors
+    /// Folders whose names are searched; nil means the defaults.
+    var indexFolders: [String]? = nil
+    var theme: String? = nil
+
+    static let keepChoices: [(label: String, days: Int)] = [("30 days", 30), ("90 days", 90), ("1 year", 365), ("Forever", 0)]
+
+    private static let modifierNames: [(String, Int)] = [("command", cmdKey), ("option", optionKey), ("control", controlKey), ("shift", shiftKey)]
+
+    /// The file's text: one `key = value` per line, with the keys a person may edit by hand.
+    func toml() -> String {
+        func str(_ s: String) -> String { String(data: (try? JSONEncoder.plain.encode(s)) ?? Data(), encoding: .utf8) ?? "\"\"" }
+        var out = ["# Launcher settings. Edit and use Import in Settings > Advanced, or change them in Settings."]
+        out.append("hotkey_key_code = \(hotkey.key)")
+        out.append("hotkey_modifiers = [" + Prefs.modifierNames.filter { hotkey.mods & UInt32($0.1) != 0 }.map { str($0.0) }.joined(separator: ", ") + "]")
+        out.append("show_menu_icon = \(showMenuIcon)")
+        out.append("show_dock_icon = \(showDockIcon)")
+        out.append("panel_size = " + str(panelSize.rawValue.lowercased()))
+        out.append("appear_on = " + str(appearOn == .main ? "main" : "cursor"))
+        out.append("learn_from_use = \(learn)")
+        out.append("keep_history_days = \(keepDays)")
+        out.append("ignore_hidden = \(ignoreHidden)")
+        out.append("log_level = " + str(logLevel.rawValue.lowercased()))
+        if let f = indexFolders { out.append("index_folders = [" + f.map(str).joined(separator: ", ") + "]") }
+        if let t = theme { out.append("theme = " + str(t)) }
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    struct Failure: Error { let message: String }
+
+    /// Reads settings text. A line that is not a setting, or has a value of the wrong kind, fails the whole text; unknown keys are ignored.
+    static func parse(_ text: String) -> Result<Prefs, Failure> {
+        var p = Prefs()
+        for (n, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "=") else { return .failure(Failure(message: "Line \(n + 1) is not a setting.")) }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            guard let v = try? JSONSerialization.jsonObject(with: Data(value.utf8), options: .fragmentsAllowed) else { return .failure(Failure(message: "The value of \(key) on line \(n + 1) is not valid.")) }
+            func bad() -> Result<Prefs, Failure> { .failure(Failure(message: "The value of \(key) on line \(n + 1) is not valid.")) }
+            switch key {
+            case "hotkey_key_code": guard let i = v as? Int, i >= 0, i < 128 else { return bad() }; p.hotkey.key = UInt32(i)
+            case "hotkey_modifiers":
+                guard let a = v as? [String] else { return bad() }
+                var m: UInt32 = 0
+                for name in a { guard let f = modifierNames.first(where: { $0.0 == name }) else { return bad() }; m |= UInt32(f.1) }
+                guard m != 0 else { return bad() }
+                p.hotkey.mods = m
+            case "show_menu_icon": guard let b = v as? Bool else { return bad() }; p.showMenuIcon = b
+            case "show_dock_icon": guard let b = v as? Bool else { return bad() }; p.showDockIcon = b
+            case "panel_size": guard let s = v as? String, let c = PanelSize.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.panelSize = c
+            case "appear_on": guard let s = v as? String, s == "main" || s == "cursor" else { return bad() }; p.appearOn = s == "main" ? .main : .cursor
+            case "learn_from_use": guard let b = v as? Bool else { return bad() }; p.learn = b
+            case "keep_history_days": guard let i = v as? Int, keepChoices.contains(where: { $0.days == i }) else { return bad() }; p.keepDays = i
+            case "ignore_hidden": guard let b = v as? Bool else { return bad() }; p.ignoreHidden = b
+            case "log_level": guard let s = v as? String, let l = LogLevel.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.logLevel = l
+            case "index_folders": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.indexFolders = a
+            case "theme": guard let s = v as? String else { return bad() }; p.theme = s
+            default: continue
+            }
+        }
+        // Both icons off would leave no way to open Settings.
+        if !p.showMenuIcon && !p.showDockIcon { return .failure(Failure(message: "show_menu_icon and show_dock_icon cannot both be false, or Settings could not be opened.")) }
+        return .success(p)
+    }
+
+    static func path(in dir: String) -> String { dir + "/config.toml" }
+
+    static func load(dir: String) -> Prefs {
+        guard let text = try? String(contentsOfFile: path(in: dir), encoding: .utf8) else { return Prefs() }
+        switch parse(text) {
+        case .success(let p): return p
+        case .failure(let f):
+            Log.shared.error("config.toml not used: \(f.message)")
+            return Prefs()
+        }
+    }
+
+    func save(dir: String) {
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? toml().write(toFile: Prefs.path(in: dir), atomically: true, encoding: .utf8)
+    }
+}
+
+extension JSONEncoder {
+    /// Strings written as TOML needs them: a slash is not escaped.
+    static let plain: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.withoutEscapingSlashes]; return e }()
+}

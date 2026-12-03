@@ -65,8 +65,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Shown under the panes when the chosen theme was unusable.
     var themeWarning: String? { didSet { refresh() } }
 
-    private static let paneW: CGFloat = 140
-    private static let minW: CGFloat = 340
+    private static let basePaneW: CGFloat = 140
+    private static let baseMinW: CGFloat = 340
+    /// Panel size from Settings (Compact, Regular, Large) scales the panes' width.
+    private(set) var scale: CGFloat = 1
+    private var paneW: CGFloat { Self.basePaneW * scale }
+    private var minW: CGFloat { Self.baseMinW * scale }
+    private var paneWidths: [NSLayoutConstraint] = []
+    /// Where the panel opens: on the screen with the pointer, or always on the main display.
+    var opensOnMainDisplay = false
     private static let gap: CGFloat = 16
 
     init(core: Core, plugins: Plugins, theme: Theme) {
@@ -75,7 +82,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pluginWarnings = plugins.warnings
         self.theme = theme
         panes = [PaneView(caption: "SUBJECT"), PaneView(caption: "ACTION"), PaneView(caption: "TARGET")]
-        panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: Self.minW, height: 196), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: Self.baseMinW, height: 196), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.isFloatingPanel = true
         panel.level = .popUpMenu
@@ -117,7 +124,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             listStack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 20),
             listStack.trailingAnchor.constraint(equalTo: fx.trailingAnchor, constant: -20),
         ]
-        for p in panes { p.widthAnchor.constraint(equalToConstant: Self.paneW).isActive = true }
+        paneWidths = panes.map { $0.widthAnchor.constraint(equalToConstant: Self.basePaneW) }
+        NSLayoutConstraint.activate(paneWidths)
         panes[0].setField(field)
         panes[2].setField(aliasField)
         panes[1].isHidden = true
@@ -127,6 +135,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             row.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
         ] + listConstraints)
         apply(theme)
+    }
+
+    /// Warnings from loading plugins again, after one was installed.
+    func reloadPluginWarnings() {
+        pluginWarnings = plugins.warnings
+        refresh(animated: false)
+    }
+
+    func setScale(_ s: CGFloat) {
+        scale = s
+        paneWidths.forEach { $0.constant = paneW }
+        refresh(animated: false)
     }
 
     /// Restyles the open or hidden panel at once; rows are rebuilt by `refresh`.
@@ -179,13 +199,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible }
 
-    func toggle() { isVisible && !hiding && !previewing ? hide() : show() }
+    func toggle() {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let opening = !(isVisible && !hiding && !previewing)
+        if opening { show() } else { hide() }
+        if opening { Metrics.shared.record(.show, since: t0) }
+    }
 
     func show(takeKey: Bool = true, beside: NSRect? = nil) {
         applyPending()
         let mouse = NSEvent.mouseLocation
         let screen = beside.flatMap { r in NSScreen.screens.first { $0.frame.intersects(r) } }
-            ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+            ?? (opensOnMainDisplay ? NSScreen.screens.first : NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
         generation += 1
         latest.set(generation)
         hideToken += 1
@@ -315,6 +340,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Core results show at once; plugin results are appended when they arrive, never holding the list up.
     /// `waitForPlugins` makes that arrival synchronous, for snapshots.
     func update(query: String, waitForPlugins: Bool = false, keeping: String? = nil) {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        defer { if !waitForPlugins { Metrics.shared.record(.key, since: t0) } }
         self.keeping = keeping
         generation += 1
         let gen = generation
@@ -472,7 +499,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let l = NSTextField(wrappingLabelWithString: warning)
             l.font = theme.font(-2)
             l.textColor = theme.accent
-            l.preferredMaxLayoutWidth = Self.minW - 40
+            l.preferredMaxLayoutWidth = minW - 40
             listStack.addArrangedSubview(l)
         }
         // The result list drops under the active pane; with the action pane focused it lists actions.
@@ -486,7 +513,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 c.font = theme.font(-3, weight: .semibold)
                 c.textColor = theme.secondary
                 c.lineBreakMode = .byTruncatingHead
-                c.preferredMaxLayoutWidth = Self.minW - 40
+                c.preferredMaxLayoutWidth = minW - 40
                 listStack.addArrangedSubview(c)
             }
             if browsing {
@@ -517,12 +544,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listStack.layoutSubtreeIfNeeded()
         moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
 
-        let panesW = Self.paneW * CGFloat(shown.filter { $0 }.count) + Self.gap * CGFloat(shown.filter { $0 }.count - 1) + 40
+        let panesW = paneW * CGFloat(shown.filter { $0 }.count) + Self.gap * CGFloat(shown.filter { $0 }.count - 1) + 40
         let h: CGFloat = 18 + 150 + 12 + listStack.fittingSize.height + 16
         var f = panel.frame
         let top = f.maxY, mid = f.midX
         f.size.height = max(h, 190)
-        f.size.width = max(panesW, Self.minW)
+        f.size.width = max(panesW, minW)
         f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
         if animated && moves && panel.isVisible {
             NSAnimationContext.runAnimationGroup { ctx in
