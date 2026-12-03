@@ -90,7 +90,7 @@ final class Core: @unchecked Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Names under the chosen folders, in the background; nil rescans all of them. Returns how many names are indexed.
+    /// Names under the chosen folders, read on the calling thread; nil rescans all of them. Returns how many names are indexed.
     @discardableResult func indexScan(root: String? = nil) -> Int { Int(lc_index_scan(handle, root)) }
 
     var indexRoots: [String] {
@@ -112,8 +112,12 @@ final class Core: @unchecked Sendable {
         return (try? JSONDecoder().decode([Folder].self, from: Data(String(cString: p).utf8))) ?? []
     }
 
+    /// Reads the folder's children for `browse`; slow on a big folder, so call it off the main thread.
+    func browseRead(_ dir: String) { lc_browse_read(dir) }
+
+    /// The children read by `browseRead` for `dir`, narrowed by `query`, in memory.
     func browse(_ dir: String, query: String, limit: Int = 60) -> [Hit] {
-        guard let p = lc_browse(handle, dir, query, limit) else { return [] }
+        guard let p = lc_browse(dir, query, limit) else { return [] }
         defer { lc_free(p) }
         return (try? JSONDecoder().decode([Hit].self, from: Data(String(cString: p).utf8))) ?? []
     }
@@ -133,6 +137,7 @@ final class IndexRefresher: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = Set<String>()
     private var scheduled = false
+    private var caused = false
     private let onDone: @Sendable () -> Void
 
     init(core: Core, onDone: @escaping @Sendable () -> Void) {
@@ -140,9 +145,11 @@ final class IndexRefresher: @unchecked Sendable {
         self.onDone = onDone
     }
 
-    func request(root: String) {
+    /// `afterChange` is false for the first read of a launch or a Rebuild, which no file change caused.
+    func request(root: String, afterChange: Bool = true) {
         lock.lock()
         pending.insert(root)
+        caused = caused || afterChange
         let start = !scheduled
         scheduled = true
         lock.unlock()
@@ -154,10 +161,14 @@ final class IndexRefresher: @unchecked Sendable {
         let roots = pending
         pending = []
         scheduled = false
+        let isInitial = !caused
+        caused = false
         lock.unlock()
         let t0 = DispatchTime.now().uptimeNanoseconds
         for r in roots.sorted() { core.indexScan(root: r) }
         onDone()
+        // Only a read a change caused holds the next one back; the first read of a launch or Rebuild includes waiting on a permission prompt.
+        guard !isInitial else { return }
         let took = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9
         Thread.sleep(forTimeInterval: took * 4)
     }

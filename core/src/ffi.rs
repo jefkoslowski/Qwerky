@@ -99,14 +99,29 @@ pub extern "C" fn lc_index_status(h: *mut Handle) -> *mut c_char {
     CString::new(out).unwrap().into_raw()
 }
 
-/// Hits for the children of `dir`, narrowed by `query`.
+/// The folder being browsed, read once by `lc_browse_read` so a keystroke narrows a list in memory instead of reading the disk.
+static LISTING: Mutex<Option<(String, Vec<files::Child>)>> = Mutex::new(None);
+
+/// Reads the visible children of `dir`; call it off the main thread.
 #[no_mangle]
-pub extern "C" fn lc_browse(h: *mut Handle, dir: *const c_char, query: *const c_char, limit: usize) -> *mut c_char {
-    let out = match unsafe { h.as_ref() } {
-        Some(h) => serde_json::to_string(&h.0.lock().unwrap().browse(std::path::Path::new(&s(dir)), &s(query), limit)).unwrap_or_else(|_| "[]".into()),
-        None => "[]".into(),
+pub extern "C" fn lc_browse_read(dir: *const c_char) {
+    let d = s(dir);
+    let kids = files::children(std::path::Path::new(&d));
+    *LISTING.lock().unwrap() = Some((d, kids));
+}
+
+/// Hits for the children read by `lc_browse_read` for `dir`, narrowed by `query`; none when another folder is held.
+#[no_mangle]
+pub extern "C" fn lc_browse(dir: *const c_char, query: *const c_char, limit: usize) -> *mut c_char {
+    let d = s(dir);
+    let hits: Vec<crate::Hit> = match &*LISTING.lock().unwrap() {
+        Some((held, kids)) if *held == d => files::narrow(kids, &s(query), limit)
+            .into_iter()
+            .map(|(i, score)| crate::Hit { name: kids[i].name.clone(), path: kids[i].path.clone(), score, reason: "match", kind: kids[i].kind.as_str() })
+            .collect(),
+        _ => Vec::new(),
     };
-    CString::new(out).unwrap().into_raw()
+    CString::new(serde_json::to_string(&hits).unwrap_or_else(|_| "[]".into())).unwrap().into_raw()
 }
 
 #[no_mangle]

@@ -101,15 +101,15 @@ pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
 }
 
 /// A trimmed lowercase query with the pieces every name is compared against, made once per search.
-struct Query {
-    q: String,
+pub(crate) struct Query {
+    pub(crate) q: String,
     toks: Vec<String>,
     /// The query's letters without spaces: any match needs them in this order inside the name.
     letters: Vec<char>,
 }
 
 impl Query {
-    fn new(q: &str) -> Self {
+    pub(crate) fn new(q: &str) -> Self {
         let q = q.trim().to_lowercase();
         Query { toks: q.split_whitespace().map(String::from).collect(), letters: q.chars().filter(|c| !c.is_whitespace()).collect(), q }
     }
@@ -130,7 +130,7 @@ fn words(n: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Base match tier of the query against the lowercase name `n`; None when it does not match.
-fn base_score(q: &Query, n: &str) -> Option<f64> {
+pub(crate) fn base_score(q: &Query, n: &str) -> Option<f64> {
     if q.q.is_empty() {
         return None;
     }
@@ -379,22 +379,6 @@ impl Engine {
     /// Apps and files together.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         merge(self.search_apps(query, limit), self.files_view().search(query, limit), limit)
-    }
-
-    /// Children of `dir` read now, narrowed and ordered by `query` (folders first when it is empty).
-    pub fn browse(&self, dir: &Path, query: &str, limit: usize) -> Vec<Hit> {
-        let q = Query::new(query);
-        let mut hits: Vec<Hit> = Vec::new();
-        for c in files::children(dir) {
-            let score = if q.q.is_empty() { Some(0.0) } else { base_score(&q, &c.lower) };
-            if let Some(score) = score {
-                hits.push(Hit { name: c.name, path: c.path, score, reason: "match", kind: c.kind.as_str() });
-            }
-        }
-        // Stable: equal scores keep the folders-first, by-name order of `children`.
-        hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-        hits.truncate(limit);
-        hits
     }
 
     /// How many times `path` was chosen after typing `query`.

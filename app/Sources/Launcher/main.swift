@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.refresher = refresher
         let indexRoots = core.indexRoots
-        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK, rebuildIndex: { indexRoots.forEach { refresher.request(root: $0) } })
+        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK, rebuildIndex: { indexRoots.forEach { refresher.request(root: $0, afterChange: false) } })
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
@@ -54,9 +54,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload() } }
         }
 
-        // Names are read in the background, so results from apps never wait. --measure reads them itself to time and weigh the index.
-        if !args.contains("--measure") { indexRoots.forEach { refresher.request(root: $0) } }
-        if !args.contains("--measure") { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root]) { refresher.request(root: root) } } }
+        // Names are read in the background, so results from apps never wait. Only a normal run and the two proofs that are about the index
+        // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof")
+        if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
+            print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
+        }
+        let readsIndex = indexProof || !args.contains { $0.hasPrefix("--") }
+        if readsIndex { indexRoots.forEach { refresher.request(root: $0, afterChange: false) } }
+        if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root]) { refresher.request(root: root) } } }
 
         if args.contains("--measure") {
             Task { @MainActor in
@@ -131,7 +137,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await pause(2)
                 print("index: \(core.indexStatus)")
                 panel.toggle(); await pause()
-                await type("foto.png"); await pause(); log("typed foto.png", shot: "1-foto")
+                var frames: [String] = []
+                for c in "foto.png" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)); frames.append("\(panel.debugRows.count)") }
+                print("rows per key while typing foto.png: \(frames)"); await pause(); log("typed foto.png", shot: "1-foto")
                 clear(8)
                 try? FileManager.default.createDirectory(atPath: core.indexRoots[0], withIntermediateDirectories: true)
                 FileManager.default.createFile(atPath: core.indexRoots[0] + "/novo-arquivo.txt", contents: Data("x".utf8))
@@ -155,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.debugKey("\r", code: 36); await pause(); log("Enter on Create alias", shot: "6-alias")
                 await type("foto.p"); await pause(); panel.debugKey("\r", code: 36); await pause(0.5)
                 print("alias qzx now finds: \(core.searchAll("qzx").map { $0.name })")
+                try? FileManager.default.removeItem(atPath: core.indexRoots[0] + "/novo-arquivo.txt")
                 exit(0)
             }
         } else if let i = args.firstIndex(of: "--index-settings-proof"), args.count > i + 1 {

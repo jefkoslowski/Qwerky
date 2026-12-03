@@ -6,7 +6,7 @@ private final class WatchBox: @unchecked Sendable {
     init(_ f: @escaping @Sendable () -> Void) { onChange = f }
 }
 
-/// Calls `onChange` (debounced by FSEvents latency) when apps are installed or removed.
+/// Calls `onChange` (debounced by FSEvents latency) when files change under the roots: apps installed or removed, or anything in a folder the file index reads.
 final class AppWatcher: @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private let box: WatchBox

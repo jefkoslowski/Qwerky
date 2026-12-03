@@ -1,6 +1,6 @@
 // Intent: LAUN-25 - the captain searched "foto.png" in ~/Downloads and found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
 // folders can be browsed, a refused folder is reported, and learning applies to files.
-use launcher_core::files::{scan_root as scan, Access};
+use launcher_core::files::{children, narrow, scan_root as scan, Access};
 use launcher_core::{AppItem, Engine};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -101,6 +101,7 @@ fn a_symbolic_link_loop_does_not_trap_the_scan() {
     let idx = scan(&d, usize::MAX);
     assert_eq!(idx.access, Access::Ok);
     assert!(idx.names().any(|n| n == "volta"));
+    assert_eq!(idx.names().filter(|n| *n == "foto.png").count(), 1, "the link's target must not be walked");
 }
 
 #[test]
@@ -117,14 +118,14 @@ fn a_refused_folder_is_denied_and_a_missing_one_is_missing() {
 #[test]
 fn browsing_lists_folders_first_and_a_query_narrows_the_list() {
     let d = downloads("browse");
-    let e = engine_with(&d);
-    let all: Vec<(String, &str)> = e.browse(&d, "", 50).into_iter().map(|h| (h.name, h.kind)).collect();
+    let kids = children(&d);
+    let all: Vec<(String, &str)> = narrow(&kids, "", 50).into_iter().map(|(i, _)| (kids[i].name.clone(), kids[i].kind.as_str())).collect();
     assert_eq!(all[0], ("Viagem".to_string(), "folder"), "{all:?}");
     assert_eq!(all.iter().filter(|(_, k)| *k == "folder").count(), 1, "{all:?}");
     assert!(!all.iter().any(|(n, _)| n.starts_with('.') || n == "node_modules"), "{all:?}");
-    let narrowed = e.browse(&d, "foto", 50);
+    let narrowed = narrow(&kids, "foto", 50);
     assert_eq!(narrowed.len(), 1);
-    assert_eq!(narrowed[0].name, "foto.png");
+    assert_eq!(kids[narrowed[0].0].name, "foto.png");
 }
 
 #[test]
@@ -153,4 +154,21 @@ fn among_many_matches_the_best_few_are_kept_in_rank_order() {
     touch(&d.join("xreport.txt"));
     let names: Vec<String> = engine_with(&d).search("report", 4).into_iter().map(|h| h.name).collect();
     assert_eq!(names, ["report.txt", "report-01.txt", "report-02.txt", "report-03.txt"]);
+}
+
+#[test]
+fn a_name_longer_than_255_bytes_is_still_found() {
+    let d = downloads("long");
+    let name = format!("{}.txt", "写".repeat(100));
+    touch(&d.join(&name));
+    assert_eq!(engine_with(&d).search("写写写", 3)[0].name, name);
+}
+
+#[test]
+fn a_download_in_progress_is_one_file_and_its_insides_are_not_listed() {
+    let d = downloads("download");
+    touch(&d.join("video.mp4.download/video.mp4"));
+    let e = engine_with(&d);
+    assert_eq!(e.search("video", 5).len(), 1);
+    assert_eq!(e.search("video", 1)[0].kind, "file");
 }

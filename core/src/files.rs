@@ -9,8 +9,14 @@ const MAX_DEPTH: usize = 12;
 /// Names kept in all chosen folders together; about 70 bytes each in memory, so the index stays near 30 MB however large the folders are.
 pub const TOTAL_NAMES: usize = 400_000;
 
-/// Directories Finder shows as one file. Their insides are not indexed.
-const PACKAGES: &[&str] = &["app", "framework", "bundle", "plugin", "appex", "xpc", "kext", "photoslibrary", "rtfd", "xcodeproj", "xcworkspace"];
+/// Folders Finder shows as one file, the common ones (an in-progress Safari download, iWork documents, disk images, project and library bundles).
+/// Their insides are not indexed. A package outside this list is indexed as a folder.
+const PACKAGES: &[&str] = &[
+    "app", "framework", "bundle", "plugin", "appex", "xpc", "kext", "photoslibrary", "rtfd", "xcodeproj", "xcworkspace", "download", "pages", "numbers", "key", "sparsebundle",
+    "fcpbundle", "imovielibrary", "logicx", "band", "playground", "scptd", "dsym",
+];
+/// Longest name stored: lengths are 16-bit and lowercasing can lengthen a name.
+const MAX_NAME_BYTES: usize = 20_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -182,8 +188,7 @@ pub fn scan_root(root: &Path, budget: usize) -> RootIndex {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let Ok(name) = e.file_name().into_string() else { continue };
-            // A name longer than the 255 bytes the file system allows cannot be stored in the index's compact form.
-            if skipped(&name) || name.len() > 255 {
+            if skipped(&name) || name.len() > MAX_NAME_BYTES {
                 continue;
             }
             let Ok(ft) = e.file_type() else { continue };
@@ -225,12 +230,28 @@ pub fn children(dir: &Path) -> Vec<Child> {
                 return None;
             }
             let p = e.path();
-            let is_dir = e.file_type().ok()?.is_dir() || fs::metadata(&p).map_or(false, |m| m.is_dir());
+            // Only a link needs a look at its target.
+            let ft = e.file_type().ok()?;
+            let is_dir = ft.is_dir() || (ft.is_symlink() && fs::metadata(&p).map_or(false, |m| m.is_dir()));
             let kind = kind_of(&name, is_dir);
             let shown = if kind == Kind::App { name[..name.len() - 4].to_string() } else { name };
             Some(Child { lower: shown.to_lowercase(), name: shown, path: p.to_string_lossy().into_owned(), kind })
         })
         .collect();
     v.sort_by(|a, b| (a.kind != Kind::Folder).cmp(&(b.kind != Kind::Folder)).then(a.lower.cmp(&b.lower)));
+    v
+}
+
+/// The best `limit` of `children` for `query` (folders first when it is empty).
+pub fn narrow(children: &[Child], query: &str, limit: usize) -> Vec<(usize, f64)> {
+    let q = crate::Query::new(query);
+    let mut v: Vec<(usize, f64)> = children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| if q.q.is_empty() { Some((i, 0.0)) } else { crate::base_score(&q, &c.lower).map(|s| (i, s)) })
+        .collect();
+    // Stable: equal scores keep the folders-first, by-name order of `children`.
+    v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    v.truncate(limit);
     v
 }

@@ -28,8 +28,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var focus = 0
     private var actionIdx = 0
     /// Folders entered with → (the last one is shown); each remembers the query and row to return to with ←.
-    private struct Level { let dir: String; let backQuery: String; let backSel: Int }
+    private struct Level { let dir: String; let backQuery: String }
     private var levels: [Level] = []
+    /// The browsed folder's children are in memory (read off the main thread after → or ←); until then the list is empty.
+    private var browseReady = false
     /// Set after "Create alias" on the empty state: the next result chosen gets this alias.
     private var pendingAlias: String?
     /// Searches (files, plugins) that have not answered the newest keystroke yet; "Nothing found" waits for none.
@@ -317,9 +319,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         scroll = 0
         pluginHits = []
         if let dir = levels.last?.dir {
-            coreHits = core.browse(dir, query: query)
+            coreHits = browseReady ? core.browse(dir, query: query) : []
             results = coreHits
-            sel = 0
+            sel = keeping == nil ? 0 : selection(in: results)
             refresh()
             return
         }
@@ -338,8 +340,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             append(plugins.search(query), generation: gen)
             return
         }
-        // Apps answer now; the file search and the plugins join when they are done.
-        coreHits = core.search(query)
+        // Apps answer now; the file search and the plugins join when they are done. File rows already on screen that still match stay until
+        // then, so a name no app matches does not empty the list and shrink the panel between two keys.
+        let apps = core.search(query)
+        let appPaths = Set(apps.map(\.path))
+        coreHits = apps + coreHits.filter { $0.kind != "app" && !appPaths.contains($0.path) && Self.matches(query, $0.name) }
         results = coreHits
         sel = selection(in: results)
         pendingAnswers = 2
@@ -357,6 +362,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let answer = plugins.search(query)
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.append(answer, generation: gen) } }
         }
+    }
+
+    /// Whether the letters of `query` appear in order in `name`, ignoring case: the loosest test a file row can pass and still be the answer to the next key.
+    private static func matches(_ query: String, _ name: String) -> Bool {
+        var rest = name.lowercased()[...]
+        for c in query.lowercased() where c != " " {
+            guard let i = rest.firstIndex(of: c) else { return false }
+            rest = rest[rest.index(after: i)...]
+        }
+        return true
     }
 
     private func selection(in list: [Hit]) -> Int {
@@ -591,9 +606,25 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// → on a folder lists its children; ← goes back to the query and row it was entered from.
     private func enterFolder() {
         guard focus == 0, results.indices.contains(sel), results[sel].isFolder else { return }
-        levels.append(Level(dir: results[sel].path, backQuery: field.stringValue, backSel: sel))
+        levels.append(Level(dir: results[sel].path, backQuery: field.stringValue))
         field.stringValue = ""
-        update(query: "")
+        readListing()
+    }
+
+    /// Reads the browsed folder once, off the main thread; keys then narrow it in memory.
+    private func readListing(keeping: String? = nil) {
+        guard let dir = levels.last?.dir else { return }
+        browseReady = false
+        update(query: field.stringValue, keeping: keeping)
+        let core = self.core
+        fileQueue.async { [weak self] in
+            core.browseRead(dir)
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let self, self.levels.last?.dir == dir else { return }
+                self.browseReady = true
+                self.update(query: self.field.stringValue, keeping: keeping)
+            } }
+        }
     }
 
     private func leaveFolder() {
@@ -601,9 +632,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.stringValue = l.backQuery
         // Setting the text leaves the caret at the start; typing and → must continue from the end.
         field.currentEditor()?.selectedRange = NSRange(location: (l.backQuery as NSString).length, length: 0)
-        update(query: l.backQuery)
-        sel = min(l.backSel, max(results.count - 1, 0))
-        refresh()
+        // The row it was entered from is found again by its path; the list may have changed meanwhile.
+        if levels.isEmpty { update(query: l.backQuery, keeping: l.dir) } else { readListing(keeping: l.dir) }
     }
 
     private func setFocus(_ n: Int) {
