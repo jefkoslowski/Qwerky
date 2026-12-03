@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.refresher = refresher
         let indexRoots = core.indexRoots
-        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK, rebuildIndex: { indexRoots.forEach { refresher.request(root: $0, afterChange: false) } })
+        settings = SettingsController(core: core, themes: themes, panel: panel, hotkeyOK: hotkeyOK, rebuildIndex: { indexRoots.forEach { refresher.request(root: $0) } })
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
@@ -61,8 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
         let readsIndex = indexProof || !args.contains { $0.hasPrefix("--") }
-        if readsIndex { indexRoots.forEach { refresher.request(root: $0, afterChange: false) } }
-        if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root]) { refresher.request(root: root) } } }
+        if readsIndex { indexRoots.forEach { refresher.request(root: $0) } }
+        if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root], onPaths: { refresher.request(root: root, changed: $0) }) } }
 
         if args.contains("--measure") {
             Task { @MainActor in

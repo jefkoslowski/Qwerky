@@ -1,6 +1,6 @@
 // Intent: LAUN-25 - the captain searched "foto.png" in ~/Downloads and found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
 // folders can be browsed, a refused folder is reported, and learning applies to files.
-use launcher_core::files::{children, narrow, scan_root as scan, Access};
+use launcher_core::files::{children, narrow, rescan_dir, scan_root as scan, Access};
 use launcher_core::{AppItem, Engine};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -171,4 +171,32 @@ fn a_download_in_progress_is_one_file_and_its_insides_are_not_listed() {
     let e = engine_with(&d);
     assert_eq!(e.search("video", 5).len(), 1);
     assert_eq!(e.search("video", 1)[0].kind, "file");
+}
+
+#[test]
+fn a_changed_folder_is_read_again_and_the_rest_stays() {
+    let d = downloads("subdir");
+    touch(&d.join("Viagem/Praia/areia.png"));
+    touch(&d.join("Viagem/Velho/antigo.png"));
+    let old = scan(&d, usize::MAX);
+    touch(&d.join("Viagem/praia-nova.png"));
+    fs::remove_file(d.join("Viagem/IMG_2041.HEIC")).unwrap();
+    touch(&d.join("Novo/dentro/contrato.pdf"));
+    // Deleted on disk but outside the folder read again: the index keeps what it was not asked to read.
+    fs::remove_file(d.join("foto.png")).unwrap();
+    fs::remove_file(d.join("Viagem/Praia/areia.png")).unwrap();
+    fs::remove_dir_all(d.join("Viagem/Velho")).unwrap();
+    let next = rescan_dir(&old, &d.join("Viagem"), usize::MAX);
+    let names: Vec<&str> = next.names().collect();
+    assert!(names.contains(&"praia-nova.png"));
+    assert!(!names.contains(&"IMG_2041.HEIC"));
+    assert!(names.contains(&"foto.png"), "a folder that was not named is not read again");
+    assert!(!names.contains(&"contrato.pdf"));
+    assert!(!names.contains(&"antigo.png") && !names.contains(&"Velho"), "a folder that was deleted takes its names with it");
+    assert_eq!(names.iter().filter(|n| **n == "areia.png").count(), 1, "a folder inside the one read again keeps what the index holds, once");
+    // A folder the index did not know is found through the nearest known folder above it.
+    let after = rescan_dir(&next, &d.join("Novo/dentro"), usize::MAX);
+    assert!(after.names().any(|n| n == "contrato.pdf"));
+    let hit = after.entries.iter().find(|e| after.name(e) == "contrato.pdf").map(|e| after.path(e)).unwrap();
+    assert_eq!(hit, d.join("Novo/dentro/contrato.pdf").to_string_lossy());
 }

@@ -1,0 +1,197 @@
+// Intent: LAUN-25 - the captain searched "foto.png" in ~/Downloads and found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
+// folders can be browsed, a refused folder is reported, and learning applies to files.
+use launcher_core::files::{children, narrow, scan_root as scan, Access};
+use launcher_core::{AppItem, Engine};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn touch(p: &Path) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, b"x").unwrap();
+}
+
+/// A Downloads-like tree with realistic names.
+fn downloads(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("launcher-files-{}-{}", tag, std::process::id())).join("Downloads");
+    let _ = fs::remove_dir_all(d.parent().unwrap());
+    touch(&d.join("foto.png"));
+    touch(&d.join("Viagem/foto-praia.png"));
+    touch(&d.join("Viagem/IMG_2041.HEIC"));
+    touch(&d.join(".foto-oculta.png"));
+    touch(&d.join("node_modules/pkg/foto.png"));
+    touch(&d.join("Relatório 2026.pdf"));
+    fs::create_dir_all(d.join("Safari Extra.app/Contents")).unwrap();
+    d
+}
+
+fn engine_with(root: &Path) -> Engine {
+    let mut e = Engine::new(None);
+    e.set_root(scan(root, usize::MAX));
+    e
+}
+
+#[test]
+fn foto_png_in_downloads_is_found_with_its_path_and_kind() {
+    let d = downloads("find");
+    let hits = engine_with(&d).search("foto.png", 6);
+    assert_eq!(hits[0].name, "foto.png");
+    assert_eq!(hits[0].path, d.join("foto.png").to_string_lossy());
+    assert_eq!(hits[0].kind, "file");
+}
+
+#[test]
+fn hidden_names_and_node_modules_are_not_indexed() {
+    let d = downloads("hidden");
+    let names: Vec<String> = engine_with(&d).search("foto", 20).into_iter().map(|h| h.name).collect();
+    assert_eq!(names.iter().filter(|n| n.as_str() == "foto.png").count(), 1, "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with('.')), "{names:?}");
+}
+
+#[test]
+fn folders_and_app_bundles_have_their_own_kinds() {
+    let d = downloads("kinds");
+    let e = engine_with(&d);
+    assert_eq!(e.search("viagem", 1)[0].kind, "folder");
+    let app = &e.search("safari extra", 1)[0];
+    assert_eq!((app.name.as_str(), app.kind), ("Safari Extra", "app"));
+}
+
+#[test]
+fn an_app_that_is_in_the_app_list_is_not_listed_twice() {
+    let d = downloads("dedupe");
+    let mut e = engine_with(&d);
+    e.set_apps(vec![AppItem { name: "Safari Extra".into(), path: d.join("Safari Extra.app").to_string_lossy().into() }]);
+    assert_eq!(e.search("safari extra", 5).len(), 1);
+}
+
+#[test]
+fn on_a_tie_the_app_comes_before_the_file() {
+    let d = downloads("tie");
+    touch(&d.join("NOTES"));
+    let mut e = engine_with(&d);
+    e.set_apps(vec![AppItem { name: "Notes".into(), path: "/System/Applications/Notes.app".into() }]);
+    let hits = e.search("notes", 5);
+    assert_eq!((hits[0].kind, hits[1].kind), ("app", "file"));
+}
+
+#[test]
+fn a_new_file_shows_after_the_folder_is_scanned_again() {
+    let d = downloads("rescan");
+    let mut e = engine_with(&d);
+    assert!(e.search("contrato", 3).is_empty());
+    touch(&d.join("contrato-assinado.pdf"));
+    e.set_root(scan(&d, usize::MAX));
+    assert_eq!(e.search("contrato", 3)[0].name, "contrato-assinado.pdf");
+}
+
+#[test]
+fn choosing_a_file_after_typing_an_abbreviation_makes_it_first_next_time() {
+    let d = downloads("learn");
+    let mut e = engine_with(&d);
+    let path = d.join("Viagem/foto-praia.png").to_string_lossy().into_owned();
+    e.learn("fp", &path);
+    let hit = &e.search("fp", 3)[0];
+    assert_eq!((hit.path.as_str(), hit.reason), (path.as_str(), "learned"));
+}
+
+#[test]
+fn a_symbolic_link_loop_does_not_trap_the_scan() {
+    let d = downloads("loop");
+    std::os::unix::fs::symlink(&d, d.join("Viagem/volta")).unwrap();
+    let idx = scan(&d, usize::MAX);
+    assert_eq!(idx.access, Access::Ok);
+    assert!(idx.names().any(|n| n == "volta"));
+    assert_eq!(idx.names().filter(|n| *n == "foto.png").count(), 1, "the link's target must not be walked");
+}
+
+#[test]
+fn a_refused_folder_is_denied_and_a_missing_one_is_missing() {
+    let d = downloads("denied");
+    let locked = d.join("Viagem");
+    fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    let denied = scan(&locked, usize::MAX);
+    fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!((denied.access, denied.entries.len()), (Access::Denied, 0));
+    assert_eq!(scan(&d.join("nao-existe"), usize::MAX).access, Access::Missing);
+}
+
+#[test]
+fn browsing_lists_folders_first_and_a_query_narrows_the_list() {
+    let d = downloads("browse");
+    let kids = children(&d);
+    let all: Vec<(String, &str)> = narrow(&kids, "", 50).into_iter().map(|(i, _)| (kids[i].name.clone(), kids[i].kind.as_str())).collect();
+    assert_eq!(all[0], ("Viagem".to_string(), "folder"), "{all:?}");
+    assert_eq!(all.iter().filter(|(_, k)| *k == "folder").count(), 1, "{all:?}");
+    assert!(!all.iter().any(|(n, _)| n.starts_with('.') || n == "node_modules"), "{all:?}");
+    let narrowed = narrow(&kids, "foto", 50);
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(kids[narrowed[0].0].name, "foto.png");
+}
+
+#[test]
+fn an_alias_finds_a_file_whose_name_does_not_look_like_it() {
+    let d = downloads("alias");
+    let mut e = engine_with(&d);
+    let path = d.join("Relatório 2026.pdf").to_string_lossy().into_owned();
+    e.set_alias("qzx", &path);
+    let hit = &e.search("qzx", 3)[0];
+    assert_eq!((hit.path.as_str(), hit.reason), (path.as_str(), "alias"));
+}
+
+#[test]
+fn the_scan_stops_at_its_budget() {
+    let d = downloads("budget");
+    assert_eq!(scan(&d, 3).entries.len(), 3);
+}
+
+#[test]
+fn among_many_matches_the_best_few_are_kept_in_rank_order() {
+    let d = downloads("many");
+    for n in 1..=30 {
+        touch(&d.join(format!("report-{n:02}.txt")));
+    }
+    touch(&d.join("report.txt"));
+    touch(&d.join("xreport.txt"));
+    let names: Vec<String> = engine_with(&d).search("report", 4).into_iter().map(|h| h.name).collect();
+    assert_eq!(names, ["report.txt", "report-01.txt", "report-02.txt", "report-03.txt"]);
+}
+
+#[test]
+fn a_name_longer_than_255_bytes_is_still_found() {
+    let d = downloads("long");
+    let name = format!("{}.txt", "写".repeat(100));
+    touch(&d.join(&name));
+    assert_eq!(engine_with(&d).search("写写写", 3)[0].name, name);
+}
+
+#[test]
+fn a_download_in_progress_is_one_file_and_its_insides_are_not_listed() {
+    let d = downloads("download");
+    touch(&d.join("video.mp4.download/video.mp4"));
+    let e = engine_with(&d);
+    assert_eq!(e.search("video", 5).len(), 1);
+    assert_eq!(e.search("video", 1)[0].kind, "file");
+}
+
+#[test]
+fn a_changed_folder_is_read_again_and_the_rest_stays() {
+    let d = downloads("subdir");
+    let old = scan(&d, usize::MAX);
+    // Neither change below is visible to a read of anything but Viagem and Downloads' new folder.
+    touch(&d.join("Viagem/praia-nova.png"));
+    fs::remove_file(d.join("Viagem/IMG_2041.HEIC")).unwrap();
+    touch(&d.join("Novo/dentro/contrato.pdf"));
+    let renamed = d.join("foto.png");
+    fs::remove_file(&renamed).unwrap(); // sits outside the folder that is read again, so it must still be listed
+    let next = rescan_dir(&old, &d.join("Viagem"), usize::MAX);
+    let names: Vec<&str> = next.names().collect();
+    assert!(names.contains(&"praia-nova.png"));
+    assert!(!names.contains(&"IMG_2041.HEIC"));
+    assert!(names.contains(&"foto.png"), "a folder that was not named is not read again");
+    assert!(!names.contains(&"contrato.pdf"));
+    // A folder the index did not know is found through the nearest known folder above it.
+    let after = rescan_dir(&next, &d.join("Novo/dentro"), usize::MAX);
+    assert!(after.names().any(|n| n == "contrato.pdf"));
+    let hit = after.entries.iter().find(|e| after.name(e) == "contrato.pdf").map(|e| after.path(e)).unwrap();
+    assert_eq!(hit, d.join("Novo/dentro/contrato.pdf").to_string_lossy());
+}

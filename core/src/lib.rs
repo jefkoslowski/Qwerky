@@ -343,6 +343,11 @@ impl Engine {
         }
     }
 
+    /// The names held for one chosen folder.
+    pub fn root_index(&self, root: &Path) -> Option<Arc<files::RootIndex>> {
+        self.roots.iter().find(|r| r.root == root).cloned()
+    }
+
     /// Names held for every chosen folder except `root`.
     pub fn file_count_except(&self, root: &Path) -> usize {
         self.roots.iter().filter(|r| r.root != root).map(|r| r.entries.len()).sum()

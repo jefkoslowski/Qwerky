@@ -93,6 +93,9 @@ final class Core: @unchecked Sendable {
     /// Names under the chosen folders, read on the calling thread; nil rescans all of them. Returns how many names are indexed.
     @discardableResult func indexScan(root: String? = nil) -> Int { Int(lc_index_scan(handle, root)) }
 
+    /// Reads only `changed` (a folder under `root`) again, on the calling thread.
+    @discardableResult func indexRescan(root: String, changed: String) -> Int { Int(lc_index_rescan(handle, root, changed)) }
+
     var indexRoots: [String] {
         guard let p = lc_index_roots() else { return [] }
         defer { lc_free(p) }
@@ -129,15 +132,15 @@ final class Core: @unchecked Sendable {
     @discardableResult func rescan() -> Int { Int(lc_rescan(handle)) }
 }
 
-/// Keeps the file-name index current. FSEvents calls `request`; changes in one folder are read again on a queue of their own,
-/// at most once at a time, and a busy scan holds back the next one for four times its length so a long download cannot keep the disk busy.
+/// Keeps the file-name index current. FSEvents names the folders that changed; only those are read again (`request(root:changed:)`),
+/// on a queue of their own, and changes that arrive during a read are read together afterwards. Reads are small, so a busy folder cannot hold back another.
 final class IndexRefresher: @unchecked Sendable {
     private let core: Core
     private let queue = DispatchQueue(label: "launcher.index", qos: .utility)
     private let lock = NSLock()
-    private var pending = Set<String>()
+    /// For each chosen folder, the changed folders to read again; nil means all of it.
+    private var pending: [String: Set<String>?] = [:]
     private var scheduled = false
-    private var caused = false
     private let onDone: @Sendable () -> Void
 
     init(core: Core, onDone: @escaping @Sendable () -> Void) {
@@ -145,11 +148,16 @@ final class IndexRefresher: @unchecked Sendable {
         self.onDone = onDone
     }
 
-    /// `afterChange` is false for the first read of a launch or a Rebuild, which no file change caused.
-    func request(root: String, afterChange: Bool = true) {
+    /// `changed` nil reads the whole folder (launch, Rebuild).
+    func request(root: String, changed: [String]? = nil) {
         lock.lock()
-        pending.insert(root)
-        caused = caused || afterChange
+        if let changed, let had = pending[root] {
+            if let had { pending[root] = had.union(changed) }
+        } else if let changed {
+            pending[root] = Set(changed)
+        } else {
+            pending[root] = .some(nil)
+        }
         let start = !scheduled
         scheduled = true
         lock.unlock()
@@ -158,18 +166,15 @@ final class IndexRefresher: @unchecked Sendable {
 
     private func drain() {
         lock.lock()
-        let roots = pending
-        pending = []
+        let work = pending
+        pending = [:]
         scheduled = false
-        let isInitial = !caused
-        caused = false
         lock.unlock()
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        for r in roots.sorted() { core.indexScan(root: r) }
+        for (root, changed) in work.sorted(by: { $0.key < $1.key }) {
+            guard let changed else { core.indexScan(root: root); continue }
+            // A folder inside another changed folder is read with it.
+            for dir in changed.sorted() where !changed.contains(where: { $0 != dir && dir.hasPrefix($0 + "/") }) { core.indexRescan(root: root, changed: dir) }
+        }
         onDone()
-        // Only a read a change caused holds the next one back; the first read of a launch or Rebuild includes waiting on a permission prompt.
-        guard !isInitial else { return }
-        let took = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9
-        Thread.sleep(forTimeInterval: took * 4)
     }
 }

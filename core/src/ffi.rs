@@ -89,6 +89,25 @@ pub extern "C" fn lc_index_scan(h: *mut Handle, root: *const c_char) -> usize {
     h.0.lock().unwrap().file_count()
 }
 
+/// Reads again only the folder `changed` under the chosen folder `root`, keeping every other name as it is. Returns the number of names now indexed.
+#[no_mangle]
+pub extern "C" fn lc_index_rescan(h: *mut Handle, root: *const c_char, changed: *const c_char) -> usize {
+    let Some(h) = (unsafe { h.as_ref() }) else { return 0 };
+    let root = PathBuf::from(s(root));
+    let (old, others) = {
+        let e = h.0.lock().unwrap();
+        (e.root_index(&root), e.file_count_except(&root))
+    };
+    let budget = files::TOTAL_NAMES.saturating_sub(others);
+    let next = match old {
+        Some(old) => files::rescan_dir(&old, std::path::Path::new(&s(changed)), budget),
+        None => files::scan_root(&root, budget),
+    };
+    let mut e = h.0.lock().unwrap();
+    e.set_root(next);
+    e.file_count()
+}
+
 /// JSON array `[{path, files, access}]` with access `ok`, `denied` or `missing`.
 #[no_mangle]
 pub extern "C" fn lc_index_status(h: *mut Handle) -> *mut c_char {
