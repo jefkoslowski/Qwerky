@@ -54,8 +54,8 @@ pub struct Entry {
     dir: u32,
     name_off: u32,
     name_len: u16,
-    /// 0 when the lowercase form is the name itself, which is stored once.
     lower_off: u32,
+    /// 0 when the lowercase form is the name itself, which is stored once.
     lower_len: u16,
     pub kind: Kind,
 }
@@ -135,6 +135,23 @@ impl RootIndex {
         self.names.push_str(name);
         if !same {
             self.lowers.push_str(&lower);
+        }
+    }
+
+    /// Adds `e` of `from` under folder `dir`, copying its stored strings instead of lowercasing the name again.
+    fn copy_entry(&mut self, from: &RootIndex, e: &Entry, dir: u32) {
+        let same = e.lower_len == 0;
+        self.entries.push(Entry {
+            dir,
+            name_off: self.names.len() as u32,
+            name_len: e.name_len,
+            lower_off: self.lowers.len() as u32,
+            lower_len: e.lower_len,
+            kind: e.kind,
+        });
+        self.names.push_str(from.raw(e));
+        if !same {
+            self.lowers.push_str(&from.lowers[e.lower_off as usize..e.lower_off as usize + e.lower_len as usize]);
         }
     }
 
@@ -250,6 +267,8 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
         let n = c.as_os_str().to_string_lossy();
         skipped(&n) || extension_is_package(&n)
     };
+    // One pass over the known folders, so finding a changed path's folder costs its depth, not the number of folders.
+    let by_name: std::collections::HashMap<(u32, &str), u32> = old.dirs.iter().enumerate().skip(1).map(|(i, d)| ((d.parent, &*d.name), i as u32)).collect();
     let mut targets: std::collections::BTreeMap<u32, PathBuf> = Default::default();
     for c in changed {
         let Ok(rel) = c.strip_prefix(root) else { return Some(scan_root(root, budget)) };
@@ -263,8 +282,8 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
         let (mut target, mut walked) = (0u32, root.to_path_buf());
         for comp in start.strip_prefix(root).unwrap_or(Path::new("")).components() {
             let name = comp.as_os_str().to_string_lossy();
-            match old.dirs.iter().position(|d| d.parent == target && *d.name == *name) {
-                Some(i) => { target = i as u32; walked.push(comp); }
+            match by_name.get(&(target, &*name)) {
+                Some(&i) => { target = i; walked.push(comp); }
                 None => break,
             }
         }
@@ -274,6 +293,8 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
         return None;
     }
     let listings: std::collections::HashMap<u32, Vec<(String, Kind, bool)>> = targets.iter().map(|(id, path)| (*id, read_dir_names(path))).collect();
+    let entered: std::collections::HashMap<u32, std::collections::HashSet<&str>> =
+        listings.iter().map(|(id, l)| (*id, l.iter().filter(|(_, _, enter)| *enter).map(|(n, _, _)| n.as_str()).collect())).collect();
     // Folders are numbered after their parents, so one pass finds everything below a folder that went away.
     let mut gone = vec![false; old.dirs.len()];
     let mut new_id = vec![u32::MAX; old.dirs.len()];
@@ -281,7 +302,7 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
     let mut out = RootIndex::new(root, Access::Ok);
     new_id[0] = 0;
     for (i, d) in old.dirs.iter().enumerate().skip(1) {
-        let removed = listings.get(&d.parent).map_or(false, |l| !l.iter().any(|(n, _, enter)| *enter && **n == *d.name));
+        let removed = entered.get(&d.parent).map_or(false, |names| !names.contains(&*d.name));
         gone[i] = gone[d.parent as usize] || removed;
         if !gone[i] {
             out.dirs.push(Dir { parent: new_id[d.parent as usize], name: d.name.clone() });
@@ -293,7 +314,7 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
     }
     for e in &old.entries {
         if !gone[e.dir as usize] && !listings.contains_key(&e.dir) {
-            out.push(new_id[e.dir as usize], old.raw(e), e.kind);
+            out.copy_entry(old, e, new_id[e.dir as usize]);
         }
     }
     for (tid, listing) in listings {

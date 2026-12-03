@@ -194,6 +194,10 @@ fn a_changed_folder_is_read_again_and_the_rest_stays() {
     assert!(!names.contains(&"contrato.pdf"));
     assert!(!names.contains(&"antigo.png") && !names.contains(&"Velho"), "a folder that was deleted takes its names with it");
     assert_eq!(names.iter().filter(|n| **n == "areia.png").count(), 1, "a folder inside the one read again keeps what the index holds, once");
+    // A name kept from before is still found by its lowercase form, which is copied rather than made again.
+    let mut kept = Engine::new(None);
+    kept.set_root(rescan_dir(&old, &d.join("Viagem"), usize::MAX).unwrap());
+    assert_eq!(kept.search("viagem", 3)[0].name, "Viagem");
     // A folder the index did not know is found through the nearest known folder above it.
     let after = rescan_dir(&next, &d.join("Novo/dentro"), usize::MAX).unwrap();
     assert!(after.names().any(|n| n == "contrato.pdf"));
