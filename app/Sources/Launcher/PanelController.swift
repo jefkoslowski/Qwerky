@@ -332,7 +332,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for p in panes { p.apply(t) }
         modeBar.apply(t)
         emojiGrid.theme = t
-        refresh()
+        // A theme change resizes the window at once, under the crossfade: the window's clear margin changes with the theme, and a glide would draw the glass that many points off its place meanwhile.
+        refresh(animated: false)
     }
 
     // MARK: show / hide
