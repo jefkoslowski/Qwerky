@@ -469,6 +469,20 @@ impl Engine {
         }
     }
 
+    /// Forgets what was learned about one item: the abbreviations that led to it and its use count. Aliases stay.
+    pub fn forget_item(&mut self, path: &str) {
+        let l = Arc::make_mut(&mut self.learned);
+        let before = l.pair_count() + l.usage.len();
+        for m in l.abbrev.values_mut() {
+            m.remove(path);
+        }
+        l.abbrev.retain(|_, m| !m.is_empty());
+        l.usage.remove(path);
+        if l.pair_count() + l.usage.len() != before {
+            self.save();
+        }
+    }
+
     /// Forgets every abbreviation and use count; aliases stay.
     pub fn forget_learning(&mut self) {
         let l = Arc::make_mut(&mut self.learned);

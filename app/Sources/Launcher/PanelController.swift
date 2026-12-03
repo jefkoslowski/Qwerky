@@ -1,3 +1,4 @@
+import Carbon
 import AppKit
 import UniformTypeIdentifiers
 
@@ -40,8 +41,58 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Set by `reload`: the path to keep highlighted when the list is rebuilt.
     private var keeping: String?
     private static let maxRows = 8
-    private let actions = ["Open", "Show in Finder", "Set alias…"]
+    /// What the Action pane offers depends on the item: apps, files and folders each get their own list (`actionList`).
+    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit }
+    private struct ActionRow { let act: Act; let title: String; let keys: String? }
+    /// Actions that ask for something in the Target pane before they run.
+    private static func needsTarget(_ a: Act) -> Bool { a == .alias || a == .openWith || a == .quit }
+    /// Apps that can open the chosen file, default first, for "Open with…"; read when that action is chosen.
+    private var openWithApps: [URL] = []
+    private var openWithPath = ""
+    private var owIdx = 0
+    /// The ⌘K menu: nil while closed.
+    private enum MenuAct { case shortcut, removeShortcut, alias, pin, hide, forget }
+    private struct MenuRow { let act: MenuAct; let title: String; let badge: String? }
+    private var menu: [MenuRow]?
+    private var menuIdx = 0
+    /// While true the next key combination becomes the chosen item's global shortcut.
+    private(set) var recording = false
+    private var recordingFor: Hit?
+    /// Pins, hidden items and per-item shortcuts. `onItems` saves a change and answers false when it cannot be kept (a shortcut another app holds).
+    var items = ItemPrefs()
+    var onItems: ((ItemPrefs) -> Bool)?
     private var iconCache: [String: NSImage] = [:]
+    private var current: Hit? {
+        (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
+    }
+    private func runningApp(_ h: Hit) -> NSRunningApplication? {
+        guard h.kind == "app" || h.kind == nil else { return nil }
+        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == h.path }
+    }
+    private func actionList(for h: Hit?) -> [ActionRow] {
+        guard let h, !h.isPlugin else { return [ActionRow(act: .open, title: "Open", keys: "↵")] }
+        var r = [ActionRow(act: .open, title: "Open", keys: "↵")]
+        if h.isFolder { r.append(ActionRow(act: .browse, title: "Browse", keys: "→")) }
+        if h.kind == "file" { r.append(ActionRow(act: .openWith, title: "Open with…", keys: nil)) }
+        r.append(ActionRow(act: .show, title: "Show in Finder", keys: "⌘↵"))
+        r.append(ActionRow(act: .copyPath, title: "Copy path", keys: "⌘C"))
+        r.append(ActionRow(act: .alias, title: "Set alias…", keys: nil))
+        if runningApp(h) != nil {
+            r.append(ActionRow(act: .hide, title: "Hide", keys: "⌘H"))
+            r.append(ActionRow(act: .quit, title: "Quit", keys: "⌘Q"))
+        }
+        return r
+    }
+    private var actionNow: ActionRow {
+        let l = actionList(for: current)
+        return l[max(0, min(actionIdx, l.count - 1))]
+    }
+    /// Pinned items first, hidden items gone; each keeps the order it had.
+    private func shape(_ hits: [Hit]) -> [Hit] {
+        guard !items.hidden.isEmpty || !items.pinned.isEmpty else { return hits }
+        let kept = hits.filter { !items.hidden.contains($0.path) }
+        return kept.filter { items.pinned.contains($0.path) } + kept.filter { !items.pinned.contains($0.path) }
+    }
     private let backdrop = Backdrop()
     /// Slides to the selected row instead of each row painting its own selection.
     private let highlight = NSView()
@@ -91,6 +142,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.delegate = self
+        panel.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
         panel.hidesOnDeactivate = false
 
         panel.contentView = backdrop
@@ -220,6 +272,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.placeholderString = "Type…"
         levels = []
         pendingAlias = nil
+        menu = nil
+        recording = false
+        openWithPath = ""
         pendingAnswers = 0
         scroll = 0
         aliasField.stringValue = ""
@@ -281,7 +336,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// The four most used apps, shown under the empty field. Nothing has been used yet: nothing is suggested.
-    private func suggestions() -> [Hit] { core.search("", limit: 4).filter { $0.score > 0 } }
+    private func suggestions() -> [Hit] { Array(shape(core.search("", limit: 4 + items.hidden.count).filter { $0.score > 0 }).prefix(4)) }
 
     func windowDidResignKey(_ notification: Notification) { if !previewing { hide() } }
 
@@ -367,7 +422,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         if waitForPlugins {
-            coreHits = core.searchAll(query)
+            coreHits = shape(core.searchAll(query))
             results = coreHits
             sel = selection(in: results)
             refresh()
@@ -378,7 +433,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         // then, so a name no app matches does not empty the list and shrink the panel between two keys.
         let apps = core.search(query)
         let appPaths = Set(apps.map(\.path))
-        coreHits = apps + coreHits.filter { $0.kind != "app" && !appPaths.contains($0.path) && Self.matches(query, $0.name) }
+        coreHits = shape(apps + coreHits.filter { $0.kind != "app" && !appPaths.contains($0.path) && Self.matches(query, $0.name) })
         results = coreHits
         sel = selection(in: results)
         pendingAnswers = 2
@@ -417,7 +472,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard gen == generation else { return }
         pendingAnswers -= 1
         let keep = (sel > 0 && results.indices.contains(sel) ? results[sel].path : nil) ?? keeping
-        coreHits = hits
+        coreHits = shape(hits)
         results = coreHits + pluginHits
         sel = keep.flatMap { p in results.firstIndex { $0.path == p } } ?? 0
         refresh()
@@ -472,12 +527,26 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let hit = (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
         let actionVisible = hit != nil
-        let targetVisible = actionVisible && !pluginHit && actionIdx == 2
+        let acts = actionList(for: pluginHit ? nil : hit)
+        actionIdx = max(0, min(actionIdx, acts.count - 1))
+        let act = acts[actionIdx].act
+        let targetVisible = actionVisible && !pluginHit && Self.needsTarget(act)
         if focus == 2 && !targetVisible { focus = actionVisible ? 1 : 0 }
         if focus == 1 && !actionVisible { focus = 0 }
+        if !actionVisible || pluginHit { menu = nil }
+        if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
         panes[0].set(icon: pluginHit ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : nil)
-        panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : actions[actionIdx], showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
-        panes[2].set(icon: nil, text: "", showsField: true, symbol: "character.cursor.ibeam")
+        panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts[actionIdx].title, showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
+        switch act {
+        case .openWith where targetVisible && openWithApps.indices.contains(owIdx):
+            panes[2].set(icon: Self.small(NSWorkspace.shared.icon(forFile: openWithApps[owIdx].path)), text: Self.appName(openWithApps[owIdx]), showsField: false)
+        case .openWith where targetVisible:
+            panes[2].set(icon: nil, text: "No app", showsField: false, symbol: "questionmark.app")
+        case .quit where targetVisible:
+            panes[2].set(icon: nil, text: "Quit \(hit?.name ?? "")?", showsField: false, symbol: "power")
+        default:
+            panes[2].set(icon: nil, text: "", showsField: true, symbol: "character.cursor.ibeam")
+        }
         for (i, p) in panes.enumerated() { p.active = i == focus }
         // Action leaves with its result, so it returns with the default action, never a leftover choice.
         if !actionVisible { actionIdx = 0 }
@@ -503,10 +572,31 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             listStack.addArrangedSubview(l)
         }
         // The result list drops under the active pane; with the action pane focused it lists actions.
-        if focus == 1 && pluginHit {
+        if let rows = menu, let h = hit {
+            let c = NSTextField(labelWithString: "Actions for “\(h.name)”")
+            c.font = theme.font(-3, weight: .semibold)
+            c.textColor = theme.secondary
+            listStack.addArrangedSubview(c)
+            for (i, r) in rows.enumerated() { add(RowView(theme: theme, icon: nil, title: r.title, badge: r.badge), selected: i == menuIdx) }
+        } else if recording {
+            let c = NSTextField(wrappingLabelWithString: "Press the shortcut for “\(recordingFor?.name ?? "")” (it needs ⌘, ⌃ or ⌥). Esc cancels.")
+            c.font = theme.font(-1)
+            c.textColor = theme.text
+            c.preferredMaxLayoutWidth = minW - 40
+            listStack.addArrangedSubview(c)
+        } else if focus == 1 && pluginHit {
             add(RowView(theme: theme, icon: nil, title: "Copy", badge: nil), selected: true)
         } else if focus == 1 {
-            for (i, a) in actions.enumerated() { add(RowView(theme: theme, icon: nil, title: a, badge: nil), selected: i == actionIdx) }
+            for (i, a) in acts.enumerated() { add(RowView(theme: theme, icon: nil, title: a.title, badge: a.keys), selected: i == actionIdx) }
+        } else if focus == 2 && act == .openWith {
+            for (i, u) in openWithApps.enumerated() { add(RowView(theme: theme, icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "default" : nil), selected: i == owIdx) }
+            if openWithApps.isEmpty { add(RowView(theme: theme, icon: nil, title: "No app can open this file", badge: nil), selected: false) }
+        } else if focus == 2 && act == .quit, let h = hit {
+            let c = NSTextField(labelWithString: quitQuestion(h))
+            c.font = theme.font(-1)
+            c.textColor = theme.text
+            listStack.addArrangedSubview(c)
+            add(RowView(theme: theme, icon: nil, title: "Quit \(h.name)", badge: "↵ confirm · esc cancel"), selected: true)
         } else {
             func caption(_ text: String) {
                 let c = NSTextField(labelWithString: text)
@@ -569,7 +659,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// "learned", "alias" or the type and place of a file or folder ("Folder · ~/Downloads"); apps show only the first two.
     private func badge(_ h: Hit, browsing: Bool) -> String? {
         var parts: [String] = []
-        if h.reason == "alias" { parts.append("alias") } else if h.reason == "learned" { parts.append("learned") }
+        if h.reason == "alias" { parts.append("alias") } else if h.reason == "learned" {
+            let typed = field.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+            let n = typed.isEmpty ? 0 : core.uses(typed, path: h.path)
+            parts.append(n > 0 ? "“\(typed)” used \(n)×" : "learned")
+        }
         if h.kind == "file" || h.kind == "folder" {
             parts.append(h.isFolder ? "Folder" : "File")
             if !browsing { parts.append(Self.shortPath((h.path as NSString).deletingLastPathComponent)) }
@@ -619,7 +713,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Which panes show, the chosen action and the focused pane, for proof output.
-    var debugSummary: String { "panes=" + zip(["subject", "action", "target"], panes).filter { !$0.1.isHidden }.map { $0.0 }.joined(separator: "+") + " action=\(actions[actionIdx]) focus=\(focus) rows=\(debugRows.count) frame=\(panel.frame)" }
+    var debugSummary: String { "panes=" + zip(["subject", "action", "target"], panes).filter { !$0.1.isHidden }.map { $0.0 }.joined(separator: "+") + " action=\(actionNow.title) focus=\(focus) rows=\(debugRows.count) frame=\(panel.frame)" }
     /// Delivers a key to the panel window through its own event dispatch, as the system would.
     func debugKey(_ chars: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -633,6 +727,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func debugSetCaret(_ n: Int) { fieldEditor?.setSelectedRange(NSRange(location: n, length: 0)) }
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
+    var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
@@ -688,7 +783,136 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(n == 2 ? aliasField : field)
     }
 
+    // MARK: actions
+
+    private static func appName(_ u: URL) -> String { FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "") }
+
+    private func loadOpenWith(_ h: Hit) {
+        openWithPath = h.path
+        owIdx = 0
+        openWithApps = Array(NSWorkspace.shared.urlsForApplications(toOpen: URL(fileURLWithPath: h.path)).prefix(Self.maxRows))
+    }
+
+    /// "Quit Safari? 3 windows open." Windows are those on screen, counted by the window server; it needs no permission to count them.
+    private func quitQuestion(_ h: Hit) -> String {
+        guard let app = runningApp(h) else { return "Quit \(h.name)?" }
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let n = list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0 }.count
+        return n == 0 ? "Quit \(h.name)?" : "Quit \(h.name)? \(n) \(n == 1 ? "window" : "windows") open."
+    }
+
+    static func openItem(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        if path.hasSuffix(".app") { NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) } else { NSWorkspace.shared.open(url) }
+    }
+
+    /// Chooses `act` for the shown item, as its shortcut does; false when this item has no such action (⌘H on a file).
+    @discardableResult private func trigger(_ act: Act) -> Bool {
+        guard let i = actionList(for: current).firstIndex(where: { $0.act == act }) else { return false }
+        actionIdx = i
+        run()
+        return true
+    }
+
+    /// Keys that act on the shown item whatever pane has focus, and the key capture of "Set global shortcut".
+    func handleKey(_ e: NSEvent) -> Bool {
+        guard e.type == .keyDown, !hiding else { return false }
+        let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if recording {
+            if e.keyCode == 53 { recording = false; refresh(); return true }
+            let mods = Hotkey.mask(flags)
+            guard mods & UInt32(cmdKey | controlKey | optionKey) != 0, let h = recordingFor else { return true }
+            recording = false
+            assignShortcut(Hotkey(key: UInt32(e.keyCode), mods: mods), to: h)
+            return true
+        }
+        guard flags == .command, let hit = current else { return false }
+        switch e.keyCode {
+        case 40: toggleMenu(hit)
+        case 36, 76: return trigger(.show)
+        case 8:
+            guard (fieldEditor?.selectedRange.length ?? 0) == 0 else { return false }
+            return trigger(.copyPath)
+        case 4: return trigger(.hide)
+        case 12:
+            guard actionList(for: hit).contains(where: { $0.act == .quit }) else { return false }
+            menu = nil
+            actionIdx = actionList(for: hit).firstIndex { $0.act == .quit }!
+            setFocus(2)
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: ⌘K
+
+    private func toggleMenu(_ h: Hit) {
+        if menu != nil { menu = nil; refresh(); return }
+        let mine = items.hotkeys.first { $0.path == h.path }
+        var rows = [MenuRow(act: .shortcut, title: mine == nil ? "Set global shortcut…" : "Change global shortcut…", badge: mine?.hotkey.text)]
+        if mine != nil { rows.append(MenuRow(act: .removeShortcut, title: "Remove global shortcut", badge: nil)) }
+        rows.append(MenuRow(act: .alias, title: "Set alias…", badge: nil))
+        rows.append(MenuRow(act: .pin, title: items.pinned.contains(h.path) ? "Unpin from top" : "Pin to top", badge: nil))
+        rows.append(MenuRow(act: .hide, title: "Hide from results", badge: nil))
+        rows.append(MenuRow(act: .forget, title: "Forget what was learned about this item", badge: nil))
+        menu = rows
+        menuIdx = 0
+        refresh()
+    }
+
+    private func commit(_ next: ItemPrefs) -> Bool {
+        guard onItems?(next) ?? true else { return false }
+        items = next
+        return true
+    }
+
+    private func assignShortcut(_ k: Hotkey, to h: Hit) {
+        var next = items
+        if let other = next.hotkeys.first(where: { $0.hotkey == k && $0.path != h.path }) {
+            notify("\(k.text) already opens \((other.path as NSString).lastPathComponent)", typed: "", path: h.path)
+        } else {
+            next.hotkeys.removeAll { $0.path == h.path }
+            next.hotkeys.append(ItemHotkey(hotkey: k, path: h.path))
+            notify(commit(next) ? "\(k.text) now opens \(h.name)" : "\(k.text) is taken by another app", typed: "", path: h.path)
+        }
+        refresh()
+    }
+
+    private func runMenu(_ row: MenuRow) {
+        guard let h = current else { return }
+        menu = nil
+        var next = items
+        switch row.act {
+        case .shortcut:
+            recording = true
+            recordingFor = h
+            refresh()
+        case .removeShortcut:
+            next.hotkeys.removeAll { $0.path == h.path }
+            _ = commit(next)
+            notify("Shortcut removed from \(h.name)", typed: "", path: h.path)
+            refresh()
+        case .alias:
+            actionIdx = actionList(for: h).firstIndex { $0.act == .alias } ?? 0
+            setFocus(2)
+        case .pin:
+            if let i = next.pinned.firstIndex(of: h.path) { next.pinned.remove(at: i) } else { next.pinned.append(h.path) }
+            _ = commit(next)
+            update(query: field.stringValue, keeping: h.path)
+        case .hide:
+            next.hidden.append(h.path)
+            _ = commit(next)
+            notify("Hidden “\(h.name)”. Show it again in Settings › Shortcuts & aliases", typed: "", path: h.path)
+            update(query: field.stringValue)
+        case .forget:
+            core.forgetItem(h.path)
+            notify("Forgot what was learned about \(h.name)", typed: "", path: h.path)
+            update(query: field.stringValue, keeping: h.path)
+        }
+    }
+
     func run() {
+        if let m = menu, m.indices.contains(menuIdx) { runMenu(m[menuIdx]); return }
         let typed = field.stringValue
         if results.isEmpty, !typed.isEmpty, levels.isEmpty, pendingAnswers == 0, pendingAlias == nil {
             // Empty state: the alias is made once the person picks what it opens.
@@ -714,23 +938,41 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         let url = URL(fileURLWithPath: hit.path)
-        switch actionIdx {
-        case 2:
-            let alias = aliasField.stringValue
-            guard !alias.isEmpty else { return }
-            core.setAlias(alias, path: hit.path)
-        case 1:
+        let act = actionNow.act
+        if Self.needsTarget(act) && focus != 2 { setFocus(2); return }
+        switch act {
+        case .open:
+            core.learn(typed, path: hit.path)
+            Self.openItem(hit.path)
+            notify("Opened \(hit.name)", typed: typed, path: hit.path)
+        case .openWith:
+            guard openWithApps.indices.contains(owIdx) else { return }
+            core.learn(typed, path: hit.path)
+            NSWorkspace.shared.open([url], withApplicationAt: openWithApps[owIdx], configuration: NSWorkspace.OpenConfiguration())
+            notify("Opened \(hit.name) with \(Self.appName(openWithApps[owIdx]))", typed: typed, path: hit.path)
+        case .browse:
+            setFocus(0)
+            enterFolder()
+            return
+        case .show:
             core.learn(typed, path: hit.path)
             NSWorkspace.shared.activateFileViewerSelecting([url])
             notify("Showed \(hit.name) in Finder", typed: typed, path: hit.path)
-        default:
-            core.learn(typed, path: hit.path)
-            if hit.kind == "app" || hit.kind == nil {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            } else {
-                NSWorkspace.shared.open(url)
-            }
-            notify("Opened \(hit.name)", typed: typed, path: hit.path)
+        case .copyPath:
+            pasteboard.clearContents()
+            pasteboard.setString(hit.path, forType: .string)
+            notify("Copied the path of \(hit.name)", typed: "", path: hit.path)
+        case .alias:
+            let alias = aliasField.stringValue.trimmingCharacters(in: .whitespaces)
+            guard !alias.isEmpty else { return }
+            core.setAlias(alias, path: hit.path)
+            notify("Alias “\(alias.lowercased())” → \(hit.name)", typed: "", path: hit.path)
+        case .hide:
+            runningApp(hit)?.hide()
+            notify("Hid \(hit.name)", typed: "", path: hit.path)
+        case .quit:
+            runningApp(hit)?.terminate()
+            notify("Quit \(hit.name)", typed: "", path: hit.path)
         }
         hide()
     }
@@ -749,28 +991,37 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func controlTextDidChange(_ obj: Notification) {
         guard !hiding else { return }
-        if (obj.object as? NSTextField) === field { update(query: field.stringValue) }
+        if (obj.object as? NSTextField) === field { menu = nil; actionIdx = 0; update(query: field.stringValue) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if hiding { return true }
         switch sel {
         case #selector(NSResponder.cancelOperation(_:)):
-            hide()
+            if menu != nil { menu = nil; refresh() }
+            else if focus == 2 && (actionNow.act == .quit || actionNow.act == .openWith) { setFocus(1) }
+            else { hide() }
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
             let hasQuery = (!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty
             if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
-            if focus == 0 && hasQuery && pendingAlias == nil { setFocus(1) } else if focus == 1 && actionIdx == 2 { setFocus(2) }
+            if menu != nil { return true }
+            if focus == 0 && hasQuery && pendingAlias == nil { setFocus(1) } else if focus == 1 && Self.needsTarget(actionNow.act) { setFocus(2) }
         case #selector(NSResponder.insertBacktab(_:)):
             if focus > 0 { setFocus(focus - 1) }
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             let d = sel == #selector(NSResponder.moveDown(_:)) ? 1 : -1
-            if focus == 1 {
-                actionIdx = (actionIdx + d + actions.count) % actions.count
-            } else if !results.isEmpty {
+            if let m = menu {
+                menuIdx = (menuIdx + d + m.count) % m.count
+            } else if focus == 1 {
+                let n = actionList(for: current).count
+                actionIdx = (actionIdx + d + n) % n
+            } else if focus == 2 && actionNow.act == .openWith {
+                if !openWithApps.isEmpty { owIdx = (owIdx + d + openWithApps.count) % openWithApps.count }
+            } else if focus != 2 && !results.isEmpty {
                 self.sel = (self.sel + d + results.count) % results.count
+                actionIdx = 0
             }
             refresh()
         case #selector(NSResponder.moveRight(_:)):
@@ -795,6 +1046,12 @@ final class LatestGeneration: @unchecked Sendable {
 }
 
 final class LauncherPanel: NSPanel {
+    /// Sees every key press first; true means the panel's controller used it.
+    var keyHandler: ((NSEvent) -> Bool)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, MainActor.assumeIsolated({ keyHandler?(event) }) == true { return }
+        super.sendEvent(event)
+    }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -928,8 +1185,10 @@ final class PaneView: NSView {
 @MainActor
 final class RowView: NSView {
     let title: String
+    let badge: String?
     init(theme: Theme, icon: NSImage?, title: String, badge: String?) {
         self.title = title
+        self.badge = badge
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)

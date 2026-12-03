@@ -9,7 +9,7 @@ extension SettingsController {
     func generalPage() -> [NSView] {
         let p = host.prefs
         var first: [NSView] = [
-            row("Global hotkey", "Opens the launcher from any app.", control: buttons([keycaps(p.hotkey.modifierSymbols + [p.hotkey.keyName]), button("Record…") { [unowned self] in recordShortcut() }])),
+            row("Global hotkey", "Opens the launcher from any app.", control: buttons([keycaps(p.hotkey.modifierSymbols + [p.hotkey.keyName]), button("Record…") { [unowned self] in recordShortcut { self.useShortcut($0) } }])),
         ]
         if !host.hotkeyOK {
             first.append(row("\(p.hotkey.text) is in use by another app", "Spotlight owns ⌘ Space by default. Record another shortcut, or turn off Spotlight's in System Settings › Keyboard › Keyboard Shortcuts. Launcher never changes Spotlight's settings.", control: button("Open Keyboard Settings…") {
@@ -48,7 +48,7 @@ extension SettingsController {
     }
 
     /// Alert 1: Record shortcut. The window listens for the next key combination with ⌘, ⌃ or ⌥ in it.
-    func recordShortcut() {
+    func recordShortcut(_ done: @escaping (Hotkey) -> Void) {
         guard let w = window else { return }
         let alert = NSAlert()
         alert.messageText = "Record shortcut"
@@ -68,11 +68,11 @@ extension SettingsController {
             }
             return taken ? nil : e
         }
-        present(alert) { [unowned self] _ in
+        present(alert) { _ in
             if let m = monitor { NSEvent.removeMonitor(m) }
             guard let k = captured else { return }
             // The next sheet can only start once this one has closed.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.useShortcut(k) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(k) } }
         }
     }
 
@@ -103,10 +103,46 @@ extension SettingsController {
             }])))
         }
         if rows.isEmpty { rows.append(row("No aliases yet", "Add one here, or type something that finds nothing and choose what it should open.")) }
-        return [
-            group(rows),
-            buttons([button("Add alias…") { [unowned self] in addAlias() }]),
-        ]
+        var out: [NSView] = [group(rows)]
+        let items = host.prefs.items
+        func edit(_ mutate: @escaping (inout ItemPrefs) -> Void) { var n = host.prefs.items; mutate(&n); _ = host.setItems(n); panel.reload(); rebuildPage() }
+        if !items.hotkeys.isEmpty {
+            out.append(group(items.hotkeys.map { h in
+                row(itemName(h.path), tilde(h.path), control: buttons([keycaps(h.hotkey.modifierSymbols + [h.hotkey.keyName]), button("Remove") { edit { $0.hotkeys.removeAll { x in x.path == h.path } } }]))
+            }))
+        }
+        let marked = items.pinned.map { ($0, "Pinned to the top of results", "Unpin") } + items.hidden.map { ($0, "Hidden from results", "Show again") }
+        if !marked.isEmpty {
+            out.append(group(marked.map { m in
+                row(itemName(m.0), m.1 + " · " + tilde(m.0), control: button(m.2) { edit { $0.pinned.removeAll { $0 == m.0 }; $0.hidden.removeAll { $0 == m.0 } } })
+            }))
+        }
+        out.append(buttons([button("Add alias…") { [unowned self] in addAlias() }, button("Add hotkey…") { [unowned self] in addItemHotkey() }]))
+        return out
+    }
+
+    /// Chooses an app, file or folder, then records the shortcut that opens it from anywhere.
+    func addItemHotkey() {
+        guard let w = window else { return }
+        let open = NSOpenPanel()
+        open.canChooseFiles = true
+        open.canChooseDirectories = true
+        open.allowsMultipleSelection = false
+        open.message = "Choose the app, file or folder the shortcut should open"
+        open.directoryURL = URL(fileURLWithPath: "/Applications")
+        open.beginSheetModal(for: w) { [unowned self] r in
+            guard r == .OK, let url = open.url else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.recordShortcut { self.assignItemHotkey($0, to: url.path) } } }
+        }
+    }
+
+    func assignItemHotkey(_ k: Hotkey, to path: String) {
+        var next = host.prefs.items
+        if k == host.prefs.hotkey { tell("\(k.text) already opens Launcher."); return }
+        if let other = next.hotkeys.first(where: { $0.hotkey == k && $0.path != path }) { tell("\(k.text) already opens \(itemName(other.path))."); return }
+        next.hotkeys.removeAll { $0.path == path }
+        next.hotkeys.append(ItemHotkey(hotkey: k, path: path))
+        if host.setItems(next) { rebuildPage(); tell("\(k.text) now opens \(itemName(path)).") } else { tell("\(k.text) is taken by another app.") }
     }
 
     func addAlias() {

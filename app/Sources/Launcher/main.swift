@@ -48,6 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.opensOnMainDisplay = prefs.appearOn == .main
         hotkeys.setAction { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
         hotkeyOK = hotkeys.register(prefs.hotkey)
+        hotkeys.setItemAction { [weak self] i in
+            MainActor.assumeIsolated {
+                guard let self, self.prefs.items.hotkeys.indices.contains(i) else { return }
+                PanelController.openItem(self.prefs.items.hotkeys[i].path)
+            }
+        }
+        for (k, ok) in zip(prefs.items.hotkeys, hotkeys.registerItems(prefs.items.hotkeys.map(\.hotkey))) where !ok {
+            Log.shared.error("The shortcut \(k.hotkey.text) for \(k.path) is taken by another app.")
+        }
+        panel.items = prefs.items
+        panel.onItems = { [weak self] in self?.setItems($0) ?? false }
         if !hotkeyOK { Log.shared.error("The shortcut \(prefs.hotkey.text) is taken by another app.") }
         let refresher = IndexRefresher(core: core) { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload(); self?.settings.refreshIndex() } }
@@ -74,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--actions-proof")
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
@@ -438,6 +449,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 line("Search 'hidden' shows tabs: \(settings.visibleTabs.map(\.title))")
                 exit(0)
             }
+        } else if let i = args.firstIndex(of: "--actions-proof"), args.count > i + 1 {
+            // Actions by item type, ⌘K, Quit confirmation and per-item shortcuts, through the panel window's key dispatch, over scratch data and index folders.
+            let dir = args[i + 1]
+            let env = ProcessInfo.processInfo.environment
+            if env["LAUNCHER_DATA_DIR"] == nil { print("The actions proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runActionsProof(dir: dir)
         } else if args.contains("--enter-proof") {
             // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
             Task { @MainActor in
@@ -630,6 +648,11 @@ extension AppDelegate: SettingsHost {
         if old.showDockIcon != next.showDockIcon { NSApp.setActivationPolicy(next.showDockIcon ? .regular : .accessory) }
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }
         panel.opensOnMainDisplay = next.appearOn == .main
+        if old.items != next.items {
+            panel.items = next.items
+            if old.items.hotkeys != next.items.hotkeys { _ = hotkeys.registerItems(next.items.hotkeys.map(\.hotkey)) }
+            panel.reload()
+        }
         if old.learn != next.learn { core.setLearning(next.learn) }
         if old.keepDays != next.keepDays { core.prune(days: next.keepDays == 0 ? nil : next.keepDays) }
         if old.ignoreHidden != next.ignoreHidden { core.setSkipHidden(next.ignoreHidden); if readsIndex { rebuildIndex() } }
@@ -644,6 +667,18 @@ extension AppDelegate: SettingsHost {
         hotkeyOK = hotkeys.current != nil
         if ok { change { $0.hotkey = key } } else { Log.shared.error("The shortcut \(key.text) is taken by another app.") }
         return ok
+    }
+
+    func setItems(_ items: ItemPrefs) -> Bool {
+        if items.hotkeys != prefs.items.hotkeys {
+            let tried = hotkeys.registerItems(items.hotkeys.map(\.hotkey))
+            guard !tried.contains(false) else {
+                _ = hotkeys.registerItems(prefs.items.hotkeys.map(\.hotkey))
+                return false
+            }
+        }
+        change { $0.items = items }
+        return true
     }
 
     func rebuildIndex() { if readsIndex { core.indexRoots.forEach { refresher?.request(root: $0) } } }

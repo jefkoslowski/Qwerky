@@ -6,6 +6,19 @@ enum PanelSize: String, CaseIterable { case compact = "Compact", regular = "Regu
 }
 enum AppearOn: String, CaseIterable { case cursor = "Screen with cursor", main = "Main display" }
 
+/// A global shortcut that opens one item.
+struct ItemHotkey: Equatable, Sendable {
+    var hotkey: Hotkey
+    var path: String
+}
+
+/// What a person chose about single items with ⌘K: pins, hidden items and their own global shortcuts.
+struct ItemPrefs: Equatable, Sendable {
+    var pinned: [String] = []
+    var hidden: [String] = []
+    var hotkeys: [ItemHotkey] = []
+}
+
 /// Every setting, kept in `config.toml` in the data folder. The file is written after each change and can be revealed, exported and imported.
 struct Prefs: Equatable {
     var hotkey = Hotkey.standard
@@ -21,6 +34,7 @@ struct Prefs: Equatable {
     /// Folders whose names are searched; nil means the defaults.
     var indexFolders: [String]? = nil
     var theme: String? = nil
+    var items = ItemPrefs()
 
     static let keepChoices: [(label: String, days: Int)] = [("30 days", 30), ("90 days", 90), ("1 year", 365), ("Forever", 0)]
 
@@ -42,6 +56,10 @@ struct Prefs: Equatable {
         out.append("log_level = " + str(logLevel.rawValue.lowercased()))
         if let f = indexFolders { out.append("index_folders = [" + f.map(str).joined(separator: ", ") + "]") }
         if let t = theme { out.append("theme = " + str(t)) }
+        if !items.pinned.isEmpty { out.append("pinned_items = [" + items.pinned.map(str).joined(separator: ", ") + "]") }
+        if !items.hidden.isEmpty { out.append("hidden_items = [" + items.hidden.map(str).joined(separator: ", ") + "]") }
+        // "command+option:49:/path": modifiers, key code, then the item (a path may hold colons, so it is last).
+        if !items.hotkeys.isEmpty { out.append("item_hotkeys = [" + items.hotkeys.map { h in str(Prefs.modifierNames.filter { h.hotkey.mods & UInt32($0.1) != 0 }.map(\.0).joined(separator: "+") + ":\(h.hotkey.key):" + h.path) }.joined(separator: ", ") + "]") }
         return out.joined(separator: "\n") + "\n"
     }
 
@@ -76,6 +94,20 @@ struct Prefs: Equatable {
             case "log_level": guard let s = v as? String, let l = LogLevel.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.logLevel = l
             case "index_folders": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.indexFolders = a
             case "theme": guard let s = v as? String else { return bad() }; p.theme = s
+            case "pinned_items": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.items.pinned = a
+            case "hidden_items": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.items.hidden = a
+            case "item_hotkeys":
+                guard let a = v as? [String] else { return bad() }
+                var list: [ItemHotkey] = []
+                for e in a {
+                    let parts = e.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+                    guard parts.count == 3, let code = Int(parts[1]), code >= 0, code < 128, parts[2].hasPrefix("/") else { return bad() }
+                    var m: UInt32 = 0
+                    for name in parts[0].split(separator: "+") { guard let f = modifierNames.first(where: { $0.0 == name }) else { return bad() }; m |= UInt32(f.1) }
+                    guard m != 0 else { return bad() }
+                    list.append(ItemHotkey(hotkey: Hotkey(key: UInt32(code), mods: m), path: String(parts[2])))
+                }
+                p.items.hotkeys = list
             default: continue
             }
         }

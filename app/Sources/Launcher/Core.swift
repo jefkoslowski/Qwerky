@@ -181,6 +181,8 @@ final class Core: @unchecked Sendable {
     func setLearning(_ on: Bool) { lc_set_learning(handle, on) }
     /// Drops what is older than `days`; nil keeps everything.
     func prune(days: Int?) { lc_prune(handle, UInt32(days ?? 0)) }
+    /// What was learned about one item (its abbreviations and count); its aliases stay.
+    func forgetItem(_ path: String) { lc_forget_item(handle, path) }
     func forgetAbbreviation(_ a: String) { lc_forget_abbreviation(handle, a) }
     /// Abbreviations and counts only; aliases stay.
     func forgetLearning() { lc_forget_learning(handle) }

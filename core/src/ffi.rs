@@ -292,6 +292,14 @@ pub extern "C" fn lc_forget_abbreviation(h: *mut Handle, abbrev: *const c_char) 
     }
 }
 
+/// Forgets what was learned about one item; aliases stay.
+#[no_mangle]
+pub extern "C" fn lc_forget_item(h: *mut Handle, path: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        h.0.lock().unwrap().forget_item(&s(path));
+    }
+}
+
 /// Forgets abbreviations and counts; aliases stay.
 #[no_mangle]
 pub extern "C" fn lc_forget_learning(h: *mut Handle) {

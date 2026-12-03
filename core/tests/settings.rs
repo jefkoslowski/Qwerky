@@ -52,6 +52,22 @@ fn forgetting_one_abbreviation_keeps_the_others() {
 }
 
 #[test]
+fn forgetting_one_item_drops_its_abbreviations_and_count_and_keeps_the_rest() {
+    // LAUN-19 part 4: ⌘K "Forget what was learned about this item".
+    let mut e = engine();
+    e.learn("sfi", "/Applications/Safari.app");
+    e.learn("web", "/Applications/Safari.app");
+    e.learn("cal", "/System/Applications/Calculator.app");
+    e.set_alias("s", "/Applications/Safari.app");
+    e.forget_item("/Applications/Safari.app");
+    assert_eq!(e.uses("sfi", "/Applications/Safari.app"), 0);
+    assert_eq!(e.uses("web", "/Applications/Safari.app"), 0);
+    assert_eq!(e.uses("cal", "/System/Applications/Calculator.app"), 1);
+    assert_eq!(e.learning_stats(8).launches, 1);
+    assert_eq!(e.aliases(), vec![("s".to_string(), "/Applications/Safari.app".to_string())]);
+}
+
+#[test]
 fn forgetting_what_was_learned_keeps_aliases_but_forget_erases_them_too() {
     let mut e = engine();
     e.learn("sfi", "/Applications/Safari.app");

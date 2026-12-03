@@ -28,6 +28,7 @@ char *lc_learning_stats(Handle *h, size_t top);
 void lc_set_learning(Handle *h, bool on);
 void lc_prune(Handle *h, uint32_t days);
 void lc_forget_abbreviation(Handle *h, const char *abbrev);
+void lc_forget_item(Handle *h, const char *path);
 void lc_forget_learning(Handle *h);
 char *lc_aliases(Handle *h);
 void lc_remove_alias(Handle *h, const char *alias);

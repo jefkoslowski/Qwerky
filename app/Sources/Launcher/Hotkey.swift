@@ -2,6 +2,8 @@ import Carbon
 import Foundation
 
 nonisolated(unsafe) private var hotkeyAction: (@Sendable () -> Void)?
+/// Called with the index in the item list of the shortcut that was pressed.
+nonisolated(unsafe) private var itemAction: (@Sendable (Int) -> Void)?
 
 /// A global shortcut: a Carbon key code and modifier mask (cmdKey, optionKey, controlKey, shiftKey).
 struct Hotkey: Equatable, Sendable {
@@ -59,18 +61,40 @@ final class HotkeyCenter {
     private var installed = false
     private(set) var current: Hotkey?
 
+    private var itemRefs: [EventHotKeyRef] = []
+
     func setAction(_ action: @escaping @Sendable () -> Void) { hotkeyAction = action }
+    func setItemAction(_ action: @escaping @Sendable (Int) -> Void) { itemAction = action }
+
+    /// Replaces the item shortcuts; answers, for each, whether it is now active (false: another app, or the main shortcut, holds it).
+    func registerItems(_ list: [Hotkey]) -> [Bool] {
+        install()
+        itemRefs.forEach { UnregisterEventHotKey($0) }
+        itemRefs = []
+        return list.enumerated().map { i, k in
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: UInt32(i + 2))
+            guard RegisterEventHotKey(k.key, k.mods, id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return false }
+            itemRefs.append(ref)
+            return true
+        }
+    }
+
+    private func install() {
+        guard !installed else { return }
+        installed = true
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            DispatchQueue.main.async { if id.id == 1 { hotkeyAction?() } else { itemAction?(Int(id.id) - 2) } }
+            return noErr
+        }, 1, &spec, nil, nil)
+    }
 
     /// True when `key` is now the shortcut.
     func register(_ key: Hotkey) -> Bool {
-        if !installed {
-            installed = true
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-                DispatchQueue.main.async { hotkeyAction?() }
-                return noErr
-            }, 1, &spec, nil, nil)
-        }
+        install()
         let previous = ref
         if let previous { UnregisterEventHotKey(previous); ref = nil }
         var next: EventHotKeyRef?
