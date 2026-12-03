@@ -96,6 +96,15 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func windowDidResignKey(_ notification: Notification) { panel.endPreview() }
+    /// Privacy shows answers that change in System Settings (Accessibility, Full Disk Access, the clipboard's Paste from Other Apps),
+    /// so coming back from there reads them again.
+    func windowDidBecomeKey(_ notification: Notification) { if tab == .privacy { rebuildPage() } }
+    func debugBecomeKey() { windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification)) }
+    /// The state label in the row titled `title`, as drawn now.
+    func debugRowControlText(_ title: String) -> String {
+        guard let s = debugRow(title) as? NSStackView, let c = s.arrangedSubviews.last else { return "" }
+        return allViews(c).compactMap { $0 is NSButton ? nil : ($0 as? NSTextField)?.stringValue }.first ?? ""
+    }
     func windowWillClose(_ notification: Notification) { panel.endPreview(); liveTimer?.invalidate(); liveTimer = nil }
 
     var windowFrame: NSRect? { window?.frame }
