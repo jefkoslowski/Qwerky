@@ -477,15 +477,7 @@ extension SettingsController {
         }
     }
 
-    private func hasFullDiskAccess() -> String {
-        // A file macOS protects: readable only with Full Disk Access; if the Mac has none of them there is nothing to test.
-        for f in ["/Library/Preferences/com.apple.TimeMachine.plist", NSHomeDirectory() + "/Library/Safari/Bookmarks.plist"] {
-            let fd = open(f, O_RDONLY)
-            if fd >= 0 { close(fd); return "Allowed" }
-            if errno == EPERM || errno == EACCES { return "Not allowed" }
-        }
-        return "Unknown"
-    }
+    private func hasFullDiskAccess() -> String { FullDiskAccess.state }
 
     func privacyPage() -> [NSView] {
         let settings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }

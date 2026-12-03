@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var hotkeyOK = false
     var clipboardHotkeyOK = false
     private var clipboardItem: NSMenuItem?
+    private var openItem: NSMenuItem?
+    private var pauseItem: NSMenuItem?
+    var firstRun: FirstRunController?
 
     /// ⇧⌘V is held system-wide only while the clipboard history is on, so a person who never turns it on keeps it in their other apps.
     /// The menu item shows it only while the registration holds, so the menu never promises a shortcut another app owns.
@@ -29,6 +32,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         clipboardItem?.keyEquivalent = clipboardHotkeyOK ? "v" : ""
         clipboardItem?.keyEquivalentModifierMask = clipboardHotkeyOK ? [.command, .shift] : []
+    }
+
+    /// Open Launcher shows the shortcut that opens it, when the key has a one-character name a menu can draw.
+    func syncOpenItem() {
+        let k = prefs.hotkey
+        let name = k.key == UInt32(kVK_Space) ? " " : k.keyName.count == 1 ? k.keyName.lowercased() : ""
+        openItem?.keyEquivalent = hotkeyOK ? name : ""
+        var f: NSEvent.ModifierFlags = []
+        if k.mods & UInt32(cmdKey) != 0 { f.insert(.command) }
+        if k.mods & UInt32(optionKey) != 0 { f.insert(.option) }
+        if k.mods & UInt32(controlKey) != 0 { f.insert(.control) }
+        if k.mods & UInt32(shiftKey) != 0 { f.insert(.shift) }
+        openItem?.keyEquivalentModifierMask = f
+    }
+
+    /// Pause lets go of every global shortcut until Resume; the panel still opens from the menu.
+    @objc func togglePause() {
+        if hotkeys.paused {
+            let r = hotkeys.resume(main: prefs.hotkey)
+            hotkeyOK = r.main
+            if !r.main { Log.shared.error("The shortcut \(prefs.hotkey.text) is taken by another app.") }
+            for (k, ok) in zip(prefs.items.hotkeys, r.items) where !ok { Log.shared.error("The shortcut \(k.hotkey.text) for \(k.path) is taken by another app.") }
+            clipboardHotkeyOK = r.clipboard ?? false
+        } else {
+            hotkeys.pause()
+        }
+        pauseItem?.title = hotkeys.paused ? "Resume Launcher" : "Pause Launcher"
+        item.button?.appearsDisabled = hotkeys.paused
+        clipboardItem?.keyEquivalent = clipboardHotkeyOK ? "v" : ""
+        clipboardItem?.keyEquivalentModifierMask = clipboardHotkeyOK ? [.command, .shift] : []
+        syncOpenItem()
     }
     var clipboardAccess: ClipboardAccess { history.access }
     var readsIndex = false
@@ -98,15 +132,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
         item.isVisible = prefs.showMenuIcon
         let menu = NSMenu()
-        menu.addItem(withTitle: "Show Launcher", action: #selector(showPanel), keyEquivalent: "").target = self
+        let open = menu.addItem(withTitle: "Open Launcher", action: #selector(showPanel), keyEquivalent: "")
+        open.target = self
+        openItem = open
         let clip = menu.addItem(withTitle: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
         clip.target = self
         hotkeys.setClipboardAction { [weak self] in MainActor.assumeIsolated { self?.showClipboard() } }
         clipboardItem = clip
         syncClipboardHotkey()
-        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        syncOpenItem()
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let pause = menu.addItem(withTitle: "Pause Launcher", action: #selector(togglePause), keyEquivalent: "")
+        pause.target = self
+        pauseItem = pause
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Quit Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
         // Apps installed or removed show up within the 0.5 s FSEvents latency plus a rescan.
@@ -118,13 +159,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--actions-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof")
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
         // --real-downloads-proof is the one proof that reads the real folders, and should run only with the consent of the person whose folders it reads, since it writes a file in their Downloads.
         readsIndex = indexProof || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
-        if readsIndex { watchIndexRoots() }
+        // A person starting for the first time chooses the folders first, so macOS asks for them only after that.
+        let firstRunPending = !args.contains { $0.hasPrefix("--") } && !FileManager.default.fileExists(atPath: Prefs.path(in: dataDir))
+        if readsIndex && !firstRunPending { watchIndexRoots() }
+        if firstRunPending { startFirstRun() }
 
         if args.contains("--measure") {
             Task { @MainActor in
@@ -482,6 +526,101 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 line("Search 'hidden' shows tabs: \(settings.visibleTabs.map(\.title))")
                 exit(0)
             }
+        } else if let i = args.firstIndex(of: "--first-run-proof"), args.count > i + 1 {
+            // Walks the five first-run steps and the menu bar menu over scratch folders (LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS); used by validation.
+            let dir = args[i + 1]
+            panel.animates = false
+            Task { @MainActor in
+                @MainActor func pause(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
+                var failed = false
+                @MainActor func check(_ what: String, _ ok: Bool, _ detail: String = "") { print("\(ok ? "PASS" : "FAIL"): \(what)\(detail.isEmpty ? "" : " [\(detail)]")"); fflush(stdout); if !ok { failed = true } }
+                let configPath = Prefs.path(in: dataDir)
+                check("a fresh data folder has no config.toml, so the first run is due", !FileManager.default.fileExists(atPath: configPath))
+                var finishes: [Bool] = []
+                let f = FirstRunController(core: core, host: self)
+                f.onFinish = { finishes.append($0); self.change { _ in } }
+                f.show(); await pause(0.8)
+                let names = ["1-welcome", "2-permissions", "3-hotkey", "4-folders", "5-done"]
+                let titles = ["Welcome to Launcher", "Permissions", "Your shortcut", "What should it find?", "You’re all set"]
+                for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                    f.debugSetAppearance(appearance)
+                    f.go(.welcome)
+                    for (n, s) in FirstRunController.Step.allCases.enumerated() {
+                        f.go(s); await pause(0.3)
+                        check("step \(n + 1) says “\(titles[n])”", f.debugTexts.contains(titles[n]), f.debugTexts.joined(separator: " | "))
+                        f.captureScreen(to: "\(dir)/\(names[n])-\(appearance == .darkAqua ? "dark" : "light").png")
+                    }
+                }
+                f.debugSetAppearance(nil)
+                f.go(.permissions)
+                check("Permissions shows both states and both are optional", f.debugTexts.contains("Accessibility") && f.debugTexts.contains("Full Disk Access") && f.debugClick("Continue"), f.debugTexts.joined(separator: " | "))
+                check("Continue moved on without any permission granted", f.step == .hotkey)
+                f.go(.hotkey)
+                check("Hotkey step names Spotlight", f.debugTexts.contains { $0.contains("Spotlight") })
+                let free = Hotkey(key: UInt32(kVK_F9), mods: UInt32(controlKey | optionKey))
+                f.use(free)
+                check("a free shortcut is set and kept in config.toml", prefs.hotkey == free && hotkeyOK && (try? String(contentsOfFile: configPath, encoding: .utf8))?.contains("hotkey_key_code = \(kVK_F9)") == true, f.note)
+                // Another registration of the same combination in this app stands for another app holding it.
+                let held = Hotkey(key: UInt32(kVK_F10), mods: UInt32(controlKey | optionKey))
+                _ = hotkeys.registerItems([held])
+                f.use(held); await pause(0.2)
+                check("a taken shortcut says so and the old one stays", prefs.hotkey == free && f.note.contains("already used by another app") && f.note.contains(free.text), f.note)
+                f.captureScreen(to: "\(dir)/3-hotkey-taken.png")
+                _ = hotkeys.registerItems(prefs.items.hotkeys.map(\.hotkey))
+                f.go(.folders)
+                let roots = core.indexRoots
+                check("the folders step lists the chosen folders", roots.allSatisfy { r in f.debugTexts.contains((r as NSString).abbreviatingWithTildeInPath) }, "\(roots)")
+                let extra = dir + "/extra-folder"
+                try? FileManager.default.createDirectory(atPath: extra, withIntermediateDirectories: true)
+                f.add(folders: [extra]); await pause(0.3)
+                check("Add folder saves the folder in index_folders", prefs.indexFolders?.contains(extra) == true && core.indexRoots.contains(extra))
+                f.captureScreen(to: "\(dir)/4-folders-added.png")
+                f.removeFolder(extra); await pause(0.2)
+                check("Remove takes it out again", prefs.indexFolders?.contains(extra) == false)
+                f.go(.done)
+                check("last step offers Try It", f.debugClick("Try It") && finishes == [true], "\(finishes)")
+                check("finishing wrote config.toml, so the first run never returns", FileManager.default.fileExists(atPath: configPath))
+                // Closing the window half-way ends it as well.
+                let g = FirstRunController(core: core, host: self)
+                g.onFinish = { finishes.append($0) }
+                g.show(); await pause(0.3); g.window?.performClose(nil); await pause(0.3)
+                check("closing the window ends the first run without Try It", finishes == [true, false], "\(finishes)")
+
+                // Menu bar menu.
+                let menu = item.menu!
+                func menuTitles() -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
+                print("menu: \(menuTitles())")
+                check("menu has Open Launcher, Clipboard History, Pause Launcher, Settings…, Quit Launcher in order", menuTitles() == ["Open Launcher", "Clipboard History", "-", "Pause Launcher", "-", "Settings…", "Quit Launcher"])
+                let open = menu.items[0]
+                check("Open Launcher shows no key for a shortcut a menu cannot draw (\(prefs.hotkey.text))", open.keyEquivalent == "" && open.keyEquivalentModifierMask == [.control, .option], "\(open.keyEquivalent) \(open.keyEquivalentModifierMask)")
+                change { $0.hotkey = Hotkey.standard }
+                _ = hotkeys.register(Hotkey.standard)
+                check("Open Launcher shows ⌘Space with the standard shortcut", open.keyEquivalent == " " && open.keyEquivalentModifierMask == [.command], "\(open.keyEquivalent.debugDescription) \(open.keyEquivalentModifierMask)")
+                check("Settings… has ⌘, and Quit Launcher has ⌘Q", menu.items[5].keyEquivalent == "," && menu.items[6].keyEquivalent == "q" && menu.items[6].keyEquivalentModifierMask == [.command])
+                change { $0.clipboardOn = true }
+                check("Clipboard History shows ⇧⌘V while the history is on", menu.items[1].keyEquivalent == "v" && menu.items[1].keyEquivalentModifierMask == [.command, .shift])
+                menu.performActionForItem(at: 3)
+                check("Pause releases every shortcut and the item reads Resume Launcher", hotkeys.paused && !hotkeys.clipboardHeld && menu.items[3].title == "Resume Launcher" && prefs.hotkey == Hotkey.standard)
+                // While paused the combination is free: another registration of it works.
+                var probe: EventHotKeyRef?
+                let freeNow = RegisterEventHotKey(Hotkey.standard.key, Hotkey.standard.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 7), GetApplicationEventTarget(), 0, &probe) == noErr
+                if let probe { UnregisterEventHotKey(probe) }
+                check("paused, ⌘Space can be registered by another app", freeNow)
+                menu.performActionForItem(at: 3)
+                check("Resume takes them back and the item reads Pause Launcher", !hotkeys.paused && hotkeys.clipboardHeld && hotkeyOK && menu.items[3].title == "Pause Launcher")
+                var probe2: EventHotKeyRef?
+                let heldAgain = RegisterEventHotKey(Hotkey.standard.key, Hotkey.standard.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 8), GetApplicationEventTarget(), 0, &probe2) != noErr
+                if let probe2 { UnregisterEventHotKey(probe2) }
+                check("after Resume, ⌘Space is held by Launcher again", heldAgain)
+                menu.performActionForItem(at: 0); await pause(0.4)
+                check("Open Launcher shows the panel", panel.isVisible)
+                panel.hide()
+                menu.performActionForItem(at: 5); await pause(0.4)
+                check("Settings… opens Settings", settings.isKey || settings.windowFrame != nil)
+                settings.debugClose()
+                print(failed ? "FIRST-RUN PROOF FAILED" : "FIRST-RUN PROOF PASSED")
+                exit(failed ? 1 : 0)
+            }
         } else if let i = args.firstIndex(of: "--actions-proof"), args.count > i + 1 {
             // Actions by item type, ⌘K, Quit confirmation and per-item shortcuts, through the panel window's key dispatch, over scratch data and index folders.
             let dir = args[i + 1]
@@ -650,6 +789,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A copy, pin or delete queued just before Quit is still written.
     func applicationWillTerminate(_ notification: Notification) { history.flush() }
 
+    /// The welcome shows only while the data folder has no `config.toml`; finishing or closing it writes the file, so it never returns.
+    func startFirstRun() {
+        let f = FirstRunController(core: core, host: self)
+        f.onFinish = { [weak self] tryIt in
+            guard let self else { return }
+            // Writes the file even when nothing was changed, which is what ends the first run.
+            self.change { _ in }
+            if self.readsIndex { self.watchIndexRoots() }
+            self.firstRun = nil
+            if tryIt { self.panel.show() }
+        }
+        firstRun = f
+        f.show()
+    }
+
     @objc func showPanel() { panel.show() }
     @objc func showClipboard() { panel.showClipboard() }
     @objc func showSettings() { settings.show() }
@@ -691,6 +845,7 @@ extension AppDelegate: SettingsHost {
         next.save(dir: dataDir)
         Log.shared.setLevel(next.logLevel)
         Log.shared.debug("settings changed")
+        syncOpenItem()
         if old.showMenuIcon != next.showMenuIcon { item.isVisible = next.showMenuIcon }
         if old.showDockIcon != next.showDockIcon { NSApp.setActivationPolicy(next.showDockIcon ? .regular : .accessory) }
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }
