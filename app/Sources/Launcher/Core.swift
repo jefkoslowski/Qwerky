@@ -14,6 +14,8 @@ struct Hit: Decodable, Sendable {
 
     var isPlugin: Bool { reason == "plugin" }
     var isFolder: Bool { kind == "folder" }
+    /// A Text-mode answer: `name` is the answer, `subtitle` says what it was worked out from, `copy` is what Copy and Paste use.
+    var isText: Bool { reason == "text" }
 }
 
 private struct PluginHit: Decodable {

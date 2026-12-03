@@ -46,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.themeWarning = core.warningLine(theme: t.warning)
         panel.setScale(prefs.panelSize.scale)
         panel.opensOnMainDisplay = prefs.appearOn == .main
+        panel.defaultMode = prefs.defaultMode
+        panel.leaderDir = dataDir
         hotkeys.setAction { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
         hotkeyOK = hotkeys.register(prefs.hotkey)
         hotkeys.setItemAction { [weak self] i in
@@ -456,6 +458,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if env["LAUNCHER_DATA_DIR"] == nil { print("The actions proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runActionsProof(dir: dir)
+        } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
+            // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runModesProof(dir: args[i + 1])
         } else if args.contains("--enter-proof") {
             // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
             Task { @MainActor in
@@ -648,6 +655,7 @@ extension AppDelegate: SettingsHost {
         if old.showDockIcon != next.showDockIcon { NSApp.setActivationPolicy(next.showDockIcon ? .regular : .accessory) }
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }
         panel.opensOnMainDisplay = next.appearOn == .main
+        panel.defaultMode = next.defaultMode
         if old.items != next.items {
             panel.items = next.items
             if old.items.hotkeys != next.items.hotkeys { _ = hotkeys.registerItems(next.items.hotkeys.map(\.hotkey)) }
@@ -718,7 +726,7 @@ extension AppDelegate: SettingsHost {
     func deleteAllData() {
         core.forget()
         let fm = FileManager.default
-        for f in ["learned.bin", "learned.json", "theme.txt", "config.toml"] { try? fm.removeItem(atPath: dataDir + "/" + f) }
+        for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
         resetSettings()
         panel.reload()
     }

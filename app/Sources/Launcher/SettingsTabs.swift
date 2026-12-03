@@ -25,13 +25,14 @@ extension SettingsController {
             if !on && !host.prefs.showMenuIcon { tell("Keep the menu bar or the Dock icon on, or Settings could not be opened."); rebuildPage(); return }
             host.change { $0.showDockIcon = on }
         }))
-        let sizes = PanelSize.allCases, places = AppearOn.allCases
+        let sizes = PanelSize.allCases, places = AppearOn.allCases, modes = Mode.allCases
         return [
             group(first),
             header("Behavior"),
             group([
                 row("Panel size", control: segmented(sizes.map(\.rawValue), selected: sizes.firstIndex(of: p.panelSize) ?? 1) { [unowned self] i in host.change { $0.panelSize = sizes[i] } }),
                 row("Appear on", control: segmented(places.map(\.rawValue), selected: places.firstIndex(of: p.appearOn) ?? 0) { [unowned self] i in host.change { $0.appearOn = places[i] } }),
+                row("Default mode", "The mode the panel opens in.", control: popup(modes.map(\.title), selected: modes.firstIndex(of: p.defaultMode) ?? 0) { [unowned self] i in host.change { $0.defaultMode = modes[i] } }),
             ]),
         ]
     }
@@ -104,6 +105,9 @@ extension SettingsController {
         }
         if rows.isEmpty { rows.append(row("No aliases yet", "Add one here, or type something that finds nothing and choose what it should open.")) }
         var out: [NSView] = [group(rows)]
+        out.append(header("Modes"))
+        out.append(group(Mode.allCases.map { m in row(m.title + " mode", control: keycaps(["⌘", m.digit])) }
+            + [row("Leader keys", "One key, then another. They are set in leader.txt in the data folder.", control: button("Open leader.txt") { [unowned self] in openLeaderFile() })]))
         let items = host.prefs.items
         func edit(_ mutate: @escaping (inout ItemPrefs) -> Void) { var n = host.prefs.items; mutate(&n); _ = host.setItems(n); panel.reload(); rebuildPage() }
         if !items.hotkeys.isEmpty {
@@ -119,6 +123,11 @@ extension SettingsController {
         }
         out.append(buttons([button("Add alias…") { [unowned self] in addAlias() }, button("Add hotkey…") { [unowned self] in addItemHotkey() }]))
         return out
+    }
+
+    func openLeaderFile() {
+        _ = Leader.load(dir: host.dataDir)
+        NSWorkspace.shared.open(URL(fileURLWithPath: host.dataDir + "/" + Leader.fileName))
     }
 
     /// Chooses an app, file or folder, then records the shortcut that opens it from anywhere.

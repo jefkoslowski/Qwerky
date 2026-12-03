@@ -26,6 +26,7 @@ struct Prefs: Equatable {
     var showDockIcon = false
     var panelSize = PanelSize.regular
     var appearOn = AppearOn.cursor
+    var defaultMode = Mode.search
     var learn = true
     /// Days of learned history kept; 0 keeps it forever.
     var keepDays = 0
@@ -50,6 +51,7 @@ struct Prefs: Equatable {
         out.append("show_dock_icon = \(showDockIcon)")
         out.append("panel_size = " + str(panelSize.rawValue.lowercased()))
         out.append("appear_on = " + str(appearOn == .main ? "main" : "cursor"))
+        out.append("default_mode = " + str(defaultMode.configName))
         out.append("learn_from_use = \(learn)")
         out.append("keep_history_days = \(keepDays)")
         out.append("ignore_hidden = \(ignoreHidden)")
@@ -88,6 +90,7 @@ struct Prefs: Equatable {
             case "show_dock_icon": guard let b = v as? Bool else { return bad() }; p.showDockIcon = b
             case "panel_size": guard let s = v as? String, let c = PanelSize.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.panelSize = c
             case "appear_on": guard let s = v as? String, s == "main" || s == "cursor" else { return bad() }; p.appearOn = s == "main" ? .main : .cursor
+            case "default_mode": guard let s = v as? String, let m = Mode(configName: s) else { return bad() }; p.defaultMode = m
             case "learn_from_use": guard let b = v as? Bool else { return bad() }; p.learn = b
             case "keep_history_days": guard let i = v as? Int, keepChoices.contains(where: { $0.days == i }) else { return bad() }; p.keepDays = i
             case "ignore_hidden": guard let b = v as? Bool else { return bad() }; p.ignoreHidden = b

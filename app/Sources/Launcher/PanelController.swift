@@ -42,7 +42,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var keeping: String?
     private static let maxRows = 8
     /// What the Action pane offers depends on the item: apps, files and folders each get their own list (`actionList`).
-    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit }
+    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit, copyText, paste, useSubject, upper }
     private struct ActionRow { let act: Act; let title: String; let keys: String? }
     /// Actions that ask for something in the Target pane before they run.
     private static func needsTarget(_ a: Act) -> Bool { a == .alias || a == .openWith || a == .quit }
@@ -62,14 +62,33 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var items = ItemPrefs()
     var onItems: ((ItemPrefs) -> Bool)?
     private var iconCache: [String: NSImage] = [:]
-    private var current: Hit? {
+    /// The mode the panel is in; each open starts in `defaultMode`.
+    private(set) var mode = Mode.search
+    var defaultMode = Mode.search
+    private let modeBar = ModeBar()
+    /// Leader mode: the keys pressed so far and the tree they walk (read again at each open, so an edit to leader.txt shows at once).
+    private var leaderPath: [Character] = []
+    private var leaderRoots: [LeaderNode] = []
+    private var leaderProblems: [String] = []
+    /// Where leader.txt lives; nil leaves the tree empty.
+    var leaderDir: String?
+    private let emojiGrid = EmojiGrid()
+    private var emojiItems: [EmojiItem] = []
+    private var emojiSel = 0
+    /// What the shown row is, whether or not it takes the item actions: the row a person sees chosen.
+    private var shownHit: Hit? {
         (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
     }
+    /// The shown item when it is an app, file or folder; Text answers have their own actions.
+    private var current: Hit? { shownHit.flatMap { $0.isText ? nil : $0 } }
     private func runningApp(_ h: Hit) -> NSRunningApplication? {
         guard h.kind == "app" || h.kind == nil else { return nil }
         return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == h.path }
     }
     private func actionList(for h: Hit?) -> [ActionRow] {
+        if h?.isText == true {
+            return [ActionRow(act: .copyText, title: "Copy", keys: "↵"), ActionRow(act: .paste, title: "Paste", keys: "⌘↵"), ActionRow(act: .useSubject, title: "Use as subject", keys: "→"), ActionRow(act: .upper, title: "UPPERCASE", keys: "⌘U")]
+        }
         guard let h, !h.isPlugin else { return [ActionRow(act: .open, title: "Open", keys: "↵")] }
         var r = [ActionRow(act: .open, title: "Open", keys: "↵")]
         if h.isFolder { r.append(ActionRow(act: .browse, title: "Browse", keys: "→")) }
@@ -84,7 +103,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return r
     }
     private var actionNow: ActionRow {
-        let l = actionList(for: current)
+        let l = actionList(for: shownHit)
         return l[max(0, min(actionIdx, l.count - 1))]
     }
     /// Pinned items first, hidden items gone; each keeps the order it had.
@@ -126,6 +145,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Where the panel opens: on the screen with the pointer, or always on the main display.
     var opensOnMainDisplay = false
     private static let gap: CGFloat = 16
+    /// Height the mode tabs add above the panes.
+    private static let barH: CGFloat = 30
 
     init(core: Core, plugins: Plugins, theme: Theme) {
         self.core = core
@@ -171,6 +192,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listStack.translatesAutoresizingMaskIntoConstraints = false
         fx.addSubview(row)
         fx.addSubview(listStack)
+        modeBar.translatesAutoresizingMaskIntoConstraints = false
+        fx.addSubview(modeBar)
+        modeBar.onPick = { [weak self] m in self?.setMode(m) }
+        emojiGrid.translatesAutoresizingMaskIntoConstraints = false
         listConstraints = [
             listStack.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12),
             listStack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 20),
@@ -183,7 +208,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panes[1].isHidden = true
         panes[2].isHidden = true
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: fx.topAnchor, constant: 18),
+            modeBar.topAnchor.constraint(equalTo: fx.topAnchor, constant: 10),
+            modeBar.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
+            row.topAnchor.constraint(equalTo: fx.topAnchor, constant: 18 + Self.barH),
             row.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
         ] + listConstraints)
         apply(theme)
@@ -244,6 +271,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             f.textColor = t.text
         }
         for p in panes { p.apply(t) }
+        modeBar.apply(t)
+        emojiGrid.theme = t
         refresh()
     }
 
@@ -269,7 +298,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let fading = hiding
         hiding = false
         field.stringValue = ""
-        field.placeholderString = "Type…"
+        mode = defaultMode
+        modeBar.select(mode)
+        field.placeholderString = mode.placeholder
+        leaderPath = []
+        emojiSel = 0
+        if mode == .leader { loadLeader() }
+        if mode == .emoji { emojiItems = EmojiCatalog.search("") }
         levels = []
         pendingAlias = nil
         menu = nil
@@ -336,7 +371,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// The four most used apps, shown under the empty field. Nothing has been used yet: nothing is suggested.
-    private func suggestions() -> [Hit] { Array(shape(core.search("", limit: 4 + items.hidden.count).filter { $0.score > 0 }).prefix(4)) }
+    private func suggestions() -> [Hit] { mode != .search ? [] : Array(shape(core.search("", limit: 4 + items.hidden.count).filter { $0.score > 0 }).prefix(4)) }
 
     func windowDidResignKey(_ notification: Notification) { if !previewing { hide() } }
 
@@ -404,6 +439,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pendingAnswers = 0
         scroll = 0
         pluginHits = []
+        switch mode {
+        case .text: updateText(query, generation: gen, waitForPlugins: waitForPlugins); return
+        case .emoji: emojiItems = EmojiCatalog.search(query); emojiSel = 0; refresh(); return
+        case .leader: refresh(); return
+        case .search: break
+        }
         if let dir = levels.last?.dir {
             // Until the folder is read the rows stay as they are, and nothing says the folder is empty.
             if browseReady {
@@ -453,6 +494,29 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
+    /// Text mode: currency and time zones answer at once; sums and units come from the plugins a moment later.
+    private func updateText(_ query: String, generation gen: Int, waitForPlugins: Bool) {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        coreHits = q.isEmpty ? [] : TextEngine.quick(q).map { Hit(name: $0.title, path: "", score: 0, reason: "text", subtitle: $0.detail, copy: $0.copy) }
+        results = coreHits
+        sel = 0
+        guard !q.isEmpty else { refresh(); return }
+        if waitForPlugins {
+            refresh()
+            append(plugins.search(q), generation: gen)
+            return
+        }
+        pendingAnswers = 1
+        refresh()
+        let plugins = self.plugins
+        let latest = self.latest
+        pluginQueue.async { [weak self] in
+            guard latest.get() == gen else { return }
+            let answer = plugins.search(q)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.append(answer, generation: gen) } }
+        }
+    }
+
     /// Whether the letters of `query` appear in order in `name`, ignoring case: the loosest test a file row can pass and still be the answer to the next key.
     private static func matches(_ query: String, _ name: String) -> Bool {
         var rest = name.lowercased()[...]
@@ -486,7 +550,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if current { pendingAnswers = max(pendingAnswers - 1, 0) }
         guard current && !answer.hits.isEmpty || !answer.warnings.isEmpty || wasPending && results.isEmpty else { return }
         if current {
-            pluginHits = answer.hits
+            // Text mode shows the sum and unit answers as its own rows; the emoji plugin belongs to Search.
+            pluginHits = mode == .text
+                ? answer.hits.filter { $0.subtitle?.hasPrefix("Emoji") != true }.map { Hit(name: $0.name, path: "", score: 0, reason: "text", subtitle: $0.subtitle, copy: $0.copy) }
+                : answer.hits
             results = coreHits + pluginHits
         }
         refresh()
@@ -524,7 +591,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func refresh(animated: Bool = true) {
         let hasQuery = !field.stringValue.isEmpty
         let browsing = !levels.isEmpty
-        let hit = (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
+        let leading = mode == .leader || mode == .emoji
+        let hit = !leading && (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
         let actionVisible = hit != nil
         let acts = actionList(for: pluginHit ? nil : hit)
@@ -535,7 +603,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if focus == 1 && !actionVisible { focus = 0 }
         if !actionVisible || pluginHit { menu = nil }
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
-        panes[0].set(icon: pluginHit ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : nil)
+        switch mode {
+        case .leader: panes[0].set(icon: nil, text: leaderTrail, showsField: false, symbol: "keyboard")
+        case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
+        default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : nil)
+        }
         panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts[actionIdx].title, showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
         switch act {
         case .openWith where targetVisible && openWithApps.indices.contains(owIdx):
@@ -572,7 +644,21 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             listStack.addArrangedSubview(l)
         }
         // The result list drops under the active pane; with the action pane focused it lists actions.
-        if let rows = menu, let h = hit {
+        if mode == .leader {
+            let level = leaderLevel
+            if !leaderProblems.isEmpty {
+                let l = NSTextField(wrappingLabelWithString: leaderProblems.prefix(2).joined(separator: "\n") + " Edit leader.txt in the data folder.")
+                l.font = theme.font(-2)
+                l.textColor = theme.accent
+                l.preferredMaxLayoutWidth = minW - 40
+                listStack.addArrangedSubview(l)
+            }
+            if level.isEmpty { add(RowView(theme: theme, icon: nil, title: "No leader keys. Add some to leader.txt.", badge: nil), selected: false) }
+            for n in level { add(RowView(theme: theme, icon: nil, title: "\(n.key)   \(n.label)", badge: n.isGroup ? "›" : n.target), selected: false) }
+        } else if mode == .emoji {
+            emojiGrid.set(emojiItems, selected: emojiSel)
+            listStack.addArrangedSubview(emojiGrid)
+        } else if let rows = menu, let h = hit {
             let c = NSTextField(labelWithString: "Actions for “\(h.name)”")
             c.font = theme.font(-3, weight: .semibold)
             c.textColor = theme.secondary
@@ -612,8 +698,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 caption("Alias “\(a)” · choose what it opens")
             } else if !hasQuery && !results.isEmpty {
                 caption("Suggestions · by use")
+            } else if mode == .text && !hasQuery {
+                caption("12*3 · 5 km to mi · 100 usd to eur · time in tokyo · 3pm london to tokyo")
             }
-            if results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
+            if mode == .text && results.isEmpty && hasQuery && pendingAnswers == 0 {
+                caption("No answer for “\(field.stringValue)”")
+            } else if results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
                 if !browsing && pendingAlias == nil {
                     add(RowView(theme: theme, icon: nil, title: "Create alias “\(field.stringValue)”…", badge: nil), selected: true)
@@ -623,7 +713,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
             scroll = max(0, min(scroll, results.count - Self.maxRows))
             for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
-                if h.isPlugin {
+                if h.isPlugin || h.isText {
                     add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
                 }
@@ -635,10 +725,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
 
         let panesW = paneW * CGFloat(shown.filter { $0 }.count) + Self.gap * CGFloat(shown.filter { $0 }.count - 1) + 40
-        let h: CGFloat = 18 + 150 + 12 + listStack.fittingSize.height + 16
+        let h: CGFloat = 18 + Self.barH + 150 + 12 + listStack.fittingSize.height + 16
         var f = panel.frame
         let top = f.maxY, mid = f.midX
-        f.size.height = max(h, 190)
+        f.size.height = max(h, 190 + Self.barH)
         f.size.width = max(panesW, minW)
         f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
         if animated && moves && panel.isVisible {
@@ -720,6 +810,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) { panel.sendEvent(e) }
         }
     }
+    var debugMode: Mode { mode }
+    var debugEmoji: (count: Int, selected: String) { (emojiItems.count, emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].name : "") }
+    var debugTrail: String { leaderTrail }
+    var debugSubject: String { field.stringValue }
     var debugContentSize: CGSize { backdrop.content.frame.size }
     var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name + ($0.kind.map { " [\($0)]" } ?? "") } }
     private var fieldEditor: NSTextView? { panel.fieldEditor(false, for: field) as? NSTextView }
@@ -783,6 +877,127 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(n == 2 ? aliasField : field)
     }
 
+    // MARK: modes
+
+    /// Switches the panel to another mode with an empty field; each mode keeps nothing of the one before.
+    func setMode(_ m: Mode) {
+        mode = m
+        modeBar.select(m)
+        field.stringValue = ""
+        field.placeholderString = m.placeholder
+        levels = []
+        pendingAlias = nil
+        menu = nil
+        recording = false
+        focus = 0
+        actionIdx = 0
+        sel = 0
+        leaderPath = []
+        emojiSel = 0
+        coreHits = suggestions()
+        pluginHits = []
+        results = coreHits
+        if m == .leader { loadLeader() }
+        update(query: "")
+        panel.makeFirstResponder(m == .leader ? nil : field)
+    }
+
+    private func loadLeader() {
+        guard let dir = leaderDir else { leaderRoots = []; leaderProblems = []; return }
+        (leaderRoots, leaderProblems) = Leader.load(dir: dir)
+    }
+
+    /// The keys pressed so far, as the Subject pane shows them: "Leader" or "Leader › g".
+    private var leaderTrail: String { (["Leader"] + leaderPath.map { String($0) }).joined(separator: " › ") }
+
+    private var leaderLevel: [LeaderNode] {
+        var level = leaderRoots
+        for k in leaderPath { level = level.first { $0.key == k }?.children ?? [] }
+        return level
+    }
+
+    /// A key in Leader mode: a group opens its keys, a leaf opens its place and closes the panel, Backspace goes up one level.
+    private func leaderKey(_ e: NSEvent) -> Bool {
+        if e.keyCode == 53 { hide(); return true }
+        if e.keyCode == 51 {
+            if !leaderPath.isEmpty { leaderPath.removeLast(); refresh() }
+            return true
+        }
+        guard let c = e.charactersIgnoringModifiers?.lowercased().first, e.charactersIgnoringModifiers?.count == 1 else { return true }
+        guard let node = leaderLevel.first(where: { $0.key == c }) else {
+            notify("No key “\(c)” here", typed: "", path: "")
+            return true
+        }
+        if node.isGroup { leaderPath.append(c); refresh(); return true }
+        let opened = node.target.map { leaderOpen($0) } ?? false
+        notify(opened ? "Opened \(node.label)" : "Could not open \(node.label)", typed: "", path: "")
+        if opened { hide() }
+        return true
+    }
+
+    /// Emoji mode: arrows move over the grid, ↵ copies and ⌘↵ pastes.
+    private func moveEmoji(_ dx: Int, _ dy: Int) {
+        guard !emojiItems.isEmpty else { return }
+        emojiSel = max(0, min(emojiItems.count - 1, emojiSel + dx + dy * EmojiGrid.columns))
+        refresh()
+    }
+
+    /// Puts `text` on the clipboard, then types it into the app that was in front. Without the Accessibility permission it only copies, says so, and asks for the permission.
+    /// Whether Paste may send keys (asking for the permission when `true` is passed), and the send itself; a proof swaps both so no key reaches another app.
+    var pasteGate: @MainActor (Bool) -> Bool = { TextEngine.canPaste(prompt: $0) }
+    var sendPaste: @MainActor () -> Void = { TextEngine.sendPaste() }
+    var leaderOpen: @MainActor (String) -> Bool = { Leader.open($0) }
+
+    private func paste(_ text: String, what: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        guard pasteGate(true) else {
+            notify("Copied \(what). Allow Launcher in Privacy & Security › Accessibility to paste", typed: "", path: "")
+            hide()
+            return
+        }
+        hide()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { self.sendPaste() } }
+    }
+
+    private func runText() {
+        guard results.indices.contains(sel), let text = results[sel].copy else { return }
+        let hit = results[sel]
+        switch actionNow.act {
+        case .paste:
+            paste(text, what: text)
+            return
+        case .useSubject:
+            field.stringValue = text
+            field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            actionIdx = 0
+            focus = 0
+            update(query: text)
+            return
+        case .upper:
+            // The answer as shown, unit and all, in capitals ("3.10686 MI"); Copy gives the bare number.
+            let shown = (hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name).uppercased()
+            pasteboard.clearContents()
+            pasteboard.setString(shown, forType: .string)
+            notify("Copied \(shown)", typed: "", path: "")
+        default:
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            notify("Copied \(hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name)", typed: "", path: "")
+        }
+        hide()
+    }
+
+    private func runEmoji(paste doPaste: Bool) {
+        guard emojiItems.indices.contains(emojiSel) else { return }
+        let e = emojiItems[emojiSel]
+        if doPaste { paste(e.glyph, what: e.glyph); return }
+        pasteboard.clearContents()
+        pasteboard.setString(e.glyph, forType: .string)
+        notify("Copied \(e.glyph) \(e.name)", typed: "", path: "")
+        hide()
+    }
+
     // MARK: actions
 
     private static func appName(_ u: URL) -> String { FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "") }
@@ -808,7 +1023,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// Chooses `act` for the shown item, as its shortcut does; false when this item has no such action (⌘H on a file).
     @discardableResult private func trigger(_ act: Act) -> Bool {
-        guard let i = actionList(for: current).firstIndex(where: { $0.act == act }) else { return false }
+        guard let i = actionList(for: shownHit).firstIndex(where: { $0.act == act }) else { return false }
         actionIdx = i
         run()
         return true
@@ -825,6 +1040,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             recording = false
             assignShortcut(Hotkey(key: UInt32(e.keyCode), mods: mods), to: h)
             return true
+        }
+        if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) { setMode(m); return true }
+        if mode == .leader && flags.isSubset(of: .shift) { return leaderKey(e) }
+        if mode == .emoji && flags == .command && (e.keyCode == 36 || e.keyCode == 76) { runEmoji(paste: true); return true }
+        if mode == .text && flags == .command, shownHit?.isText == true {
+            if e.keyCode == 36 || e.keyCode == 76 { return trigger(.paste) }
+            if e.keyCode == 32 { return trigger(.upper) }
         }
         guard flags == .command, let hit = current else { return false }
         switch e.keyCode {
@@ -913,6 +1135,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func run() {
         if let m = menu, m.indices.contains(menuIdx) { runMenu(m[menuIdx]); return }
+        if mode == .text { runText(); return }
+        if mode == .emoji { runEmoji(paste: false); return }
+        if mode == .leader { return }
         let typed = field.stringValue
         if results.isEmpty, !typed.isEmpty, levels.isEmpty, pendingAnswers == 0, pendingAlias == nil {
             // Empty state: the alias is made once the person picks what it opens.
@@ -973,6 +1198,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .quit:
             runningApp(hit)?.terminate()
             notify("Quit \(hit.name)", typed: "", path: hit.path)
+        case .copyText, .paste, .useSubject, .upper:
+            return
         }
         hide()
     }
@@ -1012,10 +1239,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if focus > 0 { setFocus(focus - 1) }
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             let d = sel == #selector(NSResponder.moveDown(_:)) ? 1 : -1
+            if mode == .emoji { moveEmoji(0, d); return true }
             if let m = menu {
                 menuIdx = (menuIdx + d + m.count) % m.count
             } else if focus == 1 {
-                let n = actionList(for: current).count
+                let n = actionList(for: shownHit).count
                 actionIdx = (actionIdx + d + n) % n
             } else if focus == 2 && actionNow.act == .openWith {
                 if !openWithApps.isEmpty { owIdx = (owIdx + d + openWithApps.count) % openWithApps.count }
@@ -1025,10 +1253,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             refresh()
         case #selector(NSResponder.moveRight(_:)):
+            if mode == .emoji, textView.selectedRange.location == (textView.string as NSString).length { moveEmoji(1, 0); return true }
             // Only at the end of the typed text; elsewhere the arrow still moves the caret.
+            if mode == .text {
+                guard focus == 0, textView.selectedRange.location == (textView.string as NSString).length, results.indices.contains(self.sel) else { return false }
+                _ = trigger(.useSubject)
+                return true
+            }
             guard focus == 0, textView.selectedRange.location == (textView.string as NSString).length, results.indices.contains(self.sel), results[self.sel].isFolder else { return false }
             enterFolder()
         case #selector(NSResponder.moveLeft(_:)):
+            if mode == .emoji, textView.selectedRange.location == 0 { moveEmoji(-1, 0); return true }
             guard focus == 0, !levels.isEmpty, textView.selectedRange.location == 0 else { return false }
             leaveFolder()
         default:
