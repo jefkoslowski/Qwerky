@@ -1,0 +1,42 @@
+# Doop prototype
+
+Doop (https://doop.design/c/q0gHAILYF0/proto) is the launcher's tool for prototyping screens and navigation.
+
+## Rule
+
+- Doop always reflects the screens as the app is built on `main`. It is pixel perfect and shows the app's complete layout, so it is the reference for what exists.
+- New features are prototyped in Doop first. That prototype is the reference for the implementation.
+- What Doop cannot reproduce is recorded in this file (see below), not left implicit.
+- When a screen changes in the app, the Doop prototype changes in the same piece of work.
+
+## How the reference is captured
+
+Doop is built from real captures of the built app, not from memory of it. Build with `scripts/build.sh`, then capture with the proofs, which use scratch data folders:
+
+- Theme screens: `build/Launcher.app/Contents/MacOS/Launcher --theme <id> --snapshot <dir>` (ids: `liquid-dark`, `daylight`, `quicksilver-classic`, `retro-phosphor`).
+- Settings, all nine tabs and their alerts: `LAUNCHER_DATA_DIR`, `LAUNCHER_INDEX_DIRS` and `LAUNCHER_LOG_DIR` set to scratch folders, then `--settings-tabs-proof <dir>`.
+- Modes (Search, Text, Leader, Emoji): `LAUNCHER_DATA_DIR` set to a scratch folder, then `--modes-proof <dir>`.
+- Actions and the ⌘K menu: `--actions-proof <dir>` (it refuses to run while TextEdit is open).
+
+Each proof writes PNG captures next to its log. The captures are the Before and After pictures for Doop, matched by window size, theme and state.
+
+## What Doop cannot reproduce
+
+These are known limits. Each is listed so a designer does not read a Doop mock-up as the app's real behaviour.
+
+| Area | What the app does | Why Doop cannot reproduce it |
+| --- | --- | --- |
+| Fonts | The default theme uses the system font (`font_family = "system"`, SF Pro on macOS). The Quicksilver Classic theme uses Helvetica Neue, and the Retro Phosphor theme uses Menlo. The app also draws emoji with Apple Color Emoji. | Doop has no access to the macOS system font or to Apple Color Emoji. Mock-ups use a web substitute, so glyph shapes, widths and line heights can differ. Text in Doop is checked by position and size, not by glyph. |
+| Liquid Glass | On macOS 26 the glass themes draw each pane and result list as a Liquid Glass shape over a clear panel. On macOS 15 they use a plain system blur (`NSVisualEffectView`). | Doop cannot render the real Liquid Glass material, its refraction, or the system blur over the desktop. Doop can only approximate the glass with translucent fills and borders, so glass screens are checked against the captures. |
+| Window and desktop | The panel floats over the real desktop and other apps, and follows the system appearance. | Doop shows a fixed canvas, not a live desktop, window server or the system's appearance changes. |
+| Motion | The panel fades and scales in, panes slide in, and Reduce Motion leaves only fades. | Timing and easing in Doop are approximations. Reduce Motion cannot be switched on from Doop. |
+| Live data | The app index comes from the real Applications, Desktop, Documents, Downloads and Pictures folders. Running apps and their window counts are read from the system. | Doop uses sample data. Real counts, icons and file names are not reproduced. |
+| Currency and time zones | Currency uses the European Central Bank's reference rates bundled with each version (`Rates.swift`), dated. Time zones come from the system. | Doop cannot run the app's calculation or clock. It shows sample values only. |
+| Plugins | Plugins run in a sandboxed Luau VM, with a 50 ms limit per call. | Doop cannot run plugin code. Plugin result rows are shown as static samples. |
+| Clipboard, Paste and Accessibility | Copy writes the clipboard. Paste sends ⌘V to the app in front and asks for the Accessibility permission. | Doop cannot touch the clipboard or send keystrokes to other apps. Paste and permission prompts are shown as static screens. |
+| Global shortcuts | ⌘ Space opens the panel. Global shortcuts for items are registered with the system. | Doop cannot register system-wide shortcuts. Key presses are shown as static keys or clickable prototypes. |
+| Permissions prompts | macOS asks for Files & Folders and Accessibility access, and those prompts belong to the system. | Doop cannot show the system's own permission sheets. They are drawn as approximations. |
+
+## Keeping this file true
+
+When a limit changes, update the row here in the same change. If a new screen needs something not in the table, add a row before it is prototyped.
