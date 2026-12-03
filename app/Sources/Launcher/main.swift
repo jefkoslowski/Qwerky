@@ -77,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Opens the real Settings window, picks themes through its picker, and logs what the panel does.
             Task { @MainActor in
                 @MainActor func log(_ what: String) { print("\(what): panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name) panel=\(panel.panel.frame) settingsKey=\(settings.isKey) settings=\(settings.windowFrame!)"); fflush(stdout) }
+                // The window becomes key on the second show in a session started from a shell.
+                settings.show()
+                try? await Task.sleep(for: .seconds(1))
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
                 log("settings open")
@@ -92,11 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Another app comes to the front, as a click on it would do: the preview must end.
                 NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.activate()
                 try? await Task.sleep(for: .seconds(1.5))
-                log("another app activated (Settings never became key in this session, so this does not end the preview)")
-                // Stand-in for the focus loss a click on another app causes: the delegate call the window would make.
-                settings.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+                log("another app activated")
                 try? await Task.sleep(for: .seconds(1))
-                log("Settings lost focus")
+                log("one second later")
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
                 log("Settings shown again")
@@ -193,6 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await type("saf"); await pause(0.8); log("typed saf again: Action returns as Open")
                 panel.debugKey("\u{1b}", code: 53); await pause(0.05); log("Esc, 50 ms into the fade")
                 panel.toggle(); await pause(0.6); log("shortcut during the fade-out reopens")
+                for _ in 0..<3 { panel.debugKey("\u{7f}", code: 51); try? await Task.sleep(for: .milliseconds(60)) }
+                await type("s"); await pause(0.8); log("typed s: several results")
+                panel.debugKey("\u{F701}", code: 125); await pause(0.12); log("Down in the list, 120 ms in")
+                await pause(0.6); panel.debugKey("\u{F701}", code: 125); await pause(0.6); log("Down again")
                 panel.debugKey("\u{1b}", code: 53); await pause(0.8); log("Esc")
                 exit(0)
             }
