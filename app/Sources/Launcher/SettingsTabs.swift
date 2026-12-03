@@ -107,6 +107,7 @@ extension SettingsController {
         var out: [NSView] = [group(rows)]
         out.append(header("Modes"))
         out.append(group(Mode.allCases.map { m in row(m.title + " mode", control: keycaps(["⌘", m.digit])) }
+            + [row("Clipboard history, from anywhere", host.prefs.clipboardOn ? (host.clipboardHotkeyOK ? nil : "Another app holds ⇧⌘V, so Launcher cannot use it.") : "Launcher holds ⇧⌘V only while the clipboard history is on (Privacy).", control: keycaps(["⇧", "⌘", "V"]))]
             + [row("Leader keys", "One key, then another. They are set in leader.txt in the data folder.", control: button("Open leader.txt") { [unowned self] in openLeaderFile() })]))
         let items = host.prefs.items
         func edit(_ mutate: @escaping (inout ItemPrefs) -> Void) { var n = host.prefs.items; mutate(&n); _ = host.setItems(n); panel.reload(); rebuildPage() }
@@ -463,6 +464,19 @@ extension SettingsController {
 
     // MARK: Privacy
 
+    func clipboardAccessLabel(_ a: ClipboardAccess) -> String {
+        switch a { case .off: return "Off"; case .ok: return "Allowed"; case .waiting: return "Waiting for you"; case .denied: return "Blocked" }
+    }
+
+    func clipboardAccessNote(_ a: ClipboardAccess) -> String {
+        switch a {
+        case .off: return "Asked of macOS only when the history is on. Under Paste from Other Apps, choose Allow for Launcher."
+        case .ok: return "macOS lets Launcher read what other apps copy."
+        case .waiting: return "Nothing is kept yet. Under Paste from Other Apps, choose Allow for Launcher; “Ask Every Time” would interrupt each copy."
+        case .denied: return "macOS is blocking Launcher, so nothing is kept. Under Paste from Other Apps, choose Allow for Launcher."
+        }
+    }
+
     private func hasFullDiskAccess() -> String {
         // A file macOS protects: readable only with Full Disk Access; if the Mac has none of them there is nothing to test.
         for f in ["/Library/Preferences/com.apple.TimeMachine.plist", NSHomeDirectory() + "/Library/Safari/Bookmarks.plist"] {
@@ -477,20 +491,27 @@ extension SettingsController {
         let settings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
         return [
             group([
-                row("Everything stays on this Mac", "Launcher reads only the names of files and folders under the folders you chose, never their contents. It uses no network and sends nothing anywhere."),
+                row("Everything stays on this Mac", "Launcher reads the names of files and folders under the folders you chose, never their contents, and, while the clipboard history is on, the text and pictures you copy. It uses no network and sends nothing anywhere."),
+            ]),
+            header("Clipboard history"),
+            group([
+                row("Keep a clipboard history", "Off until you turn it on. macOS then asks whether Launcher may read what other apps copy, and what you answer there leaves Launcher on Ask; nothing is kept until you set it to Allow under Paste from Other Apps (the button below opens it). Turning it off stops keeping new copies; what is kept stays until its time is up or you delete it.", control: toggle(host.prefs.clipboardOn) { [unowned self] on in host.change { $0.clipboardOn = on }; rebuildPage(keepingScroll: true) }),
+                row("Clipboard access", clipboardAccessNote(host.clipboardAccess), control: buttons([label(clipboardAccessLabel(host.clipboardAccess), color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Pasteboard") }])),
+                row("Keep history for", "Text and pictures you copy, from any app, are kept on this Mac only. Pinned items stay. Copies marked secret or temporary are never kept.", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: host.prefs.clipboardDays) ?? 1) { [unowned self] i in host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] } }),
+                row("Ignore password managers", "Leave out copies made while 1Password, Bitwarden, Keychain Access or Passwords is in front. A password manager in a browser is left out only when it marks its copies as secret.", control: toggle(host.prefs.ignorePasswordManagers) { [unowned self] on in host.change { $0.ignorePasswordManagers = on } }),
             ]),
             header("Permissions"),
             group([
-                row("Accessibility", "Not needed for searching or opening. Launcher does not use it yet.", control: buttons([label(AXIsProcessTrusted() ? "Allowed" : "Not allowed", color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Accessibility") }])),
+                row("Accessibility", "Not needed for searching or opening. Only Paste uses it, to send ⌘V to the app in front; without it Paste only copies.", control: buttons([label(AXIsProcessTrusted() ? "Allowed" : "Not allowed", color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Accessibility") }])),
                 row("Full Disk Access", "Needed only to search folders macOS protects, such as Mail.", control: buttons([label(hasFullDiskAccess(), color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_AllFiles") }])),
             ]),
             header("Your data"),
             group([
-                row("What is stored", "Learned abbreviations and counts, your aliases, these settings and your theme choice, in \(tilde(host.dataDir)). Nothing else.", control: button("Show what is stored") { [unowned self] in
+                row("What is stored", "Learned abbreviations and counts, your aliases, your clipboard history, these settings and your theme choice, in \(tilde(host.dataDir)). Nothing else.", control: button("Show what is stored") { [unowned self] in
                     try? FileManager.default.createDirectory(atPath: host.dataDir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: host.dataDir))
                 }),
-                row("Delete all data…", "Erases learned data, aliases, settings and the theme choice. Your plugins and theme files stay.", control: button("Delete all data…", danger: true) { [unowned self] in confirmDeleteAll() }),
+                row("Delete all data…", "Erases learned data, aliases, clipboard history, settings and the theme choice. Your plugins and theme files stay.", control: button("Delete all data…", danger: true) { [unowned self] in confirmDeleteAll() }),
             ]),
         ]
     }
@@ -498,7 +519,7 @@ extension SettingsController {
     private func confirmDeleteAll() {
         let alert = NSAlert()
         alert.messageText = "Delete all data?"
-        alert.informativeText = "This erases everything Launcher learned, your aliases and your settings, and goes back to the default theme. Plugins and theme files you added stay."
+        alert.informativeText = "This erases everything Launcher learned, your aliases, your clipboard history and your settings, and goes back to the default theme. Plugins and theme files you added stay."
         alert.alertStyle = .warning
         let go = alert.addButton(withTitle: "Delete all data"); go.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")

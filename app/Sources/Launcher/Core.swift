@@ -16,6 +16,8 @@ struct Hit: Decodable, Sendable {
     var isFolder: Bool { kind == "folder" }
     /// A Text-mode answer: `name` is the answer, `subtitle` says what it was worked out from, `copy` is what Copy and Paste use.
     var isText: Bool { reason == "text" }
+    /// A Clipboard-mode row: `copy` is the whole text and `path` repeats it, so a row can be found again by `keeping` after a pin.
+    var isClip: Bool { reason == "clip" }
 }
 
 private struct PluginHit: Decodable {

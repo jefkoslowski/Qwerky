@@ -4,6 +4,7 @@ import Foundation
 nonisolated(unsafe) private var hotkeyAction: (@Sendable () -> Void)?
 /// Called with the index in the item list of the shortcut that was pressed.
 nonisolated(unsafe) private var itemAction: (@Sendable (Int) -> Void)?
+nonisolated(unsafe) private var clipboardAction: (@Sendable () -> Void)?
 
 /// A global shortcut: a Carbon key code and modifier mask (cmdKey, optionKey, controlKey, shiftKey).
 struct Hotkey: Equatable, Sendable {
@@ -65,6 +66,29 @@ final class HotkeyCenter {
 
     func setAction(_ action: @escaping @Sendable () -> Void) { hotkeyAction = action }
     func setItemAction(_ action: @escaping @Sendable (Int) -> Void) { itemAction = action }
+    func setClipboardAction(_ action: @escaping @Sendable () -> Void) { clipboardAction = action }
+    private var clipboardRef: EventHotKeyRef?
+
+    /// The shortcut that opens the clipboard history; true when it is now active (another app may hold it).
+    func registerClipboard(_ k: Hotkey) -> Bool {
+        clipboardAttempts += 1
+        install()
+        if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(k.key, k.mods, EventHotKeyID(signature: OSType(0x4C4E4348), id: 1000), GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return false }
+        clipboardRef = ref
+        return true
+    }
+
+    /// How many times the shortcut was asked for and how many times it was given back; a proof reads them.
+    private(set) var clipboardAttempts = 0
+    private(set) var clipboardReleases = 0
+    var clipboardHeld: Bool { clipboardRef != nil }
+
+    func unregisterClipboard() {
+        clipboardReleases += 1
+        if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
+    }
 
     /// Replaces the item shortcuts; answers, for each, whether it is now active (false: another app, or the main shortcut, holds it).
     func registerItems(_ list: [Hotkey]) -> [Bool] {
@@ -87,7 +111,7 @@ final class HotkeyCenter {
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            DispatchQueue.main.async { if id.id == 1 { hotkeyAction?() } else { itemAction?(Int(id.id) - 2) } }
+            DispatchQueue.main.async { if id.id == 1 { hotkeyAction?() } else if id.id == 1000 { clipboardAction?() } else { itemAction?(Int(id.id) - 2) } }
             return noErr
         }, 1, &spec, nil, nil)
     }

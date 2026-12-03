@@ -21,6 +21,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let aliasField = NSTextField()
     private let panes: [PaneView]
     private let listStack = NSStackView()
+    /// Clipboard mode's preview pane, to the right of the list: the whole copy, where and when it was made, and the keys.
+    private let previewStack = NSStackView()
+    private var previewHost: NSView?
+    private var previewIsGlass = false
+    private var previewConstraints: [NSLayoutConstraint] = []
+    private var listTrailing: NSLayoutConstraint?
+    private var listTrailingBase: CGFloat = -20
+    private var listMinHeight: NSLayoutConstraint?
+    private static let previewW: CGFloat = 300
     /// What the list shows: `coreHits` (apps now; apps, files and folders once the file search answers) then `pluginHits`.
     private var results: [Hit] = []
     private var coreHits: [Hit] = []
@@ -72,12 +81,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var leaderProblems: [String] = []
     /// Where leader.txt lives; nil leaves the tree empty.
     var leaderDir: String?
+    /// Clipboard mode reads this; nil shows an empty list.
+    var history: ClipboardHistory?
     private let emojiGrid = EmojiGrid()
     private var emojiItems: [EmojiItem] = []
     private var emojiSel = 0
     /// What the shown row is, whether or not it takes the item actions: the row a person sees chosen.
     private var shownHit: Hit? {
-        (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
+        mode != .clipboard && (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
     }
     /// The shown item when it is an app, file or folder; Text answers have their own actions.
     private var current: Hit? { shownHit.flatMap { $0.isText ? nil : $0 } }
@@ -140,7 +151,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Panel size from Settings (Compact, Regular, Large) scales the panes' width.
     private(set) var scale: CGFloat = 1
     private var paneW: CGFloat { Self.basePaneW * scale }
-    private var minW: CGFloat { Self.baseMinW * scale }
+    /// Wide enough for the whole mode tab strip.
+    private var minW: CGFloat { max(Self.baseMinW * scale, modeBar.fittingSize.width + 24) }
     private var paneWidths: [NSLayoutConstraint] = []
     /// Where the panel opens: on the screen with the pointer, or always on the main display.
     var opensOnMainDisplay = false
@@ -161,7 +173,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.delegate = self
         panel.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
         panel.hidesOnDeactivate = false
@@ -201,6 +213,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             listStack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 20),
             listStack.trailingAnchor.constraint(equalTo: fx.trailingAnchor, constant: -20),
         ]
+        previewStack.orientation = .vertical
+        previewStack.alignment = .leading
+        previewStack.spacing = 8
+        previewStack.translatesAutoresizingMaskIntoConstraints = false
+        listMinHeight = listStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        listMinHeight?.isActive = true
         paneWidths = panes.map { $0.widthAnchor.constraint(equalToConstant: Self.basePaneW) }
         NSLayoutConstraint.activate(paneWidths)
         panes[0].setField(field)
@@ -228,32 +246,61 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         refresh(animated: false)
     }
 
-    /// Restyles the open or hidden panel at once; rows are rebuilt by `refresh`.
-    func apply(_ t: Theme) {
+    private var swapToken = 0
+
+    /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. A swap that changes the window's margin cannot crossfade, since the old theme's picture would sit off its place by the window's growth; the panel fades out, takes the new theme and size at once while it is out, and fades in. `done` runs once the theme is applied.
+    func apply(_ t: Theme, done: @escaping @MainActor () -> Void = {}) {
+        swapToken += 1
+        let token = swapToken
+        guard isVisible && animates && Backdrop.margin(for: t) != backdrop.margin else {
+            // A fade-out left unfinished by an earlier swap would leave the panel clear.
+            if panel.alphaValue < 1 && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.08; panel.animator().alphaValue = 1 } }
+            applyNow(t); done(); return
+        }
+        NSAnimationContext.runAnimationGroup({ c in c.duration = 0.1; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // Only a newer swap drops this one, so a hide or show that came meanwhile never leaves the old theme. The fade-out still running would end at 0, so the panel fades back in unless it is being hidden.
+                guard let self, token == self.swapToken else { return }
+                self.applyNow(t); done()
+                if self.isVisible && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 } }
+            }
+        })
+    }
+
+    private func applyNow(_ t: Theme) {
         theme = t
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        if isVisible && animates {
+        if isVisible && animates && Backdrop.margin(for: t) == backdrop.margin {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.2
             backdrop.layer?.add(fade, forKey: "theme")
         }
         backdrop.configure(t, shapes: true)
+        // Glass shapes shadow themselves; a window shadow would outline the union of their shapes. A theme that fills the window keeps the window's.
+        panel.hasShadow = backdrop.margin == 0
         // Moving the list between the panel and its glass shape drops its constraints, so they are made again.
         NSLayoutConstraint.deactivate(listConstraints)
+        NSLayoutConstraint.deactivate(previewConstraints)
         Backdrop.release(listGlass)
+        if previewIsGlass { Backdrop.release(previewHost) } else { previewHost?.removeFromSuperview() }
+        previewHost = nil
         listGlass = nil
         listStack.removeFromSuperview()
+        previewStack.removeFromSuperview()
         if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18) {
             g.translatesAutoresizingMaskIntoConstraints = false
             backdrop.content.addSubview(g)
             let body = NSView()
             Backdrop.fill(g, with: body)
             body.addSubview(listStack)
+            let trailing = g.trailingAnchor.constraint(equalTo: backdrop.content.trailingAnchor, constant: -12)
+            listTrailing = trailing
+            listTrailingBase = -12
             NSLayoutConstraint.activate([
                 g.topAnchor.constraint(equalTo: rowView.bottomAnchor, constant: 6),
                 g.leadingAnchor.constraint(equalTo: backdrop.content.leadingAnchor, constant: 12),
-                g.trailingAnchor.constraint(equalTo: backdrop.content.trailingAnchor, constant: -12),
+                trailing,
                 g.bottomAnchor.constraint(equalTo: listStack.bottomAnchor, constant: 6),
                 listStack.topAnchor.constraint(equalTo: body.topAnchor, constant: 6),
                 listStack.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 8),
@@ -263,7 +310,39 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else {
             backdrop.content.addSubview(listStack)
             NSLayoutConstraint.activate(listConstraints)
+            listTrailing = listConstraints[2]
+            listTrailingBase = -20
         }
+        // The preview pane has the same surface as the list, and the height of the list beside it.
+        let host: NSView, inner: NSView
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18) {
+            g.translatesAutoresizingMaskIntoConstraints = false
+            backdrop.content.addSubview(g)
+            let body = NSView()
+            Backdrop.fill(g, with: body)
+            host = g; inner = body; previewIsGlass = true
+        } else {
+            let v = NSView()
+            v.wantsLayer = true
+            v.layer?.cornerRadius = 14
+            v.layer?.backgroundColor = t.text.withAlphaComponent(0.06).cgColor
+            backdrop.content.addSubview(v)
+            host = v; inner = v; previewIsGlass = false
+        }
+        host.translatesAutoresizingMaskIntoConstraints = false
+        inner.addSubview(previewStack)
+        previewConstraints = [
+            host.topAnchor.constraint(equalTo: rowView.bottomAnchor, constant: listGlass != nil ? 6 : 12),
+            host.trailingAnchor.constraint(equalTo: backdrop.content.trailingAnchor, constant: -12),
+            host.widthAnchor.constraint(equalToConstant: Self.previewW),
+            host.bottomAnchor.constraint(equalTo: (listGlass ?? listStack).bottomAnchor),
+            previewStack.topAnchor.constraint(equalTo: inner.topAnchor, constant: 12),
+            previewStack.leadingAnchor.constraint(equalTo: inner.leadingAnchor, constant: 12),
+            previewStack.trailingAnchor.constraint(equalTo: inner.trailingAnchor, constant: -12),
+        ]
+        NSLayoutConstraint.activate(previewConstraints)
+        host.isHidden = true
+        previewHost = host
         highlight.layer?.backgroundColor = t.accent.withAlphaComponent(0.55).cgColor
         highlight.layer?.cornerRadius = min(CGFloat(t.corner_radius), 7)
         for f in [field, aliasField] {
@@ -273,7 +352,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for p in panes { p.apply(t) }
         modeBar.apply(t)
         emojiGrid.theme = t
-        refresh()
+        // A theme change resizes the window at once: the window's clear margin changes with the theme, and a glide would draw the glass that many points off its place meanwhile.
+        refresh(animated: false)
     }
 
     // MARK: show / hide
@@ -287,7 +367,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if opening { Metrics.shared.record(.show, since: t0) }
     }
 
-    func show(takeKey: Bool = true, beside: NSRect? = nil) {
+    /// `mode` opens the panel in that mode instead of the default one, so the first layout is the right one.
+    func show(takeKey: Bool = true, beside: NSRect? = nil, mode openMode: Mode? = nil) {
         applyPending()
         let mouse = NSEvent.mouseLocation
         let screen = beside.flatMap { r in NSScreen.screens.first { $0.frame.intersects(r) } }
@@ -298,7 +379,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let fading = hiding
         hiding = false
         field.stringValue = ""
-        mode = defaultMode
+        mode = openMode ?? defaultMode
         modeBar.select(mode)
         field.placeholderString = mode.placeholder
         leaderPath = []
@@ -320,12 +401,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         coreHits = suggestions()
         pluginHits = []
         results = coreHits
+        if mode == .clipboard { loadClipboard(query: "") }
         let wasVisible = panel.isVisible
         refresh(animated: false)
         if let f = screen?.visibleFrame, !wasVisible, let r = beside {
             placeBeside(r, in: f)
         } else if let f = screen?.visibleFrame, !wasVisible {
-            panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78))
+            setDrawnTopLeft(NSPoint(x: f.midX - drawnFrame.width / 2, y: f.minY + f.height * 0.78))
         }
         if !wasVisible && animates { panel.alphaValue = 0 }
         if takeKey {
@@ -395,7 +477,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// To the right of `r`, else to its left, else above or below it; never over it, so the theme picker stays clickable.
     private func placeBeside(_ r: NSRect, in f: NSRect) {
-        let w = panel.frame.width, h = panel.frame.height, gap: CGFloat = 12
+        let w = drawnFrame.width, h = drawnFrame.height, gap: CGFloat = 12
         var x = r.maxX + gap
         var top = min(r.maxY, f.maxY)
         if x + w > f.maxX { x = r.minX - gap - w }
@@ -403,7 +485,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             x = min(max(r.minX, f.minX), f.maxX - w)
             top = r.maxY + gap + h <= f.maxY ? r.maxY + gap + h : r.minY - gap
         }
-        panel.setFrameTopLeftPoint(NSPoint(x: x, y: top))
+        setDrawnTopLeft(NSPoint(x: x, y: top))
+    }
+
+    /// What the panel draws: the window less the clear margin its glass shadows live in. Placement, gaps and overlap checks use this, never the window.
+    var drawnFrame: NSRect { panel.frame.insetBy(dx: windowMargin, dy: windowMargin) }
+    /// The margin the window's current frame was sized with; `backdrop.margin` changes first when the theme does.
+    private var windowMargin: CGFloat = 0
+
+    private func setDrawnTopLeft(_ p: NSPoint) {
+        panel.setFrameTopLeftPoint(NSPoint(x: p.x - windowMargin, y: p.y + windowMargin))
     }
 
     /// Settings closed or lost focus: the preview panel goes away.
@@ -443,6 +534,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .text: updateText(query, generation: gen, waitForPlugins: waitForPlugins); return
         case .emoji: emojiItems = EmojiCatalog.search(query); emojiSel = 0; refresh(); return
         case .leader: refresh(); return
+        case .clipboard: loadClipboard(query: query, keeping: keeping); refresh(); return
         case .search: break
         }
         if let dir = levels.last?.dir {
@@ -591,7 +683,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func refresh(animated: Bool = true) {
         let hasQuery = !field.stringValue.isEmpty
         let browsing = !levels.isEmpty
-        let leading = mode == .leader || mode == .emoji
+        let leading = mode == .leader || mode == .emoji || mode == .clipboard
         let hit = !leading && (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
         let actionVisible = hit != nil
@@ -605,6 +697,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
         switch mode {
         case .leader: panes[0].set(icon: nil, text: leaderTrail, showsField: false, symbol: "keyboard")
+        case .clipboard: panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", showsField: true, symbol: "doc.on.clipboard")
         case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
         default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : nil)
         }
@@ -692,7 +785,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 c.preferredMaxLayoutWidth = minW - 40
                 listStack.addArrangedSubview(c)
             }
-            if browsing {
+            if mode == .clipboard {
+                let status = history?.access ?? .off
+                let notice: String? = switch status {
+                case .off: "Clipboard history is off. Turn it on in Settings › Privacy."
+                case .waiting: "Waiting for you to allow Launcher under Privacy & Security › Paste from Other Apps."
+                case .denied: "macOS is blocking Launcher from reading the clipboard. Change it under Privacy & Security › Paste from Other Apps."
+                case .ok: nil
+                }
+                if let notice { caption(notice) }
+                else if results.isEmpty { caption(hasQuery ? "Nothing found for “\(field.stringValue)”" : "Nothing copied yet. What you copy appears here.") }
+            } else if browsing {
                 caption(trail())
             } else if let a = pendingAlias {
                 caption("Alias “\(a)” · choose what it opens")
@@ -703,7 +806,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             if mode == .text && results.isEmpty && hasQuery && pendingAnswers == 0 {
                 caption("No answer for “\(field.stringValue)”")
-            } else if results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
+            } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
                 if !browsing && pendingAlias == nil {
                     add(RowView(theme: theme, icon: nil, title: "Create alias “\(field.stringValue)”…", badge: nil), selected: true)
@@ -713,6 +816,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
             scroll = max(0, min(scroll, results.count - Self.maxRows))
             for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
+                if h.isClip {
+                    let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
+                    // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
+                    let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
+                    add(RowView(theme: theme, icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true), selected: i == sel)
+                    continue
+                }
                 if h.isPlugin || h.isText {
                     add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
@@ -720,17 +830,21 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 add(RowView(theme: theme, icon: icon(h), title: h.name, badge: badge(h, browsing: browsing)), selected: i == sel)
             }
         }
+        let previewEntry = mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
+        fillPreview(previewEntry)
         listGlass?.isHidden = listStack.arrangedSubviews.isEmpty
         listStack.layoutSubtreeIfNeeded()
-        moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
 
         let panesW = paneW * CGFloat(shown.filter { $0 }.count) + Self.gap * CGFloat(shown.filter { $0 }.count - 1) + 40
         let h: CGFloat = 18 + Self.barH + 150 + 12 + listStack.fittingSize.height + 16
         var f = panel.frame
-        let top = f.maxY, mid = f.midX
-        f.size.height = max(h, 190 + Self.barH)
-        f.size.width = max(panesW, minW)
-        f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
+        let top = f.maxY - windowMargin, mid = f.midX
+        let m2 = 2 * backdrop.margin
+        windowMargin = backdrop.margin
+        f.size.height = max(h, 190 + Self.barH) + m2
+        f.size.width = max(panesW, minW + (previewEntry == nil ? 0 : Self.previewW + 12)) + m2
+        f.origin = NSPoint(x: mid - f.width / 2, y: top + windowMargin - f.height)
+        let chosen = selectedRow
         if animated && moves && panel.isVisible {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.2
@@ -739,10 +853,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 ctx.allowsImplicitAnimation = true
                 panel.animator().setFrame(f, display: true)
                 panel.contentView?.layoutSubtreeIfNeeded()
+            } completionHandler: { [weak self] in
+                // The rows only reach their final size and place once the panel has its new frame.
+                MainActor.assumeIsolated { if let row = chosen, row.superview != nil { self?.highlight.frame = row.frame } }
             }
+            moveHighlight(to: chosen, animated: true)
         } else {
             panel.setFrame(f, display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
+            moveHighlight(to: chosen, animated: false)
         }
     }
 
@@ -822,7 +941,55 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
     var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
+    /// The preview pane's copy (its text, or "[picture WxH]" as drawn) and the line saying where and when it was copied.
+    var debugPreview: String {
+        guard previewHost?.isHidden == false else { return "" }
+        return previewStack.arrangedSubviews.dropFirst().prefix(2).map { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSImageView).map { "[picture \(Int($0.frame.width))x\(Int($0.frame.height))]" } ?? "" }.joined(separator: " | ")
+    }
+    var debugPreviewHeading: String { (previewStack.arrangedSubviews.first as? NSTextField)?.stringValue ?? "" }
+    /// Points between the last key row and the bottom of the preview's surface.
+    var debugPreviewBottomGap: CGFloat {
+        guard let host = previewHost, host.isHidden == false, let last = previewStack.arrangedSubviews.last else { return -1 }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        return last.convert(last.bounds, to: host).minY
+    }
+    /// The keys listed under the preview, as "key title".
+    var debugPreviewKeys: [String] {
+        guard let k = previewStack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "clip-keys" }) as? NSStackView else { return [] }
+        return k.arrangedSubviews.map { ($0 as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ") ?? "" }
+    }
+    /// Whether every clipboard row draws its "type · age" whole.
+    var debugSubtitlesWhole: Bool {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let fields = listStack.arrangedSubviews.compactMap { ($0 as? RowView)?.subtitleField }
+        return !fields.isEmpty && fields.allSatisfy { $0.frame.width >= $0.fittingSize.width - 0.5 }
+    }
+    /// Points by which the chosen row's right edge passes the highlight's.
+    var debugHighlightShort: CGFloat {
+        guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return .infinity }
+        return row.frame.maxX - highlight.frame.maxX
+    }
+    /// True when glass shapes float inside the window with their own shadows' room and the window adds none; `glass` says whether this theme must use shapes.
+    func debugShadowOnlyFromShapes(glass: Bool) -> Bool {
+        let room = backdrop.frame.width - backdrop.glassFrame.width
+        return glass ? (backdrop.margin == Backdrop.glassMargin && !panel.hasShadow && abs(room - 2 * Backdrop.glassMargin) < 0.5)
+                     : (backdrop.margin == 0 && panel.hasShadow && abs(room) < 0.5)
+    }
+    /// Whether the content layer is crossfading between two themes; Core Animation keys a transition by its own name.
+    var debugCrossfading: Bool { backdrop.layer?.animation(forKey: kCATransition) != nil }
+    /// Top edge of the glass as it is on screen, from the window and the glass view, not from this controller's bookkeeping.
+    var debugGlassTop: CGFloat { panel.frame.minY + backdrop.glassFrame.maxY }
+    /// Whether the first clipboard row's title is cut: drawn narrower than its text.
+    var debugFirstTitleCut: Bool {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard let t = listStack.arrangedSubviews.compactMap({ ($0 as? RowView)?.titleField }).first else { return false }
+        return t.frame.width < t.fittingSize.width - 0.5
+    }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
+
+    /// The panel's alpha as the window has it now.
+    var debugAlpha: CGFloat { panel.alphaValue }
+    var debugWindowNumber: Int { panel.windowNumber }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
     func captureScreen(to path: String) {
@@ -902,6 +1069,141 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(m == .leader ? nil : field)
     }
 
+    /// Clipboard mode: what was copied, pinned first, narrowed to the entries holding every word typed; the row `keeping` stays chosen.
+    private func loadClipboard(query: String, keeping: String? = nil) {
+        let words = query.split(separator: " ").map(String.init)
+        let now = Date()
+        // Entries past the retention may have aged out while nothing was copied.
+        history?.prune()
+        // A picture has no text to match, so only its description ("Image", its size, the app) does.
+        let list = (history?.listed ?? []).filter { e in
+            let hay = e.image == nil ? e.text : "Image \(e.width ?? 0) × \(e.height ?? 0) \(e.app ?? "")"
+            return words.allSatisfy { hay.range(of: $0, options: .caseInsensitive) != nil }
+        }
+        coreHits = list.map { e in
+            let parts = (e.pinned ? ["Pinned"] : []) + [ClipboardHistory.kind(e), ClipboardHistory.age(e.date, now: now)]
+            let name = e.image == nil ? ClipboardHistory.preview(e.text) : "Image · \(e.width ?? 0) × \(e.height ?? 0)"
+            return Hit(name: name, path: e.key, score: 0, reason: "clip", subtitle: parts.joined(separator: " · "), copy: e.image == nil ? e.text : nil)
+        }
+        pluginHits = []
+        results = coreHits
+        sel = keeping.flatMap { k in results.firstIndex { $0.path == k } } ?? 0
+        scroll = 0
+    }
+
+    /// Opens the panel on the clipboard history, as the menu bar item and ⇧⌘V do.
+    func showClipboard() { show(mode: .clipboard) }
+
+    private func pinClipboard() {
+        guard results.indices.contains(sel), let h = history else { return }
+        let text = results[sel].path
+        h.togglePin(text)
+        update(query: field.stringValue, keeping: text)
+    }
+
+    private func deleteClipboard() {
+        guard results.indices.contains(sel), let h = history else { return }
+        h.delete(results[sel].path)
+        // The next entry takes the place, so a second ⌘⌫ deletes the one after, not the top one.
+        let at = sel
+        update(query: field.stringValue)
+        sel = max(0, min(at, results.count - 1))
+        refresh()
+    }
+
+    private func runClipboard() {
+        guard results.indices.contains(sel), let e = clipEntry(results[sel]), let h = history else { return }
+        paste(what: e.image == nil ? "“\(ClipboardHistory.preview(e.text).prefix(24))”" : "the picture") { h.put(e, on: $0) }
+        h.markSeen()
+    }
+
+    /// ⌘C: puts the chosen entry back on the clipboard without pasting it.
+    private func copyAgain() {
+        guard results.indices.contains(sel), let e = clipEntry(results[sel]), let h = history else { return }
+        h.put(e, on: pasteboard)
+        h.markSeen()
+        notify(e.image == nil ? "Copied “\(ClipboardHistory.preview(e.text).prefix(24))” again" : "Copied the picture again", typed: "", path: "")
+        hide()
+    }
+
+    private func clipEntry(_ h: Hit) -> ClipEntry? { h.isClip ? history?.entries.first { $0.key == h.path } : nil }
+
+    private static let pictures: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 64; return c }()
+    /// A kept picture's small file, loaded once; the cache is bounded, so deleted entries do not pile up.
+    private static func picture(_ path: String) -> NSImage? {
+        if let c = pictures.object(forKey: path as NSString) { return c }
+        guard let i = NSImage(contentsOfFile: path) else { return nil }
+        pictures.setObject(i, forKey: path as NSString)
+        return i
+    }
+
+    /// Fills the preview pane for the chosen entry, or hides it. The list beside it is made at least as tall, so both surfaces end together.
+    private func fillPreview(_ e: ClipEntry?) {
+        previewStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        previewHost?.isHidden = e == nil
+        listTrailing?.constant = listTrailingBase - (e == nil ? 0 : Self.previewW + 12)
+        guard let e else { listMinHeight?.constant = 0; return }
+        let inner = Self.previewW - 24
+        let heading = NSTextField(labelWithString: "PREVIEW")
+        heading.font = theme.font(-4, weight: .semibold)
+        heading.textColor = theme.secondary
+        heading.identifier = NSUserInterfaceItemIdentifier("clip-heading")
+        let copied = NSTextField(labelWithString: "Copied" + (e.app.map { " in \($0)" } ?? "") + " · " + ClipboardHistory.stamp(e.date, now: Date()))
+        copied.font = theme.font(-3, weight: .semibold)
+        copied.textColor = theme.secondary
+        copied.lineBreakMode = .byTruncatingTail
+        let body: NSView
+        if let p = history?.previewPath(e), let image = Self.picture(p), image.size.width > 0, image.size.height > 0 {
+            // Never larger than it is, and never wider than the pane or taller than 180 points.
+            let k = min(1, inner / image.size.width, 180 / image.size.height)
+            let v = NSImageView(image: image)
+            v.imageScaling = .scaleProportionallyDown
+            v.widthAnchor.constraint(equalToConstant: image.size.width * k).isActive = true
+            v.heightAnchor.constraint(equalToConstant: image.size.height * k).isActive = true
+            body = v
+        } else {
+            let t = NSTextField(wrappingLabelWithString: String(e.text.prefix(1000)))
+            t.font = theme.font(-1)
+            t.textColor = theme.text
+            t.maximumNumberOfLines = 10
+            t.lineBreakMode = .byTruncatingTail
+            t.preferredMaxLayoutWidth = inner
+            body = t
+        }
+        let keys = NSStackView(views: [("↵", "Paste", false), ("⌘C", "Copy again", false), ("⌘P", e.pinned ? "Unpin" : "Pin", false), ("⌘⌫", "Delete item", true)].map { key, title, danger in
+            // The key is drawn as a small keycap before its title, as the prototype does.
+            let cap = NSTextField(labelWithString: key)
+            cap.font = theme.font(-3, weight: .medium)
+            cap.textColor = danger ? .systemRed : theme.secondary
+            cap.alignment = .center
+            cap.wantsLayer = true
+            cap.layer?.cornerRadius = 4
+            cap.layer?.backgroundColor = (danger ? NSColor.systemRed : theme.text).withAlphaComponent(0.12).cgColor
+            cap.widthAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
+            let l = NSTextField(labelWithString: title)
+            l.font = theme.font(-2)
+            l.textColor = danger ? .systemRed : theme.text
+            let r = NSStackView(views: [cap, l])
+            r.spacing = 8
+            return r
+        })
+        keys.orientation = .vertical
+        keys.alignment = .leading
+        keys.spacing = 4
+        keys.identifier = NSUserInterfaceItemIdentifier("clip-keys")
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.widthAnchor.constraint(equalToConstant: inner).isActive = true
+        previewStack.addArrangedSubview(heading)
+        previewStack.addArrangedSubview(body)
+        previewStack.addArrangedSubview(copied)
+        previewStack.addArrangedSubview(divider)
+        previewStack.addArrangedSubview(keys)
+        previewStack.layoutSubtreeIfNeeded()
+        // 12 above and 12 below the content. The glass list surface is 12 taller than the list inside it (6 each side); a plain one is as tall.
+        listMinHeight?.constant = max(0, previewStack.fittingSize.height + 24 - (listGlass != nil ? 12 : 0))
+    }
+
     private func loadLeader() {
         guard let dir = leaderDir else { leaderRoots = []; leaderProblems = []; return }
         (leaderRoots, leaderProblems) = Leader.load(dir: dir)
@@ -949,8 +1251,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var leaderOpen: @MainActor (String) -> Bool = { Leader.open($0) }
 
     private func paste(_ text: String, what: String) {
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        paste(what: what) { $0.clearContents(); $0.setString(text, forType: .string) }
+    }
+
+    /// `write` puts what is pasted on the clipboard: text, or for the clipboard history a picture.
+    private func paste(what: String, write: (NSPasteboard) -> Void) {
+        write(pasteboard)
         guard pasteGate(true) else {
             notify("Copied \(what). Allow Launcher in Privacy & Security › Accessibility to paste", typed: "", path: "")
             hide()
@@ -1044,6 +1350,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) { setMode(m); return true }
         if mode == .leader && flags.isSubset(of: .shift) { return leaderKey(e) }
         if mode == .emoji && flags == .command && (e.keyCode == 36 || e.keyCode == 76) { runEmoji(paste: true); return true }
+        if mode == .clipboard && flags == .command {
+            if e.keyCode == 35 { pinClipboard(); return true }
+            if e.keyCode == 51 { deleteClipboard(); return true }
+            // With words selected in the search field ⌘C still copies them.
+            if e.keyCode == 8, (field.currentEditor()?.selectedRange.length ?? 0) == 0 { copyAgain(); return true }
+        }
         if mode == .text && flags == .command, shownHit?.isText == true {
             if e.keyCode == 36 || e.keyCode == 76 { return trigger(.paste) }
             if e.keyCode == 32 { return trigger(.upper) }
@@ -1136,6 +1448,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func run() {
         if let m = menu, m.indices.contains(menuIdx) { runMenu(m[menuIdx]); return }
         if mode == .text { runText(); return }
+        if mode == .clipboard { runClipboard(); return }
         if mode == .emoji { runEmoji(paste: false); return }
         if mode == .leader { return }
         let typed = field.stringValue
@@ -1211,7 +1524,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let n = core.uses(typed, path: path)
             line += " · “\(typed)” learned (\(n) \(n == 1 ? "use" : "uses"))"
         }
-        toast.show(line, theme: theme, topCenter: NSPoint(x: panel.frame.midX, y: panel.frame.maxY))
+        toast.show(line, theme: theme, topCenter: NSPoint(x: drawnFrame.midX, y: drawnFrame.maxY))
     }
 
     // MARK: NSTextFieldDelegate
@@ -1231,6 +1544,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
+            if mode == .clipboard { return true }
             let hasQuery = (!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty
             if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
             if menu != nil { return true }
@@ -1421,20 +1735,39 @@ final class PaneView: NSView {
 final class RowView: NSView {
     let title: String
     let badge: String?
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?) {
+    /// Set on two-line rows, to check the type and age is drawn whole.
+    private(set) var subtitleField: NSTextField?
+    private(set) var titleField: NSTextField?
+    static let minWidth: CGFloat = 300
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?, twoLines: Bool = false) {
         self.title = title
         self.badge = badge
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)
+        let side: CGFloat = twoLines ? 26 : 22
         let img = NSImageView(image: icon ?? NSImage())
-        img.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        img.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        img.widthAnchor.constraint(equalToConstant: side).isActive = true
+        img.heightAnchor.constraint(equalToConstant: side).isActive = true
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
         t.textColor = theme.text
         var views: [NSView] = icon == nil ? [t] : [img, t]
-        if let badge {
+        if twoLines {
+            // Prototype rows: the title is cut at its end over a "type · age" line that always shows.
+            t.lineBreakMode = .byTruncatingTail
+            t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let b = NSTextField(labelWithString: badge ?? "")
+            b.font = theme.font(-3, weight: .medium)
+            b.textColor = theme.secondary
+            subtitleField = b
+            titleField = t
+            let col = NSStackView(views: [t, b])
+            col.orientation = .vertical
+            col.alignment = .leading
+            col.spacing = 1
+            views = icon == nil ? [col] : [img, col]
+        } else if let badge {
             let b = NSTextField(labelWithString: badge)
             b.font = theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
@@ -1449,11 +1782,11 @@ final class RowView: NSView {
         s.translatesAutoresizingMaskIntoConstraints = false
         addSubview(s)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: twoLines ? 48 : 28),
             s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minWidth),
         ])
     }
 
