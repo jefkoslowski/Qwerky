@@ -71,6 +71,7 @@ final class HotkeyCenter {
 
     /// The shortcut that opens the clipboard history; true when it is now active (another app may hold it).
     func registerClipboard(_ k: Hotkey) -> Bool {
+        clipboardAttempts += 1
         install()
         if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
         var ref: EventHotKeyRef?
@@ -79,7 +80,13 @@ final class HotkeyCenter {
         return true
     }
 
+    /// How many times the shortcut was asked for and how many times it was given back; a proof reads them.
+    private(set) var clipboardAttempts = 0
+    private(set) var clipboardReleases = 0
+    var clipboardHeld: Bool { clipboardRef != nil }
+
     func unregisterClipboard() {
+        clipboardReleases += 1
         if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
     }
 

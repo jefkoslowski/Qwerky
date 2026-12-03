@@ -786,7 +786,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
                 if h.isClip {
                     let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
-                    add(RowView(theme: theme, icon: thumb, title: h.name, badge: h.subtitle), selected: i == sel)
+                    // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
+                    let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
+                    add(RowView(theme: theme, icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
                 }
                 if h.isPlugin || h.isText {
@@ -900,15 +902,22 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
     var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
-    /// The preview block under the list in Clipboard mode: its heading and its text, or "[picture WxH]" as drawn.
+    /// The preview pane's copy (its text, or "[picture WxH]" as drawn) and the line saying where and when it was copied.
     var debugPreview: String {
         guard previewHost?.isHidden == false else { return "" }
-        return previewStack.arrangedSubviews.prefix(2).map { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSImageView).map { "[picture \(Int($0.frame.width))x\(Int($0.frame.height))]" } ?? "" }.joined(separator: " | ")
+        return previewStack.arrangedSubviews.dropFirst().prefix(2).map { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSImageView).map { "[picture \(Int($0.frame.width))x\(Int($0.frame.height))]" } ?? "" }.joined(separator: " | ")
+    }
+    var debugPreviewHeading: String { (previewStack.arrangedSubviews.first as? NSTextField)?.stringValue ?? "" }
+    /// Points between the last key row and the bottom of the preview's surface.
+    var debugPreviewBottomGap: CGFloat {
+        guard let host = previewHost, host.isHidden == false, let last = previewStack.arrangedSubviews.last else { return -1 }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        return last.convert(last.bounds, to: host).minY
     }
     /// The keys listed under the preview, as "key title".
     var debugPreviewKeys: [String] {
         guard let k = previewStack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "clip-keys" }) as? NSStackView else { return [] }
-        return k.arrangedSubviews.map { ($0 as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.reversed().joined(separator: " ") ?? "" }
+        return k.arrangedSubviews.map { ($0 as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ") ?? "" }
     }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
@@ -1065,10 +1074,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listTrailing?.constant = listTrailingBase - (e == nil ? 0 : Self.previewW + 12)
         guard let e else { listMinHeight?.constant = 0; return }
         let inner = Self.previewW - 24
-        let head = NSTextField(labelWithString: "Copied" + (e.app.map { " in \($0)" } ?? "") + " · " + ClipboardHistory.stamp(e.date, now: Date()))
-        head.font = theme.font(-3, weight: .semibold)
-        head.textColor = theme.secondary
-        head.lineBreakMode = .byTruncatingTail
+        let heading = NSTextField(labelWithString: "PREVIEW")
+        heading.font = theme.font(-4, weight: .semibold)
+        heading.textColor = theme.secondary
+        heading.identifier = NSUserInterfaceItemIdentifier("clip-heading")
+        let copied = NSTextField(labelWithString: "Copied" + (e.app.map { " in \($0)" } ?? "") + " · " + ClipboardHistory.stamp(e.date, now: Date()))
+        copied.font = theme.font(-3, weight: .semibold)
+        copied.textColor = theme.secondary
+        copied.lineBreakMode = .byTruncatingTail
         let body: NSView
         if let p = history?.previewPath(e), let image = Self.picture(p), image.size.width > 0, image.size.height > 0 {
             // Never larger than it is, and never wider than the pane or taller than 180 points.
@@ -1088,29 +1101,37 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             body = t
         }
         let keys = NSStackView(views: [("↵", "Paste", false), ("⌘C", "Copy again", false), ("⌘P", e.pinned ? "Unpin" : "Pin", false), ("⌘⌫", "Delete item", true)].map { key, title, danger in
+            // The key is drawn as a small keycap before its title, as the prototype does.
+            let cap = NSTextField(labelWithString: key)
+            cap.font = theme.font(-3, weight: .medium)
+            cap.textColor = danger ? .systemRed : theme.secondary
+            cap.alignment = .center
+            cap.wantsLayer = true
+            cap.layer?.cornerRadius = 4
+            cap.layer?.backgroundColor = (danger ? NSColor.systemRed : theme.text).withAlphaComponent(0.12).cgColor
+            cap.widthAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
             let l = NSTextField(labelWithString: title)
             l.font = theme.font(-2)
             l.textColor = danger ? .systemRed : theme.text
-            let k = NSTextField(labelWithString: key)
-            k.font = theme.font(-3, weight: .medium)
-            k.textColor = danger ? .systemRed : theme.secondary
-            k.alignment = .right
-            let r = NSStackView(views: [l, k])
-            r.distribution = .fill
-            r.widthAnchor.constraint(equalToConstant: inner).isActive = true
+            let r = NSStackView(views: [cap, l])
+            r.spacing = 8
             return r
         })
         keys.orientation = .vertical
         keys.alignment = .leading
         keys.spacing = 4
         keys.identifier = NSUserInterfaceItemIdentifier("clip-keys")
-        previewStack.addArrangedSubview(head)
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.widthAnchor.constraint(equalToConstant: inner).isActive = true
+        previewStack.addArrangedSubview(heading)
         previewStack.addArrangedSubview(body)
-        previewStack.setCustomSpacing(14, after: body)
+        previewStack.addArrangedSubview(copied)
+        previewStack.addArrangedSubview(divider)
         previewStack.addArrangedSubview(keys)
         previewStack.layoutSubtreeIfNeeded()
-        // 12 above, 12 below; the list's own 6 above and below are already in its surface.
-        listMinHeight?.constant = max(0, previewStack.fittingSize.height + 24 - 12)
+        // 12 above and 12 below the content. The glass list surface is 12 taller than the list inside it (6 each side); a plain one is as tall.
+        listMinHeight?.constant = max(0, previewStack.fittingSize.height + 24 - (listGlass != nil ? 12 : 0))
     }
 
     private func loadLeader() {

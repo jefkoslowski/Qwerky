@@ -71,7 +71,7 @@ extension AppDelegate {
                 await pause(0.8)
             }
             let menuClip = item.menu?.items.first { $0.title == "Clipboard History" }
-            check("while the history is off Launcher holds no ⇧⌘V: no registration and no shortcut on the menu item", !clipboardHotkeyOK && menuClip?.keyEquivalent == "", "\(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
+            check("while the history is off Launcher holds no ⇧⌘V: no registration attempt, none held, no shortcut on the menu item", hotkeys.clipboardAttempts == 0 && !clipboardHotkeyOK && menuClip?.keyEquivalent == "", "\(hotkeys.clipboardAttempts) \(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
             settings.show(.shortcuts); await pause(0.6)
             check("Settings › Shortcuts says ⇧⌘V is held only while the history is on", settings.debugPageText.contains("only while the clipboard history is on"), settings.debugPageText)
             settings.debugClose()
@@ -86,7 +86,7 @@ extension AppDelegate {
             settings.debugUse(row: "Keep a clipboard history"); await pause(0.4)
             check("the switch turns the history on, in the setting, the history and config.toml", prefs.clipboardOn && history.enabled && ((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("clipboard_history = true"))
             check("while macOS still asks, the history waits", history.access == .waiting)
-            check("turning the history on takes ⇧⌘V, and the menu item shows it only if the registration held", clipboardHotkeyOK == (menuClip?.keyEquivalent == "v"), "\(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
+            check("turning the history on tries to take ⇧⌘V once, and the menu item shows it only if the registration held", hotkeys.clipboardAttempts == 1 && clipboardHotkeyOK == (menuClip?.keyEquivalent == "v"), "\(hotkeys.clipboardAttempts) \(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
             await copy("asked-copy")
             check("a copy made while macOS asks is not kept", history.entries.isEmpty, "\(texts(history))")
             settings.show(.privacy); await pause(0.6)
@@ -182,8 +182,14 @@ extension AppDelegate {
             await key("\u{F701}", 125)
             let clock = DateFormatter(); clock.timeStyle = .short; clock.dateStyle = .none
             let gammaTime = clock.string(from: history.entries.first { $0.text.hasPrefix("gamma") }!.date)
-            check("the preview shows the whole copy, where it was made and the time of day", panel.debugPreview == "Copied in Safari · \(gammaTime) | gamma line one\n   line two", panel.debugPreview)
+            check("the preview pane has its PREVIEW heading and shows the whole copy with where it was made and the time of day under it", panel.debugPreview == "gamma line one\n   line two | Copied in Safari · \(gammaTime)" && panel.debugPreviewHeading == "PREVIEW", panel.debugPreview)
             check("the preview pane lists the four keys, Delete last", panel.debugPreviewKeys == ["↵ Paste", "⌘C Copy again", "⌘P Pin", "⌘⌫ Delete item"], "\(panel.debugPreviewKeys)")
+            check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
+            panel.apply(themes.load("retro-phosphor").theme); await pause(0.3)
+            panel.debugKey("\u{F701}", code: 125); await pause(0.3)
+            check("and on a theme without glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
+            shot("6-clipboard-plain")
+            panel.apply(themes.load(themes.choice).theme); await pause(0.3)
             let wide = NSImage(size: NSSize(width: 1600, height: 400), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
             let widePNG = wide.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }!
             let wideFile = dir + "/wide.png"
@@ -204,7 +210,7 @@ extension AppDelegate {
             check("a picture copied twice is one entry, with its size and the app", history.entries.filter { $0.image != nil }.count == 1 && history.listed.first?.width == 60 && history.listed.first?.app == "Preview", "\(history.entries.map(\.key))")
             check("its three files (picture, thumbnail, preview) are in clipboard-images, readable by their owner only", (try? FileManager.default.contentsOfDirectory(atPath: imageDir))?.count == 3 && (((try? FileManager.default.attributesOfItem(atPath: imageDir + "/" + history.listed[0].image!)[.posixPermissions]) as? Int) ?? 0) == 0o600)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
-            check("the picture is the newest row and the preview shows it", rows()[0] == "Image · 60 × 30 | image · just now" && panel.debugPreview.hasSuffix(" | [picture 60x30]") && panel.debugPreview.hasPrefix("Copied in Preview · "), "\(rows()) \(panel.debugPreview)")
+            check("the picture is the newest row and the preview shows it", rows()[0] == "Image · 60 × 30 | image · just now" && panel.debugPreview.hasPrefix("[picture 60x30] | Copied in Preview · "), "\(rows()) \(panel.debugPreview)")
             shot("5-clipboard-picture")
             await copyPicture(wideFile); history.flush()
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
@@ -212,7 +218,7 @@ extension AppDelegate {
             let previewSide = wideEntry.flatMap { history.previewPath($0) }.flatMap { NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: $0))) ?? Data()) }
             let thumbSide = wideEntry.flatMap { history.thumbPath($0) }.flatMap { NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: $0))) ?? Data()) }
             check("a wide picture is kept shrunk: preview 560 wide, thumbnail 88 wide", previewSide?.pixelsWide == 560 && thumbSide?.pixelsWide == 88 && wideEntry?.height == 400, "\(previewSide?.pixelsWide ?? 0) \(thumbSide?.pixelsWide ?? 0)")
-            check("its preview never passes the pane (276 wide for a 1600 × 400 picture) and a small one is not scaled up", panel.debugPreview.hasSuffix(" | [picture 276x69]"), panel.debugPreview)
+            check("its preview never passes the pane (276 wide for a 1600 × 400 picture) and a small one is not scaled up", panel.debugPreview.hasPrefix("[picture 276x69] | "), panel.debugPreview)
             history.delete(wideEntry!.key); history.flush()
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             await key("\r", 36); await pause(0.6)
@@ -330,8 +336,9 @@ extension AppDelegate {
             await pause(0.5)
             check("choosing it opens the panel in Clipboard mode", panel.isVisible && panel.debugMode == .clipboard)
             try? await Task.sleep(for: .milliseconds(100))
+            let releasesBefore = hotkeys.clipboardReleases
             change { $0.clipboardOn = false }
-            check("turning the history off gives ⇧⌘V back: no registration, no shortcut on the menu item, and nothing more is kept", !clipboardHotkeyOK && menuClip?.keyEquivalent == "" && !history.enabled)
+            check("turning the history off gives ⇧⌘V back: it is released, no shortcut on the menu item, and nothing more is kept", hotkeys.clipboardReleases == releasesBefore + 1 && !hotkeys.clipboardHeld && !clipboardHotkeyOK && menuClip?.keyEquivalent == "" && !history.enabled, "\(hotkeys.clipboardReleases) \(hotkeys.clipboardHeld)")
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED")
             exit(failed == 0 ? 0 : 1)
         }
