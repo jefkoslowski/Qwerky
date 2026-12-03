@@ -1,16 +1,29 @@
 import AppKit
+import CryptoKit
 
-/// One thing that was copied: its text, the app in front when it was noticed, and when.
+/// One thing that was copied: text, or a picture kept as a file in `clipboard-images` (then `text` is empty), the app in front when it
+/// was noticed, and when.
 struct ClipEntry: Codable, Equatable, Sendable {
     var text: String
     var app: String?
     var date: Date
     var pinned = false
+    /// File name of the picture in the images folder; its SHA-256, so the same picture copied twice is one entry.
+    var image: String?
+    var width: Int?
+    var height: Int?
+    /// What identifies the entry: the picture's file name, or the text.
+    var key: String { image ?? text }
+}
+
+/// What the system lets Launcher do with the clipboard of other apps (macOS 15.4 and later asks the person).
+enum ClipboardAccess: Equatable {
+    case off, ok, waiting, denied
 }
 
 /// What the Mac has copied, kept in `clipboard.json` in the data folder and nowhere else. The system gives no notice when the clipboard
 /// changes, so a timer reads its change counter twice a second (a number, not the contents) and reads the contents only when it moved.
-/// Only text is kept.
+/// Text and pictures are kept. It reads nothing until the person turns it on, and then only while macOS allows Launcher to read the clipboard.
 @MainActor
 final class ClipboardHistory {
     nonisolated static let fileName = "clipboard.json"
@@ -30,6 +43,19 @@ final class ClipboardHistory {
     private(set) var entries: [ClipEntry] = []
     var days = 7
     var ignoreManagers = true
+    /// The switch in Settings › Privacy.
+    var enabled = false
+    /// macOS's answer for this app's reading of the watched clipboard; a proof replaces it. Before macOS 15.4 and on a private clipboard nothing asks.
+    var behavior: @MainActor () -> Behavior = {
+        guard #available(macOS 15.4, *) else { return .alwaysAllow }
+        switch NSPasteboard.general.accessBehavior {
+        case .alwaysAllow: return .alwaysAllow
+        case .alwaysDeny: return .alwaysDeny
+        default: return .ask
+        }
+    }
+    /// `ask` stands for macOS's "default" and "ask" alike: both put a question to the person at each read, so nothing is read.
+    enum Behavior { case alwaysAllow, ask, alwaysDeny }
     /// The pasteboard that is watched; a proof points it at a private one.
     var pasteboard: NSPasteboard = .general
     /// The app in front, as its bundle identifier and name; a proof replaces it.
@@ -39,12 +65,16 @@ final class ClipboardHistory {
     }
     var now: @MainActor () -> Date = { Date() }
     private let path: String
+    private let imageDir: String
+    /// Pictures larger than this are left out.
+    static let maxImageBytes = 10_000_000
     private var seen = 0
     private var timer: Timer?
     private let writer = DispatchQueue(label: "launcher.clipboard.write")
 
     init(dir: String) {
         path = dir + "/" + Self.fileName
+        imageDir = dir + "/clipboard-images"
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         if let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let list = try? decoder.decode([ClipEntry].self, from: data) {
@@ -54,6 +84,23 @@ final class ClipboardHistory {
             try? FileManager.default.moveItem(atPath: path, toPath: path + ".bad-\(Int(Date().timeIntervalSince1970))")
         }
         seen = pasteboard.changeCount
+        sweepImages()
+    }
+
+    var access: ClipboardAccess {
+        guard enabled else { return .off }
+        switch behavior() {
+        case .alwaysAllow: return .ok
+        case .alwaysDeny: return .denied
+        default: return .waiting
+        }
+    }
+
+    /// Reads the clipboard once and drops what it read, so macOS puts its question to the person now, when they turned the switch on,
+    /// and not at some later copy. The answer is never stored.
+    func askAccess() {
+        guard pasteboard === NSPasteboard.general, behavior() != .alwaysAllow else { return }
+        _ = pasteboard.string(forType: .string)
     }
 
     /// The list a person sees: pinned entries first, then the rest, each group newest first.
@@ -76,6 +123,8 @@ final class ClipboardHistory {
         let n = pasteboard.changeCount
         guard n != seen else { return }
         seen = n
+        // The counter moves whether or not reading is allowed, so what was copied before the person said yes is not picked up late.
+        guard access == .ok else { return }
         capture()
     }
 
@@ -90,15 +139,56 @@ final class ClipboardHistory {
             if types.contains(Self.managerType) { return }
             if let id = front.id?.lowercased(), Self.managerPrefixes.contains(where: id.hasPrefix) { return }
         }
-        guard let text = pasteboard.string(forType: .string), text.count <= Self.maxChars,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        add(text, app: front.name)
+        if let text = pasteboard.string(forType: .string) {
+            guard text.count <= Self.maxChars, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            add(text, app: front.name)
+        } else if let png = pictureData() {
+            addImage(png, app: front.name)
+        }
+    }
+
+    /// The picture on the clipboard as PNG data, or nil when there is none or it is too large.
+    private func pictureData() -> Data? {
+        if let d = pasteboard.data(forType: .png) { return d.count <= Self.maxImageBytes ? d : nil }
+        guard let t = pasteboard.data(forType: .tiff), t.count <= 4 * Self.maxImageBytes,
+              let png = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]), png.count <= Self.maxImageBytes else { return nil }
+        return png
+    }
+
+    /// A picture copied again moves to the top and keeps its pin, like text.
+    func addImage(_ png: Data, app: String?) {
+        guard let rep = NSBitmapImageRep(data: png) else { return }
+        let name = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png"
+        let file = imageDir + "/" + name
+        let dir = imageDir
+        writer.async {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            if !FileManager.default.fileExists(atPath: file) { FileManager.default.createFile(atPath: file, contents: png, attributes: [.posixPermissions: 0o600]) }
+        }
+        let was = entries.first { $0.image == name }
+        entries.removeAll { $0.image == name }
+        entries.append(ClipEntry(text: "", app: app, date: now(), pinned: was?.pinned ?? false, image: name, width: rep.pixelsWide, height: rep.pixelsHigh))
+        prune()
+        save()
+    }
+
+    func imagePath(_ e: ClipEntry) -> String? { e.image.map { imageDir + "/" + $0 } }
+
+    /// Puts an entry back on the watched clipboard: its text, or its picture.
+    func put(_ e: ClipEntry, on board: NSPasteboard) {
+        board.clearContents()
+        if let p = imagePath(e), let png = try? Data(contentsOf: URL(fileURLWithPath: p)) {
+            board.setData(png, forType: .png)
+            if let tiff = NSImage(data: png)?.tiffRepresentation { board.setData(tiff, forType: .tiff) }
+        } else {
+            board.setString(e.text, forType: .string)
+        }
     }
 
     /// A text copied again moves to the top and keeps its pin.
     func add(_ text: String, app: String?) {
-        let was = entries.first { $0.text == text }
-        entries.removeAll { $0.text == text }
+        let was = entries.first { $0.image == nil && $0.text == text }
+        entries.removeAll { $0.image == nil && $0.text == text }
         entries.append(ClipEntry(text: text, app: app, date: now(), pinned: was?.pinned ?? false))
         prune()
         save()
@@ -111,27 +201,42 @@ final class ClipboardHistory {
         entries.removeAll { !$0.pinned && $0.date < cutoff }
         let extra = entries.filter { !$0.pinned }.count - Self.maxEntries
         if extra > 0 {
-            let drop = Set(entries.filter { !$0.pinned }.sorted { $0.date < $1.date }.prefix(extra).map(\.text))
-            entries.removeAll { drop.contains($0.text) }
+            let drop = Set(entries.filter { !$0.pinned }.sorted { $0.date < $1.date }.prefix(extra).map(\.key))
+            entries.removeAll { drop.contains($0.key) }
         }
         if entries.count != before { save() }
     }
 
-    func togglePin(_ text: String) {
-        guard let i = entries.firstIndex(where: { $0.text == text }) else { return }
+    func togglePin(_ key: String) {
+        guard let i = entries.firstIndex(where: { $0.key == key }) else { return }
         entries[i].pinned.toggle()
         save()
     }
 
-    func delete(_ text: String) {
-        entries.removeAll { $0.text == text }
+    func delete(_ key: String) {
+        entries.removeAll { $0.key == key }
         save()
     }
 
     func clear() {
         entries = []
         let path = self.path
-        writer.async { try? FileManager.default.removeItem(atPath: path) }
+        let images = imageDir
+        writer.async {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: images)
+        }
+    }
+
+    /// Removes picture files no entry points to: deleted, aged out, or left by a quit before the list was written.
+    private func sweepImages() {
+        let keep = Set(entries.compactMap(\.image))
+        let dir = imageDir
+        writer.async {
+            for f in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where !keep.contains(f) {
+                try? FileManager.default.removeItem(atPath: dir + "/" + f)
+            }
+        }
     }
 
     /// Writes the file on a background queue. It is created readable by its owner only, and replaced by renaming so a crash never leaves half a file.
@@ -147,6 +252,7 @@ final class ClipboardHistory {
             guard FileManager.default.createFile(atPath: tmp, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
             rename(tmp, path)
         }
+        sweepImages()
     }
 
     /// Keeps the write queue busy for `seconds`, so a proof can tell a flush from a write that merely finished on its own.

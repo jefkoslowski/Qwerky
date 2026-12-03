@@ -31,6 +31,8 @@ struct Prefs: Equatable {
     /// Days of learned history kept; 0 keeps it forever.
     var keepDays = 0
     var ignoreHidden = true
+    /// Whether the clipboard history is on; off until the person turns it on, because macOS asks them to allow reading other apps' copies.
+    var clipboardOn = false
     /// Days of clipboard history kept (1, 7 or 30); pinned entries stay.
     var clipboardDays = 7
     /// Leave out what is copied from 1Password, Bitwarden, Keychain Access and Passwords.
@@ -60,6 +62,7 @@ struct Prefs: Equatable {
         out.append("learn_from_use = \(learn)")
         out.append("keep_history_days = \(keepDays)")
         out.append("ignore_hidden = \(ignoreHidden)")
+        out.append("clipboard_history = \(clipboardOn)")
         out.append("clipboard_days = \(clipboardDays)")
         out.append("ignore_password_managers = \(ignorePasswordManagers)")
         out.append("log_level = " + str(logLevel.rawValue.lowercased()))
@@ -101,6 +104,7 @@ struct Prefs: Equatable {
             case "learn_from_use": guard let b = v as? Bool else { return bad() }; p.learn = b
             case "keep_history_days": guard let i = v as? Int, keepChoices.contains(where: { $0.days == i }) else { return bad() }; p.keepDays = i
             case "ignore_hidden": guard let b = v as? Bool else { return bad() }; p.ignoreHidden = b
+            case "clipboard_history": guard let b = v as? Bool else { return bad() }; p.clipboardOn = b
             case "clipboard_days": guard let i = v as? Int, clipboardChoices.contains(i) else { return bad() }; p.clipboardDays = i
             case "ignore_password_managers": guard let b = v as? Bool else { return bad() }; p.ignorePasswordManagers = b
             case "log_level": guard let s = v as? String, let l = LogLevel.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.logLevel = l

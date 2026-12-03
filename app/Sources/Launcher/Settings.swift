@@ -12,6 +12,8 @@ protocol SettingsHost: AnyObject {
     var hotkeyOK: Bool { get }
     /// False when another app holds ⇧⌘V, which opens the clipboard history from anywhere.
     var clipboardHotkeyOK: Bool { get }
+    /// Whether the clipboard history is off, waiting for the person's answer to macOS's question, blocked, or reading.
+    var clipboardAccess: ClipboardAccess { get }
     /// Saves pins, hidden items and per-item shortcuts; false when a shortcut cannot be registered (the old ones stay).
     func setItems(_ items: ItemPrefs) -> Bool
     func rebuildIndex()

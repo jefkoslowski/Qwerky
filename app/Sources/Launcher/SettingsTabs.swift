@@ -464,6 +464,19 @@ extension SettingsController {
 
     // MARK: Privacy
 
+    func clipboardAccessLabel(_ a: ClipboardAccess) -> String {
+        switch a { case .off: return "Off"; case .ok: return "Allowed"; case .waiting: return "Waiting for you"; case .denied: return "Blocked" }
+    }
+
+    func clipboardAccessNote(_ a: ClipboardAccess) -> String {
+        switch a {
+        case .off: return "Asked of macOS only when the history is on. Under Paste from Other Apps, choose Allow for Launcher."
+        case .ok: return "macOS lets Launcher read what other apps copy."
+        case .waiting: return "Nothing is kept yet. Under Paste from Other Apps, choose Allow for Launcher; “Ask Every Time” would interrupt each copy."
+        case .denied: return "macOS is blocking Launcher, so nothing is kept. Under Paste from Other Apps, choose Allow for Launcher."
+        }
+    }
+
     private func hasFullDiskAccess() -> String {
         // A file macOS protects: readable only with Full Disk Access; if the Mac has none of them there is nothing to test.
         for f in ["/Library/Preferences/com.apple.TimeMachine.plist", NSHomeDirectory() + "/Library/Safari/Bookmarks.plist"] {
@@ -482,7 +495,9 @@ extension SettingsController {
             ]),
             header("Clipboard history"),
             group([
-                row("Keep history for", "Text you copy, from any app, is kept on this Mac only. Pinned items stay. Copies marked secret or temporary are never kept.", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: host.prefs.clipboardDays) ?? 1) { [unowned self] i in host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] } }),
+                row("Keep a clipboard history", "Off until you turn it on. macOS then asks whether Launcher may read what other apps copy; choose Allow. Turning it off stops keeping new copies; what is kept stays until its time is up or you delete it.", control: toggle(host.prefs.clipboardOn) { [unowned self] on in host.change { $0.clipboardOn = on } }),
+                row("Clipboard access", clipboardAccessNote(host.clipboardAccess), control: buttons([label(clipboardAccessLabel(host.clipboardAccess), color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Pasteboard") }])),
+                row("Keep history for", "Text and pictures you copy, from any app, is kept on this Mac only. Pinned items stay. Copies marked secret or temporary are never kept.", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: host.prefs.clipboardDays) ?? 1) { [unowned self] i in host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] } }),
                 row("Ignore password managers", "Leave out copies made while 1Password, Bitwarden, Keychain Access or Passwords is in front. A password manager in a browser is left out only when it marks its copies as secret.", control: toggle(host.prefs.ignorePasswordManagers) { [unowned self] on in host.change { $0.ignorePasswordManagers = on } }),
             ]),
             header("Permissions"),

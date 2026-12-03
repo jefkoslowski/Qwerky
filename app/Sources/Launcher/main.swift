@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var refresher: IndexRefresher?
     var hotkeyOK = false
     var clipboardHotkeyOK = false
+    var clipboardAccess: ClipboardAccess { history.access }
     var readsIndex = false
     let args = CommandLine.arguments
     let dataDir: String
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         core.setIndexRoots(prefs.indexFolders)
         history.days = prefs.clipboardDays
         history.ignoreManagers = prefs.ignorePasswordManagers
+        history.enabled = prefs.clipboardOn
         history.prune()
         // The proofs name a mode of their own with a --flag; only a normal run watches the real clipboard.
         if !args.contains(where: { $0.hasPrefix("--") }) { history.start() }
@@ -692,6 +694,10 @@ extension AppDelegate: SettingsHost {
         }
         if old.learn != next.learn { core.setLearning(next.learn) }
         if old.clipboardDays != next.clipboardDays { history.days = next.clipboardDays; history.prune() }
+        if old.clipboardOn != next.clipboardOn {
+            history.enabled = next.clipboardOn
+            if next.clipboardOn { history.askAccess() }
+        }
         if old.ignorePasswordManagers != next.ignorePasswordManagers { history.ignoreManagers = next.ignorePasswordManagers }
         if old.keepDays != next.keepDays { core.prune(days: next.keepDays == 0 ? nil : next.keepDays) }
         if old.ignoreHidden != next.ignoreHidden { core.setSkipHidden(next.ignoreHidden); if readsIndex { rebuildIndex() } }

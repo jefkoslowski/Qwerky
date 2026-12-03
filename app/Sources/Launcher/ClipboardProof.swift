@@ -24,6 +24,7 @@ extension AppDelegate {
             import AppKit
             let a = CommandLine.arguments
             let pb = NSPasteboard(name: NSPasteboard.Name(a[1]))
+            if a[2] == "--png" { pb.declareTypes([.png], owner: nil); pb.setData(try! Data(contentsOf: URL(fileURLWithPath: a[3])), forType: .png); exit(0) }
             var types: [NSPasteboard.PasteboardType] = [.string]
             if a.count > 3 { types.append(NSPasteboard.PasteboardType(a[3])) }
             pb.declareTypes(types, owner: nil)
@@ -42,6 +43,9 @@ extension AppDelegate {
             let front = FrontBox()
             history.pasteboard = pb
             history.frontApp = { (front.id, front.name) }
+            // macOS's answer about reading other apps' copies: the proof stands in for it, since a private pasteboard is never asked.
+            var macOS = ClipboardHistory.Behavior.alwaysAllow
+            history.behavior = { macOS }
             history.start()
             panel.pasteboard = pb
             var pasteAsked: [Bool] = []
@@ -56,6 +60,41 @@ extension AppDelegate {
                 try? p.run(); p.waitUntilExit()
                 await pause(0.8)
             }
+
+            // opt-in: off until switched on in Settings, and then only where macOS allows it
+            @MainActor func copyPicture(_ file: String, app: String? = "Preview", id: String? = "com.apple.Preview") async {
+                front.id = id; front.name = app
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: tool)
+                p.arguments = [name, "--png", file]
+                try? p.run(); p.waitUntilExit()
+                await pause(0.8)
+            }
+            check("the history starts switched off and the setting says so", !prefs.clipboardOn && !history.enabled && history.access == .off)
+            await copy("while-off")
+            check("a copy made while the history is off is not kept", history.entries.isEmpty, "\(texts(history))")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            check("Clipboard mode says the history is off and where to turn it on", rows() == ["Clipboard history is off. Turn it on in Settings › Privacy."], "\(rows())")
+            settings.show(.privacy); await pause(0.8)
+            check("Settings › Privacy has the switch and a Clipboard access row that reads Off", settings.debugPageText.contains("Keep a clipboard history") && settings.debugPageText.contains("Clipboard access") && settings.debugPageText.contains("Off"), settings.debugPageText)
+            macOS = .ask
+            settings.debugUse(row: "Keep a clipboard history"); await pause(0.4)
+            check("the switch turns the history on, in the setting, the history and config.toml", prefs.clipboardOn && history.enabled && ((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("clipboard_history = true"))
+            check("while macOS still asks, the history waits", history.access == .waiting)
+            await copy("asked-copy")
+            check("a copy made while macOS asks is not kept", history.entries.isEmpty, "\(texts(history))")
+            settings.show(.privacy); await pause(0.6)
+            check("the access row says Waiting for you", settings.debugPageText.contains("Waiting for you"), settings.debugPageText)
+            macOS = .alwaysDeny
+            check("when macOS blocks Launcher the history says so", history.access == .denied)
+            await copy("denied-copy")
+            check("a copy made while macOS blocks Launcher is not kept", history.entries.isEmpty, "\(texts(history))")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            check("Clipboard mode names the block", rows().first?.hasPrefix("macOS is blocking Launcher") == true, "\(rows())")
+            macOS = .alwaysAllow
+            await pause(1.0)
+            check("allowing it later does not pick up what was copied earlier", history.entries.isEmpty, "\(texts(history))")
+            settings.debugClose()
 
             // keeps-other-apps
             await copy("alpha"); await copy("beta"); await copy("alpha")
@@ -122,7 +161,7 @@ extension AppDelegate {
             await fresh()
             panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("⌘4 switches to Clipboard", panel.debugMode == .clipboard)
-            check("rows show the newest first with app and age", rows() == ["↵ Paste · ⌘P Pin · ⌘⌫ Delete", "delta | Terminal · just now", "gamma line one line two | Safari · just now", "alpha | Notes · just now", "beta | Notes · just now"], "\(rows())")
+            check("rows show the newest first with app and age", rows() == ["↵ Paste · ⌘C Copy again · ⌘P Pin · ⌘⌫ Delete", "delta | Terminal · just now", "gamma line one line two | Safari · just now", "alpha | Notes · just now", "beta | Notes · just now"], "\(rows())")
             shot("1-clipboard")
             await type("gam"); await pause(0.3)
             check("typing narrows the list to what holds the letters", rows().count == 2 && rows()[1].hasPrefix("gamma line one line two"), "\(rows())")
@@ -132,6 +171,45 @@ extension AppDelegate {
             await type("zzzz"); await pause(0.3)
             check("a search with no match says so and offers no alias", rows() == ["Nothing found for “zzzz”"], "\(rows())")
             for _ in 0..<4 { await key("\u{7f}", 51) }
+
+            // preview and Copy again
+            await key("\u{F701}", 125)
+            check("the preview shows the whole copy and where and when it was made", panel.debugPreview == "Copied in Safari · just now | gamma line one\n   line two", panel.debugPreview)
+            await key("c", 8, .command)
+            check("⌘C puts the chosen copy back on the clipboard and says so", pb.string(forType: .string) == "gamma line one\n   line two" && panel.debugToast.contains("again"), "\(pb.string(forType: .string) ?? "nil") \(panel.debugToast)")
+            check("copying again is not a new entry", texts(history).filter { $0.hasPrefix("gamma") }.count == 1 && texts(history).first == "delta", "\(texts(history))")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+
+            // pictures
+            let imageDir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]! + "/clipboard-images"
+            let pic = NSImage(size: NSSize(width: 60, height: 30), flipped: false) { r in NSColor.systemOrange.setFill(); r.fill(); return true }
+            let png = pic.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }!
+            let picFile = dir + "/pic.png"
+            try? png.write(to: URL(fileURLWithPath: picFile))
+            await copyPicture(picFile); await copyPicture(picFile)
+            history.flush()
+            check("a picture copied twice is one entry, with its size and the app", history.entries.filter { $0.image != nil }.count == 1 && history.listed.first?.width == 60 && history.listed.first?.app == "Preview", "\(history.entries.map(\.key))")
+            check("its file is in clipboard-images, readable by its owner only", (try? FileManager.default.contentsOfDirectory(atPath: imageDir))?.count == 1 && (((try? FileManager.default.attributesOfItem(atPath: imageDir + "/" + history.listed[0].image!)[.posixPermissions]) as? Int) ?? 0) == 0o600)
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            check("the picture is the newest row and the preview shows it", rows()[1].hasPrefix("Image · 60 × 30 | Preview · just now") && panel.debugPreview == "Copied in Preview · just now | [picture 60x30]", "\(rows()) \(panel.debugPreview)")
+            shot("5-clipboard-picture")
+            await key("\r", 36); await pause(0.6)
+            check("Paste puts the picture back on the clipboard", pb.data(forType: .png) == png && pb.string(forType: .string) == nil && pasteAsked.count == 1 && panel.debugToast.contains("the picture"), "\(pb.types ?? []) \(pasteAsked) \(panel.debugToast)")
+            pasteAsked = []
+            check("and the entry stays one, not a new copy", history.entries.filter { $0.image != nil }.count == 1)
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            await key("p", 35, .command)
+            check("a picture can be pinned", history.entries.first { $0.image != nil }?.pinned == true)
+            history.flush()
+            let orphan = imageDir + "/" + String(repeating: "0", count: 64) + ".png"
+            FileManager.default.createFile(atPath: orphan, contents: png)
+            _ = ClipboardHistory(dir: ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]!)
+            await pause(0.5)
+            check("a picture file no entry points to is removed when the history loads", !FileManager.default.fileExists(atPath: orphan) && (try? FileManager.default.contentsOfDirectory(atPath: imageDir))?.count == 1)
+            await key("\u{7f}", 51, .command)
+            history.flush(); await pause(0.2); history.flush()
+            check("deleting the picture removes its entry and its file", !history.entries.contains { $0.image != nil } && ((try? FileManager.default.contentsOfDirectory(atPath: imageDir)) ?? []).isEmpty, "\((try? FileManager.default.contentsOfDirectory(atPath: imageDir)) ?? [])")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
 
             // paste (the panel writes to the same private pasteboard the history watches)
             let order = texts(history)
@@ -189,11 +267,15 @@ extension AppDelegate {
             settings.debugClick("Delete all data…"); await pause(0.5)
             settings.debugClick("Cancel"); await pause(0.5)
             check("cancelling Delete all data keeps the history and the settings", !history.entries.isEmpty && prefs.clipboardDays == 30)
+            await copyPicture(picFile); history.flush()
             settings.debugClick("Delete all data…"); await pause(0.5)
             settings.debugClick("Delete all data"); await pause(0.8)
-            history.flush()
+            history.flush(); await pause(0.2); history.flush()
+            check("Delete all data also removes the pictures", !FileManager.default.fileExists(atPath: imageDir))
             check("Delete all data empties the history and removes clipboard.json", history.entries.isEmpty && !FileManager.default.fileExists(atPath: dataFile), "\(history.entries.count) \(FileManager.default.fileExists(atPath: dataFile))")
-            check("and puts retention and the toggle back to 7 days and on", prefs.clipboardDays == 7 && prefs.ignorePasswordManagers && history.days == 7 && history.ignoreManagers)
+            check("and puts retention, the filter and the switch back to 7 days, on, and off", prefs.clipboardDays == 7 && prefs.ignorePasswordManagers && history.days == 7 && history.ignoreManagers && !prefs.clipboardOn && !history.enabled)
+            settings.show(.privacy); await pause(0.6)
+            settings.debugUse(row: "Keep a clipboard history"); await pause(0.3)
             settings.debugClose()
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("an empty history says so", rows() == ["Nothing copied yet. What you copy appears here."], "\(rows())")

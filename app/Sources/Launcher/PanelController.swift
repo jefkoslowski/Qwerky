@@ -700,7 +700,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 listStack.addArrangedSubview(c)
             }
             if mode == .clipboard {
-                caption(results.isEmpty ? (hasQuery ? "Nothing found for “\(field.stringValue)”" : "Nothing copied yet. What you copy appears here.") : "↵ Paste · ⌘P Pin · ⌘⌫ Delete")
+                let status = history?.access ?? .off
+                let notice: String? = switch status {
+                case .off: "Clipboard history is off. Turn it on in Settings › Privacy."
+                case .waiting: "Waiting for you to allow Launcher under Privacy & Security › Paste from Other Apps."
+                case .denied: "macOS is blocking Launcher from reading the clipboard. Change it under Privacy & Security › Paste from Other Apps."
+                case .ok: nil
+                }
+                if let notice { caption(notice) }
+                else { caption(results.isEmpty ? (hasQuery ? "Nothing found for “\(field.stringValue)”" : "Nothing copied yet. What you copy appears here.") : "↵ Paste · ⌘C Copy again · ⌘P Pin · ⌘⌫ Delete") }
             } else if browsing {
                 caption(trail())
             } else if let a = pendingAlias {
@@ -722,13 +730,19 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
             scroll = max(0, min(scroll, results.count - Self.maxRows))
             for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
-                if h.isPlugin || h.isText || h.isClip {
+                if h.isClip {
+                    let thumb = clipEntry(h).flatMap { history?.imagePath($0) }.flatMap { Self.thumbnail($0) }
+                    add(RowView(theme: theme, icon: thumb, title: h.name, badge: h.subtitle), selected: i == sel)
+                    continue
+                }
+                if h.isPlugin || h.isText {
                     add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
                     continue
                 }
                 add(RowView(theme: theme, icon: icon(h), title: h.name, badge: badge(h, browsing: browsing)), selected: i == sel)
             }
         }
+        if mode == .clipboard, results.indices.contains(sel), let e = clipEntry(results[sel]) { listStack.addArrangedSubview(clipPreview(e)) }
         listGlass?.isHidden = listStack.arrangedSubviews.isEmpty
         listStack.layoutSubtreeIfNeeded()
         moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
@@ -831,6 +845,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
     var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
+    /// The preview block under the list in Clipboard mode: its heading and its text, or "[picture WxH]".
+    var debugPreview: String {
+        guard let v = listStack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "clip-preview" }) as? NSStackView else { return "" }
+        return v.arrangedSubviews.map { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSImageView).map { "[picture \(Int($0.image?.size.width ?? 0))x\(Int($0.image?.size.height ?? 0))]" } ?? "" }.joined(separator: " | ")
+    }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
@@ -917,10 +936,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let now = Date()
         // Entries past the retention may have aged out while nothing was copied.
         history?.prune()
-        let list = (history?.listed ?? []).filter { e in words.allSatisfy { e.text.range(of: $0, options: .caseInsensitive) != nil } }
+        // A picture has no text to match, so only its description ("Image", its size, the app) does.
+        let list = (history?.listed ?? []).filter { e in
+            let hay = e.image == nil ? e.text : "Image \(e.width ?? 0) × \(e.height ?? 0) \(e.app ?? "")"
+            return words.allSatisfy { hay.range(of: $0, options: .caseInsensitive) != nil }
+        }
         coreHits = list.map { e in
             let parts = (e.pinned ? ["Pinned"] : []) + [e.app].compactMap { $0 } + [ClipboardHistory.age(e.date, now: now)]
-            return Hit(name: ClipboardHistory.preview(e.text), path: e.text, score: 0, reason: "clip", subtitle: parts.joined(separator: " · "), copy: e.text)
+            let name = e.image == nil ? ClipboardHistory.preview(e.text) : "Image · \(e.width ?? 0) × \(e.height ?? 0)"
+            return Hit(name: name, path: e.key, score: 0, reason: "clip", subtitle: parts.joined(separator: " · "), copy: e.image == nil ? e.text : nil)
         }
         pluginHits = []
         results = coreHits
@@ -949,9 +973,64 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func runClipboard() {
-        guard results.indices.contains(sel), let text = results[sel].copy else { return }
-        paste(text, what: "“\(ClipboardHistory.preview(text).prefix(24))”")
-        history?.markSeen()
+        guard results.indices.contains(sel), let e = clipEntry(results[sel]), let h = history else { return }
+        paste(what: e.image == nil ? "“\(ClipboardHistory.preview(e.text).prefix(24))”" : "the picture") { h.put(e, on: $0) }
+        h.markSeen()
+    }
+
+    /// ⌘C: puts the chosen entry back on the clipboard without pasting it.
+    private func copyAgain() {
+        guard results.indices.contains(sel), let e = clipEntry(results[sel]), let h = history else { return }
+        h.put(e, on: pasteboard)
+        h.markSeen()
+        notify(e.image == nil ? "Copied “\(ClipboardHistory.preview(e.text).prefix(24))” again" : "Copied the picture again", typed: "", path: "")
+        hide()
+    }
+
+    private func clipEntry(_ h: Hit) -> ClipEntry? { h.isClip ? history?.entries.first { $0.key == h.path } : nil }
+
+    private static var thumbs: [String: NSImage] = [:]
+    /// A 44-pixel picture for a row; a copied picture can be a full screenshot.
+    private static func thumbnail(_ path: String) -> NSImage? {
+        if let t = thumbs[path] { return t }
+        guard let full = NSImage(contentsOfFile: path), full.size.width > 0, full.size.height > 0 else { return nil }
+        let k = 44 / max(full.size.width, full.size.height)
+        let t = NSImage(size: NSSize(width: max(1, full.size.width * k), height: max(1, full.size.height * k)), flipped: false) { r in
+            full.draw(in: r); return true
+        }
+        thumbs[path] = t
+        return t
+    }
+
+    /// The whole copy under the list: its text (up to 1,000 characters, ten lines) or its picture, and where and when it was copied.
+    private func clipPreview(_ e: ClipEntry) -> NSView {
+        let head = NSTextField(labelWithString: "Copied" + (e.app.map { " in \($0)" } ?? "") + " · " + ClipboardHistory.age(e.date, now: Date()))
+        head.font = theme.font(-3, weight: .semibold)
+        head.textColor = theme.secondary
+        let body: NSView
+        if let p = history?.imagePath(e), let image = NSImage(contentsOfFile: p) {
+            let v = NSImageView(image: image)
+            v.imageScaling = .scaleProportionallyUpOrDown
+            let ratio = image.size.width > 0 && image.size.height > 0 ? image.size.width / image.size.height : 1
+            v.heightAnchor.constraint(equalToConstant: 140).isActive = true
+            v.widthAnchor.constraint(equalTo: v.heightAnchor, multiplier: ratio).isActive = true
+            body = v
+        } else {
+            let t = NSTextField(wrappingLabelWithString: String(e.text.prefix(1000)))
+            t.font = theme.font(-1)
+            t.textColor = theme.text
+            t.maximumNumberOfLines = 10
+            t.lineBreakMode = .byTruncatingTail
+            t.preferredMaxLayoutWidth = minW - 40
+            body = t
+        }
+        let s = NSStackView(views: [head, body])
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = 4
+        s.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 0, right: 0)
+        s.identifier = NSUserInterfaceItemIdentifier("clip-preview")
+        return s
     }
 
     private func loadLeader() {
@@ -1001,8 +1080,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var leaderOpen: @MainActor (String) -> Bool = { Leader.open($0) }
 
     private func paste(_ text: String, what: String) {
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        paste(what: what) { $0.clearContents(); $0.setString(text, forType: .string) }
+    }
+
+    /// `write` puts what is pasted on the clipboard: text, or for the clipboard history a picture.
+    private func paste(what: String, write: (NSPasteboard) -> Void) {
+        write(pasteboard)
         guard pasteGate(true) else {
             notify("Copied \(what). Allow Launcher in Privacy & Security › Accessibility to paste", typed: "", path: "")
             hide()
@@ -1099,6 +1182,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if mode == .clipboard && flags == .command {
             if e.keyCode == 35 { pinClipboard(); return true }
             if e.keyCode == 51 { deleteClipboard(); return true }
+            // With words selected in the search field ⌘C still copies them.
+            if e.keyCode == 8, (field.currentEditor()?.selectedRange.length ?? 0) == 0 { copyAgain(); return true }
         }
         if mode == .text && flags == .command, shownHit?.isText == true {
             if e.keyCode == 36 || e.keyCode == 76 { return trigger(.paste) }
