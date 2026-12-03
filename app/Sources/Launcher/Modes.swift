@@ -356,10 +356,17 @@ final class EmojiGrid: NSView {
             }
             g.draw(at: at, withAttributes: [.font: font])
         }
-        let name = items.indices.contains(selected) ? items[selected].name : (items.isEmpty ? "No emoji for that name" : "")
-        let foot = NSAttributedString(string: name + (items.isEmpty ? "" : "  ·  ↵ Copy  ·  ⌘↵ Paste"), attributes: [.font: t?.font(-3, weight: .medium) ?? .systemFont(ofSize: 10), .foregroundColor: t?.secondary ?? .secondaryLabelColor])
-        foot.draw(at: NSPoint(x: 6, y: CGFloat(Self.visibleRows) * Self.cell + 6))
+        foot.draw(at: footOrigin)
     }
+
+    /// The line under the grid: the chosen emoji's name and the keys that use it.
+    private var foot: NSAttributedString {
+        let name = items.indices.contains(selected) ? items[selected].name : (items.isEmpty ? "No emoji for that name" : "")
+        return NSAttributedString(string: name + (items.isEmpty ? "" : "  ·  ↵ Copy  ·  ⌘↵ Paste"), attributes: [.font: theme?.font(-3, weight: .medium) ?? .systemFont(ofSize: 10), .foregroundColor: theme?.secondary ?? .secondaryLabelColor])
+    }
+    private var footOrigin: NSPoint { NSPoint(x: 6, y: CGFloat(Self.visibleRows) * Self.cell + 6) }
+    /// The footer's text and box in this view, for the contrast proof.
+    var debugFoot: (text: String, rect: NSRect) { let f = foot; return (f.string, NSRect(origin: footOrigin, size: f.size())) }
 }
 
 // MARK: tab strip

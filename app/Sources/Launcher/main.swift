@@ -659,6 +659,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The clipboard proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runClipboardProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--contrast-proof"), args.count > i + 1 {
+            // Secondary labels measured over a dark and a light backdrop in every mode, over a scratch data folder and a private clipboard.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The contrast proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid-dark", "daylight"]
+            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid-dark"])
         } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
             // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }

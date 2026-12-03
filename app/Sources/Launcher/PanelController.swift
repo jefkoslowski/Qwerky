@@ -134,6 +134,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var rowView = NSView()
     /// True while the panel is open only to show a theme change made in Settings; it closes with that window.
     private var previewing = false
+    /// Set by the contrast proof: the panel stays up when another app takes the keyboard, so a capture never finds it gone.
+    var staysOpen = false
     private var pendingTheme: Theme?
     /// True during the 120 ms fade-out: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
     private var hiding = false
@@ -455,7 +457,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The four most used apps, shown under the empty field. Nothing has been used yet: nothing is suggested.
     private func suggestions() -> [Hit] { mode != .search ? [] : Array(shape(core.search("", limit: 4 + items.hidden.count).filter { $0.score > 0 }).prefix(4)) }
 
-    func windowDidResignKey(_ notification: Notification) { if !previewing { hide() } }
+    func windowDidResignKey(_ notification: Notification) { if !previewing && !staysOpen { hide() } }
 
     /// A theme picked in Settings shows on the open panel, so its crossfade can be watched; the panel does not take focus from Settings.
     func preview(_ t: Theme, beside settings: NSRect?) {
@@ -969,6 +971,25 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return .infinity }
         return row.frame.maxX - highlight.frame.maxX
     }
+    /// Every visible text the panel draws in `t`'s secondary colour, with its box in window coordinates.
+    func debugSecondaryLabels(_ t: Theme) -> [(text: String, rect: NSRect)] {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        func same(_ c: NSColor?, _ want: NSColor) -> Bool {
+            guard let a = c?.usingColorSpace(.sRGB), let b = want.usingColorSpace(.sRGB) else { return false }
+            return abs(a.redComponent - b.redComponent) < 0.002 && abs(a.greenComponent - b.greenComponent) < 0.002 && abs(a.blueComponent - b.blueComponent) < 0.002 && abs(a.alphaComponent - b.alphaComponent) < 0.002
+        }
+        var out: [(text: String, rect: NSRect)] = []
+        func walk(_ v: NSView) {
+            guard !v.isHidden, v.alphaValue > 0 else { return }
+            if let f = v as? NSTextField, !f.stringValue.isEmpty, same(f.textColor, t.secondary) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
+            if let g = v as? EmojiGrid { let f = g.debugFoot; if !f.text.isEmpty { out.append((f.text, g.convert(f.rect, to: nil))) } }
+            v.subviews.forEach(walk)
+        }
+        if let c = panel.contentView { walk(c) }
+        return out
+    }
+    /// The selection highlight's box in window coordinates, while it shows.
+    var debugSelectionFrame: NSRect? { highlightShown && !highlight.isHidden ? highlight.convert(highlight.bounds, to: nil) : nil }
     /// True when glass shapes float inside the window with their own shadows' room and the window adds none; `glass` says whether this theme must use shapes.
     func debugShadowOnlyFromShapes(glass: Bool) -> Bool {
         let room = backdrop.frame.width - backdrop.glassFrame.width
