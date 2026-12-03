@@ -39,6 +39,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// True during the 120 ms fade-out: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
     private var hiding = false
     private let toast = Toast()
+    var debugToast: String { toast.debugState }
     /// False for snapshots, which capture a settled panel.
     var animates = true
     private var moves: Bool { animates && !Motion.reduced }
@@ -123,7 +124,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         backdrop.configure(t, shapes: true)
         // Moving the list between the panel and its glass shape drops its constraints, so they are made again.
         NSLayoutConstraint.deactivate(listConstraints)
-        listGlass?.removeFromSuperview()
+        Backdrop.release(listGlass)
         listGlass = nil
         listStack.removeFromSuperview()
         if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18) {
@@ -432,6 +433,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         update(query: query)
     }
 
+    /// Which panes show, the chosen action and the focused pane, for proof output.
+    var debugSummary: String { "panes=" + zip(["subject", "action", "target"], panes).filter { !$0.1.isHidden }.map { $0.0 }.joined(separator: "+") + " action=\(actions[actionIdx]) focus=\(focus) rows=\(debugRows.count) frame=\(panel.frame)" }
+    /// Delivers a key to the panel window through its own event dispatch, as the system would.
+    func debugKey(_ chars: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) { panel.sendEvent(e) }
+        }
+    }
+    var debugContentSize: CGSize { backdrop.content.frame.size }
     var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name } }
 
     func snapshot(to path: String) {
@@ -551,6 +561,7 @@ final class PaneView: NSView {
     private let body = NSView()
     /// The focus outline lives inside `body` so it draws above the glass shape, with the glass's own corner radius.
     private let outline = PassthroughView()
+    private var bodyPins: [NSLayoutConstraint] = []
     var active = false { didSet { outline.layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
 
     /// Enters from the left over about 200 ms while fading in.
@@ -612,8 +623,11 @@ final class PaneView: NSView {
     func apply(_ t: Theme) {
         theme = t
         layer?.cornerRadius = min(CGFloat(t.corner_radius), 12)
-        glass?.removeFromSuperview()
+        Backdrop.release(glass)
         glass = nil
+        NSLayoutConstraint.deactivate(bodyPins)
+        bodyPins = []
+        body.translatesAutoresizingMaskIntoConstraints = true
         body.removeFromSuperview()
         if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: min(CGFloat(t.corner_radius), 18)) {
             g.frame = bounds
@@ -623,8 +637,8 @@ final class PaneView: NSView {
             glass = g
             layer?.backgroundColor = nil
         } else {
-            body.frame = bounds
             addSubview(body, positioned: .below, relativeTo: nil)
+            bodyPins = Backdrop.pin(body, to: self)
             layer?.backgroundColor = t.pane.cgColor
         }
         captionLabel.font = t.font(-4, weight: .semibold)

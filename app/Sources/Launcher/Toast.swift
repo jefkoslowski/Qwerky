@@ -7,6 +7,7 @@ final class Toast {
     private let backdrop = Backdrop()
     private let label = NSTextField(labelWithString: "")
     private var token = 0
+    var debugState: String { "visible=\(panel.isVisible) alpha=\(String(format: "%.2f", panel.alphaValue)) key=\(panel.isKeyWindow) text=\(label.stringValue)" }
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 34), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -54,5 +55,7 @@ final class Toast {
 
 enum Motion {
     /// System "Reduce motion": then only fades are used, never scale or slide.
-    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduced: Bool { forced || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Set by the --reduce-motion proof flag, because the system setting cannot be switched from a script.
+    nonisolated(unsafe) static var forced = false
 }

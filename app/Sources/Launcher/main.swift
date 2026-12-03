@@ -89,11 +89,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1))
                 log("second pick Retro Phosphor")
                 try? await Task.sleep(for: .seconds(2))
+                // Another app comes to the front, as a click on it would do: the preview must end.
+                NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.activate()
+                try? await Task.sleep(for: .seconds(1.5))
+                log("another app activated (Settings never became key in this session, so this does not end the preview)")
+                // Stand-in for the focus loss a click on another app causes: the delegate call the window would make.
+                settings.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+                try? await Task.sleep(for: .seconds(1))
+                log("Settings lost focus")
+                settings.show()
+                try? await Task.sleep(for: .seconds(1))
+                log("Settings shown again")
                 settings.debugPick("quicksilver-classic")
                 settings.debugClose()
                 try? await Task.sleep(for: .seconds(1))
                 log("pick then Settings closed at once")
                 print("saved choice=\(themes.choice)")
+                exit(0)
+            }
+        } else if args.contains("--enter-proof") {
+            // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
+            Task { @MainActor in
+                let path = core.search("saf").first!.path
+                for _ in 0..<2 { core.learn("sfi", path: path) }
+                func front() -> String { NSWorkspace.shared.frontmostApplication?.localizedName ?? "?" }
+                print("before: frontmost=\(front())"); fflush(stdout)
+                panel.toggle(); try? await Task.sleep(for: .seconds(0.8))
+                for c in "sfi" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(60)) }
+                try? await Task.sleep(for: .seconds(0.5))
+                print("typed sfi: \(panel.debugRows)")
+                panel.debugKey("\r", code: 36)
+                for (i, t) in [0.3, 1.0, 1.8, 2.6, 4.0].enumerated() {
+                    try? await Task.sleep(for: .seconds(i == 0 ? t : t - [0.3, 1.0, 1.8, 2.6, 4.0][i - 1]))
+                    print(String(format: "Enter +%.1fs: ", t) + "panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) toast \(panel.debugToast) frontmost=\(front())"); fflush(stdout)
+                }
                 exit(0)
             }
         } else if args.contains("--toast-proof") {
@@ -142,6 +171,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1))
                 exit(0)
             }
+        } else if args.contains("--live-proof") {
+            // Drives the real panel with animations on through key events delivered to its window, printing the state after each step;
+            // a screen recording made alongside shows the motion. --reduce-motion forces the Reduce Motion path.
+            if args.contains("--reduce-motion") { Motion.forced = true }
+            Task { @MainActor in
+                let t0 = DispatchTime.now().uptimeNanoseconds
+                @MainActor func log(_ what: String) { print(String(format: "t=%.2f ", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9) + "\(what): visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) \(panel.debugSummary)"); fflush(stdout) }
+                @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(60)) } }
+                @MainActor func pause(_ s: Double = 1.0) async { try? await Task.sleep(for: .seconds(s)) }
+                print("reduced=\(Motion.reduced)")
+                await pause()
+                panel.toggle(); await pause(); log("opened")
+                await type("saf"); await pause(); log("typed saf")
+                panel.debugKey("\t", code: 48); await pause(0.6); log("Tab")
+                panel.debugKey("\u{F701}", code: 125); panel.debugKey("\u{F701}", code: 125); await pause(0.6); log("Down twice (Set alias)")
+                panel.debugKey("\t", code: 48); await pause(0.8); log("Tab (Target)")
+                panel.debugKey("\u{19}", code: 48, modifiers: .shift); panel.debugKey("\u{19}", code: 48, modifiers: .shift); await pause(0.6); log("Backtab twice")
+                for _ in 0..<3 { panel.debugKey("\u{7f}", code: 51); try? await Task.sleep(for: .milliseconds(60)) }
+                await pause(0.8); log("query cleared (Set alias was chosen)")
+                await type("saf"); await pause(0.8); log("typed saf again: Action returns as Open")
+                panel.debugKey("\u{1b}", code: 53); await pause(0.05); log("Esc, 50 ms into the fade")
+                panel.toggle(); await pause(0.6); log("shortcut during the fade-out reopens")
+                panel.debugKey("\u{1b}", code: 53); await pause(0.8); log("Esc")
+                exit(0)
+            }
         } else if args.contains("--motion-proof") {
             // Opens, types, clears and closes with real animations so a screen recording can show them; used by validation.
             Task { @MainActor in
@@ -164,6 +218,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.apply(r.theme)
                 panel.themeWarning = core.warningLine(theme: r.warning)
             }
+            // A theme applied at run time must leave the panel's content laid out; a switch between glass and solid once left it zero-sized.
+            panel.debugState(query: "saf")
+            let size = panel.debugContentSize
+            print("content size after applying the theme: \(size)")
+            if size.height < 100 { print("FAIL: panel content collapsed"); exit(1) }
             let shots: [(String, String, Int, Int, String)] = [("0-open", "", 0, 0, ""), ("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
             for (name, q, f, a, al) in shots {
                 panel.debugState(query: q, focus: f, action: a, alias: al)

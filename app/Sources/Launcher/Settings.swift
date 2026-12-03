@@ -25,7 +25,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { panel.endPreview() }
 
     var windowFrame: NSRect? { window?.frame }
-    var pickerScreenRect: NSRect? { window.map { $0.convertToScreen(themePicker.convert(themePicker.bounds, to: nil)) } }
     var isKey: Bool { window?.isKeyWindow ?? false }
     /// Picks a theme through the real picker control (select, then send its action), for --settings-live.
     func debugPick(_ id: String) {

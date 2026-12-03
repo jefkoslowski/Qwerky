@@ -24,6 +24,15 @@ final class Backdrop: NSView {
         return nil
     }
 
+    /// Lets go of a glass shape's content before the shape is dropped; otherwise the content stays tied to the dropped shape and never shows again.
+    static func release(_ glass: NSView?) {
+        if #available(macOS 26, *) {
+            (glass as? NSGlassEffectView)?.contentView = nil
+            (glass as? NSGlassEffectContainerView)?.contentView = nil
+        }
+        glass?.removeFromSuperview()
+    }
+
     /// Puts `body` inside a glass shape so its text and icons draw on the glass, not behind it.
     static func fill(_ glass: NSView, with body: NSView) {
         if #available(macOS 26, *), let g = glass as? NSGlassEffectView { g.contentView = body }
@@ -31,6 +40,16 @@ final class Backdrop: NSView {
 
     let content = NSView()
     private var backing: NSView?
+    private var pins: [NSLayoutConstraint] = []
+
+    /// Fills `host` with `inner` by constraints, which stay right when the host was never laid out; a frame copied from a view that has not been laid out is zero.
+    static func pin(_ inner: NSView, to host: NSView) -> [NSLayoutConstraint] {
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        let c = [inner.topAnchor.constraint(equalTo: host.topAnchor), inner.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+                 inner.leadingAnchor.constraint(equalTo: host.leadingAnchor), inner.trailingAnchor.constraint(equalTo: host.trailingAnchor)]
+        NSLayoutConstraint.activate(c)
+        return c
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -41,8 +60,11 @@ final class Backdrop: NSView {
 
     /// `shapes`: the panel draws no glass of its own because its panes and list are glass shapes (see `usesShapes`).
     func configure(_ t: Theme, shapes: Bool = false) {
-        backing?.removeFromSuperview()
+        Self.release(backing)
         content.removeFromSuperview()
+        NSLayoutConstraint.deactivate(pins)
+        pins = []
+        content.translatesAutoresizingMaskIntoConstraints = true
         let radius = CGFloat(t.corner_radius)
         wantsLayer = true
         layer?.cornerRadius = radius
@@ -80,6 +102,7 @@ final class Backdrop: NSView {
         view.autoresizingMask = [.width, .height]
         content.frame = view.bounds
         addSubview(view)
+        if content.superview === view { pins = Self.pin(content, to: view) }
         backing = view
     }
 
