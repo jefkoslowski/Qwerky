@@ -79,6 +79,10 @@ final class HotkeyCenter {
         return true
     }
 
+    func unregisterClipboard() {
+        if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
+    }
+
     /// Replaces the item shortcuts; answers, for each, whether it is now active (false: another app, or the main shortcut, holds it).
     func registerItems(_ list: [Hotkey]) -> [Bool] {
         install()

@@ -15,6 +15,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var refresher: IndexRefresher?
     var hotkeyOK = false
     var clipboardHotkeyOK = false
+    private var clipboardItem: NSMenuItem?
+
+    /// ⇧⌘V is held system-wide only while the clipboard history is on, so a person who never turns it on keeps it in their other apps.
+    /// The menu item shows it only while the registration holds, so the menu never promises a shortcut another app owns.
+    func syncClipboardHotkey() {
+        if prefs.clipboardOn {
+            clipboardHotkeyOK = hotkeys.registerClipboard(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey)))
+            if !clipboardHotkeyOK { Log.shared.error("⇧⌘V is taken by another app, so Clipboard History has no shortcut.") }
+        } else {
+            hotkeys.unregisterClipboard()
+            clipboardHotkeyOK = false
+        }
+        clipboardItem?.keyEquivalent = clipboardHotkeyOK ? "v" : ""
+        clipboardItem?.keyEquivalentModifierMask = clipboardHotkeyOK ? [.command, .shift] : []
+    }
     var clipboardAccess: ClipboardAccess { history.access }
     var readsIndex = false
     let args = CommandLine.arguments
@@ -87,14 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let clip = menu.addItem(withTitle: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
         clip.target = self
         hotkeys.setClipboardAction { [weak self] in MainActor.assumeIsolated { self?.showClipboard() } }
-        // ⇧⌘V is shown on the item only while this registration holds, so the menu never promises a shortcut another app owns.
-        clipboardHotkeyOK = hotkeys.registerClipboard(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey)))
-        if clipboardHotkeyOK {
-            clip.keyEquivalent = "v"
-            clip.keyEquivalentModifierMask = [.command, .shift]
-        } else {
-            Log.shared.error("⇧⌘V is taken by another app, so Clipboard History has no shortcut.")
-        }
+        clipboardItem = clip
+        syncClipboardHotkey()
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -696,6 +705,7 @@ extension AppDelegate: SettingsHost {
         if old.clipboardDays != next.clipboardDays { history.days = next.clipboardDays; history.prune() }
         if old.clipboardOn != next.clipboardOn {
             history.enabled = next.clipboardOn
+            syncClipboardHotkey()
             if next.clipboardOn { history.askAccess() }
         }
         if old.ignorePasswordManagers != next.ignorePasswordManagers { history.ignoreManagers = next.ignorePasswordManagers }
