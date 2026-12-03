@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
-        // --real-downloads-proof is the one proof that reads the real folders, and only runs on the captain's consent.
+        // --real-downloads-proof is the one proof that reads the real folders, and should run only with the consent of the person whose folders it reads, since it writes a file in their Downloads.
         let readsIndex = indexProof || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
         if readsIndex { indexRoots.forEach { refresher.request(root: $0) } }
         if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root], onPaths: { dirs, lost in refresher.request(root: root, changed: lost ? nil : dirs) }) } }
@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 @MainActor func pause(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
                 @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) } }
                 @MainActor func clear(_ n: Int) { for _ in 0..<n { panel.debugKey("\u{7f}", code: 51) } }
-                @MainActor func log(_ what: String, shot: String? = nil) { print("\(what): list=\(panel.debugList) \(panel.debugSummary)"); fflush(stdout); if let shot { panel.snapshot(to: "\(dir)/\(shot).png") } }
+                @MainActor func log(_ what: String, shot: String? = nil) { print("\(what): list=\(panel.debugList) \(panel.debugSummary)"); fflush(stdout); if let shot { panel.captureScreen(to: "\(dir)/\(shot).png") } }
                 await pause(2)
                 print("index: \(core.indexStatus)")
                 panel.toggle(); await pause()
@@ -153,6 +153,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 print(String(format: "new file searchable after %.2f s (found=%@)", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9, "\(found)"))
                 clear(0); await type("viagem"); await pause(); log("typed viagem", shot: "2-folder")
+                // → with the caret inside the typed text must move the caret, not enter the folder.
+                panel.debugSetCaret(3); let caretBefore = panel.debugCaret
+                let beforeRows = panel.debugList
+                panel.debugKey("\u{F703}", code: 124); await pause()
+                print("Right with the caret inside 'viagem' (caret \(caretBefore) of 6, then \(panel.debugCaret)): list unchanged=\(panel.debugList == beforeRows) list=\(panel.debugList)")
+                panel.debugSetCaret(6)
                 panel.debugKey("\u{F703}", code: 124); print("Right, read before the folder answers: \(panel.debugList)"); await pause(); log("Right: browse", shot: "3-browse")
                 await type("foto"); await pause(); log("typed foto inside the folder")
                 clear(4); await pause()
@@ -169,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.debugTypeAsync(""); await type("qzx"); await pause()
                 panel.debugKey("\r", code: 36); await pause(); log("Enter on Create alias", shot: "6-alias")
                 await type("foto.p"); await pause(); panel.debugKey("\r", code: 36); await pause(0.5)
+                print("notice after Enter on the chosen result: \(panel.debugToast)")
                 print("alias qzx now finds: \(core.searchAll("qzx").map { $0.name })")
                 try? FileManager.default.removeItem(atPath: core.indexRoots[0] + "/novo-arquivo.txt")
                 exit(0)
@@ -247,9 +254,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
                 settings.snapshot(to: "\(dir)/settings-index.png")
-                print("windowNumber=\(settings.windowNumber)"); fflush(stdout)
+                print("windowNumber=\(settings.windowNumber)")
+                print("rebuild button title: \(settings.debugRebuildTitle)"); fflush(stdout)
                 try? await Task.sleep(for: .seconds(4))
+                settings.refreshIndex()
                 print("status: \(core.indexStatus)")
+                print("Settings folder lines:\n\(settings.debugIndexInfo)")
                 exit(0)
             }
         } else if args.contains("--enter-proof") {

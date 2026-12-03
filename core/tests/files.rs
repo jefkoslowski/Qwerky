@@ -1,4 +1,4 @@
-// Intent: LAUN-25 - the captain searched "foto.png" in ~/Downloads and found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
+// Intent: LAUN-25 - a search for foto.png in ~/Downloads found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
 // folders can be browsed, a refused folder is reported, and learning applies to files.
 use launcher_core::files::{children, narrow, rescan_dir, rescan_dirs, scan_root as scan, Access};
 use launcher_core::{AppItem, Engine};

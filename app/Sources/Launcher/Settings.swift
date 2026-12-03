@@ -14,6 +14,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private let status = NSTextField(labelWithString: "")
     private let indexInfo = NSTextField(wrappingLabelWithString: "")
     private let rebuildIndex: () -> Void
+    private let rebuildButton = NSButton(title: "Rebuild index", target: nil, action: nil)
 
     init(core: Core, themes: ThemeStore, panel: PanelController, hotkeyOK: Bool, rebuildIndex: @escaping () -> Void) {
         self.rebuildIndex = rebuildIndex
@@ -35,6 +36,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
         themePicker.selectItem(at: i)
         themePicker.sendAction(themePicker.action, to: themePicker.target)
     }
+    var debugIndexInfo: String { indexInfo.stringValue }
+    var debugRebuildTitle: String { rebuildButton.title }
     var windowNumber: Int { window?.windowNumber ?? 0 }
     func snapshot(to path: String) {
         guard let v = window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
@@ -78,8 +81,9 @@ final class SettingsController: NSObject, NSWindowDelegate {
         indexInfo.preferredMaxLayoutWidth = 380
         indexInfo.textColor = .secondaryLabelColor
         let access = NSButton(title: "Open System Settings…", target: self, action: #selector(openFiles))
-        let rebuild = NSButton(title: "Rebuild index", target: self, action: #selector(rebuild))
-        let indexRow = NSStackView(views: [access, rebuild])
+        rebuildButton.target = self
+        rebuildButton.action = #selector(rebuild)
+        let indexRow = NSStackView(views: [access, rebuildButton])
         indexRow.spacing = 8
         let stack = NSStackView(views: [hint, open, loginBox, themeRow, indexInfo, indexRow, forget, status])
         stack.orientation = .vertical
