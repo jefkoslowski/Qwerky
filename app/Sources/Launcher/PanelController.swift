@@ -259,10 +259,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         NSAnimationContext.runAnimationGroup({ c in c.duration = 0.1; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                // A newer swap or a hide that came meanwhile wins.
-                guard let self, token == self.swapToken, hideAt == self.hideToken, self.isVisible else { return }
+                // Only a newer swap drops this one: a hide or show that came meanwhile must not leave the panel on the old theme, and it alone decides the panel's alpha.
+                guard let self, token == self.swapToken else { return }
                 self.applyNow(t); done()
-                NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 }
+                if hideAt == self.hideToken && self.isVisible { NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 } }
             }
         })
     }

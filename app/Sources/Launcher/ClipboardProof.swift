@@ -235,6 +235,15 @@ extension AppDelegate {
             panel.animates = false
             await pause(0.3)
             check("and swapping back keeps it there too", abs(panel.debugGlassTop - glassTop) < 0.5, "\(glassTop) → \(panel.debugGlassTop)")
+            panel.animates = true
+            panel.apply(themes.load("retro-phosphor").theme)
+            panel.hide()
+            await pause(0.6)
+            check("a hide that comes during a swap's fade-out still leaves the panel on the new theme and its margin", panel.debugShadowOnlyFromShapes(glass: false))
+            panel.animates = false
+            panel.apply(themes.load(themes.choice).theme)
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            panel.debugKey("\u{F701}", code: 125); await pause(0.3)
             let wide = NSImage(size: NSSize(width: 1600, height: 400), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
             let widePNG = wide.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }!
             let wideFile = dir + "/wide.png"
