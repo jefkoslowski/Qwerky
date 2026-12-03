@@ -242,6 +242,15 @@ extension AppDelegate {
             check("a hide that comes during a swap's fade-out still leaves the panel on the new theme and its margin", panel.debugShadowOnlyFromShapes(glass: false))
             panel.animates = false
             panel.apply(themes.load(themes.choice).theme)
+            await fresh()
+            panel.animates = true
+            panel.apply(themes.load("retro-phosphor").theme)
+            await pause(0.04)
+            panel.show()
+            await pause(0.8)
+            check("a show that comes during a swap's fade-out leaves the panel on the new theme, and fully drawn", panel.debugShadowOnlyFromShapes(glass: false) && panel.debugAlpha > 0.99, "alpha \(panel.debugAlpha)")
+            panel.animates = false
+            panel.apply(themes.load(themes.choice).theme)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             panel.debugKey("\u{F701}", code: 125); await pause(0.3)
             let wide = NSImage(size: NSSize(width: 1600, height: 400), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }

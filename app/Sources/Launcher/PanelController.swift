@@ -251,7 +251,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. A swap that changes the window's margin cannot crossfade, since the old theme's picture would sit off its place by the window's growth; the panel fades out, takes the new theme and size at once while it is out, and fades in. `done` runs once the theme is applied.
     func apply(_ t: Theme, done: @escaping @MainActor () -> Void = {}) {
         swapToken += 1
-        let token = swapToken, hideAt = hideToken
+        let token = swapToken
         guard isVisible && animates && Backdrop.margin(for: t) != backdrop.margin else {
             // A fade-out left unfinished by an earlier swap would leave the panel clear.
             if panel.alphaValue < 1 && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.08; panel.animator().alphaValue = 1 } }
@@ -259,10 +259,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         NSAnimationContext.runAnimationGroup({ c in c.duration = 0.1; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                // Only a newer swap drops this one: a hide or show that came meanwhile must not leave the panel on the old theme, and it alone decides the panel's alpha.
+                // Only a newer swap drops this one, so a hide or show that came meanwhile never leaves the old theme. The fade-out still running would end at 0, so the panel fades back in unless it is being hidden.
                 guard let self, token == self.swapToken else { return }
                 self.applyNow(t); done()
-                if hideAt == self.hideToken && self.isVisible { NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 } }
+                if self.isVisible && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 } }
             }
         })
     }
@@ -987,6 +987,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
+    /// The panel's alpha as the window has it now.
+    var debugAlpha: CGFloat { panel.alphaValue }
     var debugWindowNumber: Int { panel.windowNumber }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
