@@ -476,7 +476,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// "Opened Safari · “sfi” learned (3 uses)"; the learned part appears only when something was typed.
-    private func notify(_ text: String, typed: String, path: String) {
+    func notify(_ text: String, typed: String, path: String) {
         var line = text
         if !typed.isEmpty {
             let n = core.uses(typed, path: path)

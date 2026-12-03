@@ -73,6 +73,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.hide()
                 exit(0)
             }
+        } else if args.contains("--settings-live") {
+            // Opens the real Settings window, picks themes through its picker, and logs what the panel does.
+            Task { @MainActor in
+                @MainActor func log(_ what: String) { print("\(what): panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name) panel=\(panel.panel.frame) settingsKey=\(settings.isKey) settings=\(settings.windowFrame!)"); fflush(stdout) }
+                settings.show()
+                try? await Task.sleep(for: .seconds(1))
+                log("settings open")
+                settings.debugPick("daylight")
+                try? await Task.sleep(for: .seconds(1))
+                log("picked Daylight")
+                print("overlap=\(panel.panel.frame.intersects(settings.windowFrame!))"); fflush(stdout)
+                try? await Task.sleep(for: .seconds(3))
+                settings.debugPick("retro-phosphor")
+                try? await Task.sleep(for: .seconds(1))
+                log("second pick Retro Phosphor")
+                try? await Task.sleep(for: .seconds(2))
+                settings.debugPick("quicksilver-classic")
+                settings.debugClose()
+                try? await Task.sleep(for: .seconds(1))
+                log("pick then Settings closed at once")
+                print("saved choice=\(themes.choice)")
+                exit(0)
+            }
+        } else if args.contains("--toast-proof") {
+            // The notice after Enter, on a scratch data folder: learns "sfi" for Safari three times and shows it without opening anything.
+            Task { @MainActor in
+                let path = core.search("saf").first!.path
+                for _ in 0..<3 { core.learn("sfi", path: path) }
+                panel.show()
+                panel.hide()
+                panel.notify("Opened Safari", typed: "sfi", path: path)
+                try? await Task.sleep(for: .seconds(0.8))
+                print("toast shown, frontmost app: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+                fflush(stdout)
+                try? await Task.sleep(for: .seconds(3))
+                exit(0)
+            }
         } else if args.contains("--preview-proof") {
             // A theme picked in Settings shows on the open panel without taking focus, and the panel closes with Settings.
             Task { @MainActor in
