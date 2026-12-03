@@ -107,6 +107,7 @@ extension AppDelegate {
                         let path = "\(dir)/\(id)-\(b.name)-\(s.name).png"
                         let keyBefore = panel.panel.isKeyWindow
                         let othersBefore = otherLaunchers()
+                        let coverBefore = coveringWindows(panel.panel.frame)
                         let captured = captureRegion(panel.panel.frame, to: path)
                         // The panel is measured as a person sees it while typing in it; another app taking the keyboard spoils the capture,
                         // and another Launcher opens its panel at the same place on the screen.
@@ -114,6 +115,13 @@ extension AppDelegate {
                         guard others.isEmpty else {
                             failed += 1
                             print("FAIL \(id) \(b.name) \(s.name): another Launcher (process \(Set(others).sorted())) was running and can draw its panel over this one"); fflush(stdout)
+                            continue
+                        }
+                        // A system alert or another app's window above the panel would be measured in its place.
+                        let cover = Set(coverBefore + coveringWindows(panel.panel.frame))
+                        guard cover.isEmpty else {
+                            failed += 1
+                            print("FAIL \(id) \(b.name) \(s.name): a window of \(cover.sorted().joined(separator: ", ")) covers the panel"); fflush(stdout)
                             continue
                         }
                         guard keyBefore && panel.panel.isKeyWindow else {
@@ -158,6 +166,20 @@ extension AppDelegate {
         let me = ProcessInfo.processInfo.processIdentifier
         let name = Bundle.main.executableURL?.lastPathComponent ?? "Launcher"
         return NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != me && $0.executableURL?.lastPathComponent == name }.map(\.processIdentifier)
+    }
+
+    /// The apps whose on-screen windows lie above the panel and over `frame` (screen points).
+    private func coveringWindows(_ frame: NSRect) -> [String] {
+        guard let top = NSScreen.screens.first?.frame.maxY,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(panel.panel.windowNumber)) as? [[String: Any]] else { return [] }
+        let me = ProcessInfo.processInfo.processIdentifier
+        // Window bounds count from the top left of the main display, like `screencapture -R`.
+        let r = CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+        return list.compactMap { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != me, (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let wr = CGRect(dictionaryRepresentation: b), wr.intersects(r) else { return nil }
+            return w[kCGWindowOwnerName as String] as? String ?? "another app"
+        }
     }
 
     /// Captures `frame` (screen points) as the screen shows it, every window behind included, at the display's own resolution.
