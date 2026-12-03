@@ -29,6 +29,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let highlight = NSView()
     private var highlightShown = false
     private var hideToken = 0
+    /// The list's own glass shape (nil unless the theme uses shapes); hidden while the list is empty.
+    private var listGlass: NSView?
+    private var listConstraints: [NSLayoutConstraint] = []
+    private var rowView = NSView()
+    /// True while the panel is open only to show a theme change made in Settings; it closes with that window.
+    private var previewing = false
     /// True during the 120 ms fade-out: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
     private var hiding = false
     private let toast = Toast()
@@ -77,6 +83,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         aliasField.placeholderString = "alias"
 
         let row = NSStackView(views: panes)
+        rowView = row
         row.spacing = Self.gap
         row.translatesAutoresizingMaskIntoConstraints = false
         listStack.orientation = .vertical
@@ -85,6 +92,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listStack.translatesAutoresizingMaskIntoConstraints = false
         fx.addSubview(row)
         fx.addSubview(listStack)
+        listConstraints = [
+            listStack.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12),
+            listStack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 20),
+            listStack.trailingAnchor.constraint(equalTo: fx.trailingAnchor, constant: -20),
+        ]
         for p in panes { p.widthAnchor.constraint(equalToConstant: Self.paneW).isActive = true }
         panes[0].setField(field)
         panes[2].setField(aliasField)
@@ -93,10 +105,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: fx.topAnchor, constant: 18),
             row.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
-            listStack.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12),
-            listStack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 20),
-            listStack.trailingAnchor.constraint(equalTo: fx.trailingAnchor, constant: -20),
-        ])
+        ] + listConstraints)
         apply(theme)
     }
 
@@ -110,7 +119,32 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             fade.duration = 0.2
             backdrop.layer?.add(fade, forKey: "theme")
         }
-        backdrop.configure(t)
+        backdrop.configure(t, shapes: true)
+        // Moving the list between the panel and its glass shape drops its constraints, so they are made again.
+        NSLayoutConstraint.deactivate(listConstraints)
+        listGlass?.removeFromSuperview()
+        listGlass = nil
+        listStack.removeFromSuperview()
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18) {
+            g.translatesAutoresizingMaskIntoConstraints = false
+            backdrop.content.addSubview(g)
+            let body = NSView()
+            Backdrop.fill(g, with: body)
+            body.addSubview(listStack)
+            NSLayoutConstraint.activate([
+                g.topAnchor.constraint(equalTo: rowView.bottomAnchor, constant: 6),
+                g.leadingAnchor.constraint(equalTo: backdrop.content.leadingAnchor, constant: 12),
+                g.trailingAnchor.constraint(equalTo: backdrop.content.trailingAnchor, constant: -12),
+                g.bottomAnchor.constraint(equalTo: listStack.bottomAnchor, constant: 6),
+                listStack.topAnchor.constraint(equalTo: body.topAnchor, constant: 6),
+                listStack.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 8),
+                listStack.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -8),
+            ])
+            listGlass = g
+        } else {
+            backdrop.content.addSubview(listStack)
+            NSLayoutConstraint.activate(listConstraints)
+        }
         highlight.layer?.backgroundColor = t.accent.withAlphaComponent(0.55).cgColor
         highlight.layer?.cornerRadius = min(CGFloat(t.corner_radius), 7)
         for f in [field, aliasField] {
@@ -127,7 +161,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func toggle() { isVisible && !hiding ? hide() : show() }
 
-    func show() {
+    func show(takeKey: Bool = true) {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         generation += 1
@@ -148,8 +182,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78))
         }
         if !wasVisible && animates { panel.alphaValue = 0 }
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(field)
+        if takeKey {
+            previewing = false
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(field)
+        } else {
+            panel.orderFrontRegardless()
+        }
         if fading {
             // A direct alphaValue set would not stop the running fade-out; an animator group replaces it.
             NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.08; panel.animator().alphaValue = 1 }
@@ -188,7 +227,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The four most used apps, shown under the empty field. Nothing has been used yet: nothing is suggested.
     private func suggestions() -> [Hit] { core.search("", limit: 4).filter { $0.score > 0 } }
 
-    func windowDidResignKey(_ notification: Notification) { hide() }
+    func windowDidResignKey(_ notification: Notification) { if !previewing { hide() } }
+
+    /// A theme picked in Settings shows on the open panel, so its crossfade can be watched; the panel does not take focus from Settings.
+    func preview(_ t: Theme) {
+        if panel.isVisible && !hiding { apply(t); return }
+        previewing = true
+        show(takeKey: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (animates ? 0.25 : 0)) { [weak self] in
+            MainActor.assumeIsolated { if self?.previewing == true { self?.apply(t) } }
+        }
+    }
+
+    /// Settings closed or lost focus: the preview panel goes away.
+    func endPreview() {
+        guard previewing else { return }
+        previewing = false
+        hide()
+    }
 
     /// Re-runs the current query, for example after the app list changed.
     func reload() { if isVisible { update(query: field.stringValue) } }
@@ -290,6 +346,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 add(RowView(theme: theme, icon: icon(h.path), title: h.name, badge: badge), selected: i == sel)
             }
         }
+        listGlass?.isHidden = listStack.arrangedSubviews.isEmpty
         listStack.layoutSubtreeIfNeeded()
         moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
 
@@ -457,6 +514,9 @@ final class PaneView: NSView {
     private var field: NSTextField?
 
     private var theme: Theme?
+    private var glass: NSView?
+    /// Everything the pane draws; it moves into the pane's glass shape when there is one.
+    private let body = NSView()
     var active = false { didSet { layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
 
     /// Enters from the left over about 200 ms while fading in.
@@ -481,28 +541,31 @@ final class PaneView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.borderWidth = 1.5
+        body.frame = bounds
+        body.autoresizingMask = [.width, .height]
+        addSubview(body)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
         iconView.imageScaling = .scaleProportionallyUpOrDown
         for v in [captionLabel, fieldHolder, iconView, nameLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
+            body.addSubview(v)
         }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 150),
-            captionLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            captionLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            captionLabel.topAnchor.constraint(equalTo: body.topAnchor, constant: 8),
+            captionLabel.centerXAnchor.constraint(equalTo: body.centerXAnchor),
             fieldHolder.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: 4),
-            fieldHolder.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            fieldHolder.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            fieldHolder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 6),
+            fieldHolder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -6),
             fieldHolder.heightAnchor.constraint(equalToConstant: 22),
             iconView.topAnchor.constraint(equalTo: fieldHolder.bottomAnchor, constant: 6),
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerXAnchor.constraint(equalTo: body.centerXAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 64),
             iconView.heightAnchor.constraint(equalToConstant: 64),
             nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 6),
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            nameLabel.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 6),
+            nameLabel.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -6),
         ])
     }
 
@@ -511,7 +574,21 @@ final class PaneView: NSView {
     func apply(_ t: Theme) {
         theme = t
         layer?.cornerRadius = min(CGFloat(t.corner_radius), 12)
-        layer?.backgroundColor = t.pane.cgColor
+        glass?.removeFromSuperview()
+        glass = nil
+        body.removeFromSuperview()
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: min(CGFloat(t.corner_radius), 18)) {
+            g.frame = bounds
+            g.autoresizingMask = [.width, .height]
+            addSubview(g)
+            Backdrop.fill(g, with: body)
+            glass = g
+            layer?.backgroundColor = nil
+        } else {
+            body.frame = bounds
+            addSubview(body, positioned: .below, relativeTo: nil)
+            layer?.backgroundColor = t.pane.cgColor
+        }
         captionLabel.font = t.font(-4, weight: .semibold)
         captionLabel.textColor = t.secondary
         nameLabel.font = t.font(-1, weight: .medium)

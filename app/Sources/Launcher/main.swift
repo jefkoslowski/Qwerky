@@ -73,6 +73,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.hide()
                 exit(0)
             }
+        } else if args.contains("--preview-proof") {
+            // A theme picked in Settings shows on the open panel without taking focus, and the panel closes with Settings.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                settings.show()
+                try? await Task.sleep(for: .seconds(1))
+                panel.preview(themes.load("daylight").theme)
+                try? await Task.sleep(for: .seconds(1))
+                print("after pick: panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name)")
+                panel.panel.orderOut(nil)
+                panel.preview(themes.load("retro-phosphor").theme)
+                try? await Task.sleep(for: .seconds(1))
+                panel.endPreview()
+                try? await Task.sleep(for: .seconds(1))
+                print("after Settings closes: panel visible=\(panel.isVisible)")
+                exit(0)
+            }
         } else if args.contains("--motion-proof") {
             // Opens, types, clears and closes with real animations so a screen recording can show them; used by validation.
             Task { @MainActor in

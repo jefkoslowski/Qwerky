@@ -2,7 +2,7 @@ import AppKit
 import ServiceManagement
 
 @MainActor
-final class SettingsController {
+final class SettingsController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let core: Core
     private let themes: ThemeStore
@@ -18,7 +18,11 @@ final class SettingsController {
         self.themes = themes
         self.panel = panel
         self.hotkeyOK = hotkeyOK
+        super.init()
     }
+
+    func windowDidResignKey(_ notification: Notification) { panel.endPreview() }
+    func windowWillClose(_ notification: Notification) { panel.endPreview() }
 
     func show() {
         if window == nil { build() }
@@ -51,6 +55,7 @@ final class SettingsController {
         w.title = "Launcher Settings"
         w.contentView = stack
         w.isReleasedWhenClosed = false
+        w.delegate = self
         w.center()
         window = w
         if !hotkeyOK { status.stringValue = "⌘ Space is taken by another app." }
@@ -69,7 +74,7 @@ final class SettingsController {
         let id = themeIDs[themePicker.indexOfSelectedItem]
         let r = themes.load(id)
         themes.setChoice(id)
-        panel.apply(r.theme)
+        panel.preview(r.theme)
         panel.themeWarning = core.warningLine(theme: r.warning)
         status.stringValue = r.warning ?? ""
     }

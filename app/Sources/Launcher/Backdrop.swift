@@ -11,6 +11,24 @@ final class Backdrop: NSView {
         return false
     }()
 
+    /// The panel with Liquid Glass: each pane and the list are their own glass shapes over a clear panel, merged by one container.
+    static func usesShapes(_ t: Theme) -> Bool { t.material == "glass" && glassAvailable }
+
+    /// A glass shape for a pane or the list; nil before macOS 26.
+    static func glassShape(radius: CGFloat) -> NSView? {
+        if #available(macOS 26, *) {
+            let g = NSGlassEffectView()
+            g.cornerRadius = radius
+            return g
+        }
+        return nil
+    }
+
+    /// Puts `body` inside a glass shape so its text and icons draw on the glass, not behind it.
+    static func fill(_ glass: NSView, with body: NSView) {
+        if #available(macOS 26, *), let g = glass as? NSGlassEffectView { g.contentView = body }
+    }
+
     let content = NSView()
     private var backing: NSView?
 
@@ -21,7 +39,8 @@ final class Backdrop: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ t: Theme) {
+    /// `shapes`: the panel draws no glass of its own because its panes and list are glass shapes (see `usesShapes`).
+    func configure(_ t: Theme, shapes: Bool = false) {
         backing?.removeFromSuperview()
         content.removeFromSuperview()
         let radius = CGFloat(t.corner_radius)
@@ -30,7 +49,13 @@ final class Backdrop: NSView {
         layer?.masksToBounds = true
         layer?.backgroundColor = nil
         let view: NSView
-        if t.material == "glass" {
+        if shapes, Self.usesShapes(t), #available(macOS 26, *) {
+            layer?.masksToBounds = false
+            let c = NSGlassEffectContainerView()
+            c.spacing = 8
+            c.contentView = content
+            view = c
+        } else if t.material == "glass" {
             if #available(macOS 26, *), Self.glassAvailable {
                 let g = NSGlassEffectView()
                 g.cornerRadius = radius
