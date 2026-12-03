@@ -199,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await wait("relatorio.txt moved into a subfolder is found at its new path") { core.searchAll("relatorio").first?.path == dl + "/Sub/relatorio.txt" }
                 print(String(format: "burst running=%@ for %.1f s of wall time; app CPU time during it: %.2f s", "\(burst.isRunning)", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9, cpu() - cpu0))
                 while burst.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
-                for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(500)); print("  names now: \(core.indexStatus.first { $0.path == docs }?.files ?? 0)") }
+                try? await Task.sleep(for: .seconds(1.5))
                 print("Documents-like names after the burst: \(core.indexStatus.first { $0.path == docs }?.files ?? 0) (expected build + 4000 folders d + 4000 x + 4000 out.o = 12001)")
                 exit(0)
             }
