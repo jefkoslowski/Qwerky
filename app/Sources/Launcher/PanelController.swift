@@ -954,7 +954,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return glass ? (backdrop.margin == Backdrop.glassMargin && !panel.hasShadow && abs(room - 2 * Backdrop.glassMargin) < 0.5)
                      : (backdrop.margin == 0 && panel.hasShadow && abs(room) < 0.5)
     }
-    var debugDrawnTop: CGFloat { drawnFrame.maxY }
+    /// Top edge of the glass as it is on screen, from the window and the glass view, not from this controller's bookkeeping.
+    var debugGlassTop: CGFloat { panel.frame.minY + backdrop.glassFrame.maxY }
     /// Whether the first clipboard row's title is cut: drawn narrower than its text.
     var debugFirstTitleCut: Bool {
         panel.contentView?.layoutSubtreeIfNeeded()
