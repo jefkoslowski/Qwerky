@@ -290,7 +290,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if opening { Metrics.shared.record(.show, since: t0) }
     }
 
-    func show(takeKey: Bool = true, beside: NSRect? = nil) {
+    /// `mode` opens the panel in that mode instead of the default one, so the first layout is the right one.
+    func show(takeKey: Bool = true, beside: NSRect? = nil, mode openMode: Mode? = nil) {
         applyPending()
         let mouse = NSEvent.mouseLocation
         let screen = beside.flatMap { r in NSScreen.screens.first { $0.frame.intersects(r) } }
@@ -301,7 +302,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let fading = hiding
         hiding = false
         field.stringValue = ""
-        mode = defaultMode
+        mode = openMode ?? defaultMode
         modeBar.select(mode)
         field.placeholderString = mode.placeholder
         leaderPath = []
@@ -912,9 +913,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// Clipboard mode: what was copied, pinned first, narrowed to the entries holding every word typed; the row `keeping` stays chosen.
     private func loadClipboard(query: String, keeping: String? = nil) {
-        let words = query.lowercased().split(separator: " ").map(String.init)
+        let words = query.split(separator: " ").map(String.init)
         let now = Date()
-        let list = (history?.listed ?? []).filter { e in words.allSatisfy { e.text.lowercased().contains($0) } }
+        // Entries past the retention may have aged out while nothing was copied.
+        history?.prune()
+        let list = (history?.listed ?? []).filter { e in words.allSatisfy { e.text.range(of: $0, options: .caseInsensitive) != nil } }
         coreHits = list.map { e in
             let parts = (e.pinned ? ["Pinned"] : []) + [e.app].compactMap { $0 } + [ClipboardHistory.age(e.date, now: now)]
             return Hit(name: ClipboardHistory.preview(e.text), path: e.text, score: 0, reason: "clip", subtitle: parts.joined(separator: " · "), copy: e.text)
@@ -926,10 +929,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Opens the panel on the clipboard history, as the menu bar item and ⇧⌘V do.
-    func showClipboard() {
-        show()
-        setMode(.clipboard)
-    }
+    func showClipboard() { show(mode: .clipboard) }
 
     private func pinClipboard() {
         guard results.indices.contains(sel), let h = history else { return }
@@ -941,7 +941,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func deleteClipboard() {
         guard results.indices.contains(sel), let h = history else { return }
         h.delete(results[sel].path)
+        // The next entry takes the place, so a second ⌘⌫ deletes the one after, not the top one.
+        let at = sel
         update(query: field.stringValue)
+        sel = max(0, min(at, results.count - 1))
+        refresh()
     }
 
     private func runClipboard() {

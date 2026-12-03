@@ -10,6 +10,8 @@ protocol SettingsHost: AnyObject {
     /// Moves the global shortcut; false when another app holds the combination (the old one stays).
     func setHotkey(_ key: Hotkey) -> Bool
     var hotkeyOK: Bool { get }
+    /// False when another app holds ⇧⌘V, which opens the clipboard history from anywhere.
+    var clipboardHotkeyOK: Bool { get }
     /// Saves pins, hidden items and per-item shortcuts; false when a shortcut cannot be registered (the old ones stay).
     func setItems(_ items: ItemPrefs) -> Bool
     func rebuildIndex()

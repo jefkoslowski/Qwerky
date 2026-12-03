@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var indexWatchers: [String: AppWatcher] = [:]
     var refresher: IndexRefresher?
     var hotkeyOK = false
+    var clipboardHotkeyOK = false
     var readsIndex = false
     let args = CommandLine.arguments
     let dataDir: String
@@ -85,7 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clip.target = self
         hotkeys.setClipboardAction { [weak self] in MainActor.assumeIsolated { self?.showClipboard() } }
         // ⇧⌘V is shown on the item only while this registration holds, so the menu never promises a shortcut another app owns.
-        if hotkeys.registerClipboard(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))) {
+        clipboardHotkeyOK = hotkeys.registerClipboard(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey)))
+        if clipboardHotkeyOK {
             clip.keyEquivalent = "v"
             clip.keyEquivalentModifierMask = [.command, .shift]
         } else {
@@ -633,6 +635,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.show()
         }
     }
+
+    /// A copy, pin or delete queued just before Quit is still written.
+    func applicationWillTerminate(_ notification: Notification) { history.flush() }
 
     @objc func showPanel() { panel.show() }
     @objc func showClipboard() { panel.showClipboard() }

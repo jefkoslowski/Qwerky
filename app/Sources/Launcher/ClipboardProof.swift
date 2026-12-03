@@ -164,15 +164,31 @@ extension AppDelegate {
             check("the deleted entry is gone from the file too", !((try? String(contentsOfFile: dataFile, encoding: .utf8)) ?? "").contains("\"beta\""))
             check("the other entries are still in the file", ((try? String(contentsOfFile: dataFile, encoding: .utf8)) ?? "").contains("\"epsilon\""))
 
+            // delete keeps the place
+            await copy("p1"); await copy("p2"); await copy("p3")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            await key("\u{F701}", 125)
+            let second = panel.debugSelected
+            await key("\u{7f}", 51, .command)
+            check("after ⌘⌫ the next entry takes the place of the deleted one (\(second) → \(panel.debugSelected))", panel.debugSelected == texts(history)[1] && !texts(history).contains(second), "\(panel.debugSelected) \(texts(history))")
+            history.delete("p1"); history.delete("p3")
+
             // settings-privacy
             settings.show(.privacy); await pause(0.8)
             let text = settings.debugPageText
             check("Settings > Privacy shows retention and Ignore password managers", text.contains("Keep history for") && text.contains("Ignore password managers"), text)
+            check("Privacy says it reads copied text, and what the filter recognizes", text.contains("and the text you copy") && text.contains("only when it marks its copies as secret"), text)
+            settings.show(.shortcuts); await pause(0.6)
+            check("Settings > Shortcuts lists ⇧⌘V from anywhere", settings.debugPageText.contains("Clipboard history, from anywhere"), settings.debugPageText)
+            settings.show(.privacy); await pause(0.6)
             settings.debugUse(row: "Keep history for", segment: 2); await pause(0.3)
             check("choosing 30 days changes the setting, the history and config.toml", prefs.clipboardDays == 30 && history.days == 30 && ((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("clipboard_days = 30"))
             settings.debugUse(row: "Ignore password managers"); await pause(0.3)
             check("turning Ignore password managers off reaches the history", !prefs.ignorePasswordManagers && !history.ignoreManagers)
             settings.captureScreen(to: "\(dir)/3-settings-privacy.png")
+            settings.debugClick("Delete all data…"); await pause(0.5)
+            settings.debugClick("Cancel"); await pause(0.5)
+            check("cancelling Delete all data keeps the history and the settings", !history.entries.isEmpty && prefs.clipboardDays == 30)
             settings.debugClick("Delete all data…"); await pause(0.5)
             settings.debugClick("Delete all data"); await pause(0.8)
             history.flush()
@@ -182,6 +198,16 @@ extension AppDelegate {
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("an empty history says so", rows() == ["Nothing copied yet. What you copy appears here."], "\(rows())")
             shot("4-clipboard-empty")
+            history.add("quit-test", app: nil)
+            applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            check("quitting writes what was queued", ((try? String(contentsOfFile: dataFile, encoding: .utf8)) ?? "").contains("quit-test"))
+            history.add("stale", app: nil)
+            history.days = 1
+            history.now = { Date().addingTimeInterval(3 * 86_400) }
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            check("with nothing copied since, entries older than the retention are gone when the list opens", rows() == ["Nothing copied yet. What you copy appears here."] && history.entries.isEmpty, "\(rows()) \(history.entries.count)")
+            history.now = { Date() }
+            history.days = 7
 
             // menu-hotkey
             panel.hide(); await pause(0.4)

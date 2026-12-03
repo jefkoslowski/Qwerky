@@ -107,6 +107,7 @@ extension SettingsController {
         var out: [NSView] = [group(rows)]
         out.append(header("Modes"))
         out.append(group(Mode.allCases.map { m in row(m.title + " mode", control: keycaps(["⌘", m.digit])) }
+            + [row("Clipboard history, from anywhere", host.clipboardHotkeyOK ? nil : "Another app holds ⇧⌘V, so Launcher cannot use it.", control: keycaps(["⇧", "⌘", "V"]))]
             + [row("Leader keys", "One key, then another. They are set in leader.txt in the data folder.", control: button("Open leader.txt") { [unowned self] in openLeaderFile() })]))
         let items = host.prefs.items
         func edit(_ mutate: @escaping (inout ItemPrefs) -> Void) { var n = host.prefs.items; mutate(&n); _ = host.setItems(n); panel.reload(); rebuildPage() }
@@ -477,12 +478,12 @@ extension SettingsController {
         let settings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
         return [
             group([
-                row("Everything stays on this Mac", "Launcher reads only the names of files and folders under the folders you chose, never their contents. It uses no network and sends nothing anywhere."),
+                row("Everything stays on this Mac", "Launcher reads the names of files and folders under the folders you chose, never their contents, and the text you copy, for your clipboard history. It uses no network and sends nothing anywhere."),
             ]),
             header("Clipboard history"),
             group([
                 row("Keep history for", "Text you copy, from any app, is kept on this Mac only. Pinned items stay. Copies marked secret or temporary are never kept.", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: host.prefs.clipboardDays) ?? 1) { [unowned self] i in host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] } }),
-                row("Ignore password managers", "Leave out what is copied from 1Password, Bitwarden, Keychain Access and Passwords.", control: toggle(host.prefs.ignorePasswordManagers) { [unowned self] on in host.change { $0.ignorePasswordManagers = on } }),
+                row("Ignore password managers", "Leave out copies made while 1Password, Bitwarden, Keychain Access or Passwords is in front. A password manager in a browser is left out only when it marks its copies as secret.", control: toggle(host.prefs.ignorePasswordManagers) { [unowned self] on in host.change { $0.ignorePasswordManagers = on } }),
             ]),
             header("Permissions"),
             group([

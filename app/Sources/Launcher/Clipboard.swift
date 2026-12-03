@@ -66,6 +66,7 @@ final class ClipboardHistory {
         seen = pasteboard.changeCount
         timer?.invalidate()
         let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
+        t.tolerance = 0.25
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -100,10 +101,12 @@ final class ClipboardHistory {
         entries.removeAll { $0.text == text }
         entries.append(ClipEntry(text: text, app: app, date: now(), pinned: was?.pinned ?? false))
         prune()
+        save()
     }
 
     /// Drops unpinned entries older than the retention and, past the guard, the oldest ones.
     func prune() {
+        let before = entries.count
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
         entries.removeAll { !$0.pinned && $0.date < cutoff }
         let extra = entries.filter { !$0.pinned }.count - Self.maxEntries
@@ -111,7 +114,7 @@ final class ClipboardHistory {
             let drop = Set(entries.filter { !$0.pinned }.sorted { $0.date < $1.date }.prefix(extra).map(\.text))
             entries.removeAll { drop.contains($0.text) }
         }
-        save()
+        if entries.count != before { save() }
     }
 
     func togglePin(_ text: String) {
@@ -149,7 +152,7 @@ final class ClipboardHistory {
     /// Waits until every write queued so far is on disk; for proofs and for quitting.
     func flush() { writer.sync {} }
 
-    /// "now", "5 min ago", "3 h ago", "2 days ago".
+    /// "just now", "5 min ago", "3 h ago", "2 days ago".
     static func age(_ date: Date, now: Date) -> String {
         let s = max(0, Int(now.timeIntervalSince(date)))
         if s < 60 { return "just now" }
@@ -161,7 +164,8 @@ final class ClipboardHistory {
 
     /// One line for a row: whitespace runs become single spaces and a long text is cut.
     static func preview(_ text: String) -> String {
-        let one = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // Only the start is read: a copy can be 200,000 characters long and a row shows 90.
+        let one = text.prefix(600).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return one.count > 90 ? String(one.prefix(90)) + "…" : one
     }
 }
