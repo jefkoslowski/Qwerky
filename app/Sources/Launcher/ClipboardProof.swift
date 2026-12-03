@@ -178,6 +178,13 @@ extension AppDelegate {
             check("a search with no match says so and offers no alias", rows() == ["Nothing found for “zzzz”"], "\(rows())")
             for _ in 0..<4 { await key("\u{7f}", 51) }
 
+            let longCopy = String(repeating: "a very long copied sentence ", count: 8)
+            await copy(longCopy, app: "Safari", id: "com.apple.Safari")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            check("a long copy is cut at the end of its title and its type and age still shows", panel.debugSubtitlesWhole && rows().first?.hasSuffix("| text · just now") == true, "\(rows())")
+            history.delete(longCopy)
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+
             // preview and Copy again
             await key("\u{F701}", 125)
             let clock = DateFormatter(); clock.timeStyle = .short; clock.dateStyle = .none
@@ -189,6 +196,7 @@ extension AppDelegate {
             panel.debugKey("\u{F701}", code: 125); await pause(0.3)
             check("and on a theme without glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             shot("6-clipboard-plain")
+            check("after the panel widens, the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             panel.apply(themes.load(themes.choice).theme); await pause(0.3)
             let wide = NSImage(size: NSSize(width: 1600, height: 400), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
             let widePNG = wide.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }!

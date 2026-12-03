@@ -788,7 +788,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
                     // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
                     let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
-                    add(RowView(theme: theme, icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle), selected: i == sel)
+                    add(RowView(theme: theme, icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true), selected: i == sel)
                     continue
                 }
                 if h.isPlugin || h.isText {
@@ -802,7 +802,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         fillPreview(previewEntry)
         listGlass?.isHidden = listStack.arrangedSubviews.isEmpty
         listStack.layoutSubtreeIfNeeded()
-        moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible)
 
         let panesW = paneW * CGFloat(shown.filter { $0 }.count) + Self.gap * CGFloat(shown.filter { $0 }.count - 1) + 40
         let h: CGFloat = 18 + Self.barH + 150 + 12 + listStack.fittingSize.height + 16
@@ -811,6 +810,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         f.size.height = max(h, 190 + Self.barH)
         f.size.width = max(panesW, minW + (previewEntry == nil ? 0 : Self.previewW + 12))
         f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
+        // The list is as wide as the panel, so the highlight takes the width the panel is about to have.
+        moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible, widen: f.width - panel.frame.width)
         if animated && moves && panel.isVisible {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.2
@@ -849,9 +850,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return ([Self.shortPath(first.dir)] + levels.dropFirst().map { ($0.dir as NSString).lastPathComponent }).joined(separator: " › ")
     }
 
-    private func moveHighlight(to row: RowView?, animated: Bool) {
+    private func moveHighlight(to row: RowView?, animated: Bool, widen: CGFloat = 0) {
         guard let row else { highlight.isHidden = true; highlightShown = false; return }
-        let target = row.frame
+        var target = row.frame
+        target.size.width += widen
         highlight.isHidden = false
         if animated && highlightShown {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -918,6 +920,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugPreviewKeys: [String] {
         guard let k = previewStack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "clip-keys" }) as? NSStackView else { return [] }
         return k.arrangedSubviews.map { ($0 as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ") ?? "" }
+    }
+    /// Whether every clipboard row draws its "type · age" whole.
+    var debugSubtitlesWhole: Bool {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let fields = listStack.arrangedSubviews.compactMap { ($0 as? RowView)?.subtitleField }
+        return !fields.isEmpty && fields.allSatisfy { $0.frame.width >= $0.fittingSize.width - 0.5 }
+    }
+    /// Points by which the chosen row's right edge passes the highlight's.
+    var debugHighlightShort: CGFloat {
+        guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return -1 }
+        return row.frame.maxX - highlight.frame.maxX
     }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
@@ -1665,20 +1678,36 @@ final class PaneView: NSView {
 final class RowView: NSView {
     let title: String
     let badge: String?
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?) {
+    /// Set on two-line rows, to check the type and age is drawn whole.
+    private(set) var subtitleField: NSTextField?
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?, twoLines: Bool = false) {
         self.title = title
         self.badge = badge
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)
+        let side: CGFloat = twoLines ? 26 : 22
         let img = NSImageView(image: icon ?? NSImage())
-        img.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        img.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        img.widthAnchor.constraint(equalToConstant: side).isActive = true
+        img.heightAnchor.constraint(equalToConstant: side).isActive = true
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
         t.textColor = theme.text
         var views: [NSView] = icon == nil ? [t] : [img, t]
-        if let badge {
+        if twoLines {
+            // Prototype rows: the title is cut at its end over a "type · age" line that always shows.
+            t.lineBreakMode = .byTruncatingTail
+            t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let b = NSTextField(labelWithString: badge ?? "")
+            b.font = theme.font(-3, weight: .medium)
+            b.textColor = theme.secondary
+            subtitleField = b
+            let col = NSStackView(views: [t, b])
+            col.orientation = .vertical
+            col.alignment = .leading
+            col.spacing = 1
+            views = icon == nil ? [col] : [img, col]
+        } else if let badge {
             let b = NSTextField(labelWithString: badge)
             b.font = theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
@@ -1693,7 +1722,7 @@ final class RowView: NSView {
         s.translatesAutoresizingMaskIntoConstraints = false
         addSubview(s)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: twoLines ? 48 : 28),
             s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
