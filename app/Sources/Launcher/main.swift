@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1))
                 log("picked Daylight")
                 print("overlap=\(panel.panel.frame.intersects(settings.windowFrame!))"); fflush(stdout)
-                try? await Task.sleep(for: .seconds(3))
+                for i in 1...6 { try? await Task.sleep(for: .seconds(0.5)); log("\(i * 500) ms after the pick") }
                 settings.debugPick("retro-phosphor")
                 try? await Task.sleep(for: .seconds(1))
                 log("second pick Retro Phosphor")
