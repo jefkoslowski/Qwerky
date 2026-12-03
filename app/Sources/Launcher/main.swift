@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Opens the real Settings window, picks themes through its picker, and logs what the panel does.
             Task { @MainActor in
                 @MainActor func log(_ what: String) { print("\(what): panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name) panel=\(panel.panel.frame) settingsKey=\(settings.isKey) settings=\(settings.windowFrame!)"); fflush(stdout) }
-                // The window becomes key on the second show in a session started from a shell.
+                // A second show sometimes makes the window key; settingsKey in the log says whether it did.
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
                 settings.show()
