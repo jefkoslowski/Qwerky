@@ -173,7 +173,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.delegate = self
         panel.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
         panel.hidesOnDeactivate = false
@@ -257,6 +257,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             backdrop.layer?.add(fade, forKey: "theme")
         }
         backdrop.configure(t, shapes: true)
+        // Glass shapes shadow themselves; a window shadow would outline the union of their shapes. A theme that fills the window keeps the window's.
+        panel.hasShadow = backdrop.margin == 0
         // Moving the list between the panel and its glass shape drops its constraints, so they are made again.
         NSLayoutConstraint.deactivate(listConstraints)
         NSLayoutConstraint.deactivate(previewConstraints)
@@ -384,7 +386,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let f = screen?.visibleFrame, !wasVisible, let r = beside {
             placeBeside(r, in: f)
         } else if let f = screen?.visibleFrame, !wasVisible {
-            panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78))
+            panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78 + backdrop.margin))
         }
         if !wasVisible && animates { panel.alphaValue = 0 }
         if takeKey {
@@ -454,13 +456,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// To the right of `r`, else to its left, else above or below it; never over it, so the theme picker stays clickable.
     private func placeBeside(_ r: NSRect, in f: NSRect) {
+        // The window has clear margin around what is drawn; the gap is kept to the drawn part.
+        let m = backdrop.margin
         let w = panel.frame.width, h = panel.frame.height, gap: CGFloat = 12
-        var x = r.maxX + gap
-        var top = min(r.maxY, f.maxY)
-        if x + w > f.maxX { x = r.minX - gap - w }
-        if x < f.minX {
-            x = min(max(r.minX, f.minX), f.maxX - w)
-            top = r.maxY + gap + h <= f.maxY ? r.maxY + gap + h : r.minY - gap
+        var x = r.maxX + gap - m
+        var top = min(r.maxY, f.maxY) + m
+        if x + w - m > f.maxX { x = r.minX - gap - w + m }
+        if x + m < f.minX {
+            x = min(max(r.minX, f.minX), f.maxX - w + m) - m
+            top = r.maxY + gap + h - 2 * m <= f.maxY ? r.maxY + gap + h - m : r.minY - gap + m
         }
         panel.setFrameTopLeftPoint(NSPoint(x: x, y: top))
     }
@@ -807,8 +811,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let h: CGFloat = 18 + Self.barH + 150 + 12 + listStack.fittingSize.height + 16
         var f = panel.frame
         let top = f.maxY, mid = f.midX
-        f.size.height = max(h, 190 + Self.barH)
-        f.size.width = max(panesW, minW + (previewEntry == nil ? 0 : Self.previewW + 12))
+        let m2 = 2 * backdrop.margin
+        f.size.height = max(h, 190 + Self.barH) + m2
+        f.size.width = max(panesW, minW + (previewEntry == nil ? 0 : Self.previewW + 12)) + m2
         f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
         let chosen = selectedRow
         if animated && moves && panel.isVisible {
@@ -936,6 +941,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return row.frame.maxX - highlight.frame.maxX
     }
     /// Whether the first clipboard row's title is cut: drawn narrower than its text.
+    /// True when glass shapes float inside the window with room for their own shadows and the window adds none of its own.
+    var debugShapesShadowedOnlyByThemselves: Bool {
+        backdrop.margin == 0 ? panel.hasShadow : (!panel.hasShadow && backdrop.frame.width - backdrop.glassFrame.width >= 2 * Backdrop.glassMargin - 0.5)
+    }
+
     var debugFirstTitleCut: Bool {
         panel.contentView?.layoutSubtreeIfNeeded()
         guard let t = listStack.arrangedSubviews.compactMap({ ($0 as? RowView)?.titleField }).first else { return false }
@@ -1476,7 +1486,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let n = core.uses(typed, path: path)
             line += " · “\(typed)” learned (\(n) \(n == 1 ? "use" : "uses"))"
         }
-        toast.show(line, theme: theme, topCenter: NSPoint(x: panel.frame.midX, y: panel.frame.maxY))
+        toast.show(line, theme: theme, topCenter: NSPoint(x: panel.frame.midX, y: panel.frame.maxY - backdrop.margin))
     }
 
     // MARK: NSTextFieldDelegate

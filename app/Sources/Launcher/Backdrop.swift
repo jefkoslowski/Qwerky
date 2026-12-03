@@ -38,8 +38,13 @@ final class Backdrop: NSView {
         if #available(macOS 26, *), let g = glass as? NSGlassEffectView { g.contentView = body }
     }
 
+    /// Clear space kept around the glass shapes inside the window: a glass shape draws a soft shadow of its own, and a window
+    /// edge closer than that shadow cuts it off in a straight line. Zero for the themes that fill the whole window.
+    static let glassMargin: CGFloat = 28
+    private(set) var margin: CGFloat = 0
     let content = NSView()
     private var backing: NSView?
+    var glassFrame: NSRect { backing?.frame ?? bounds }
     private var pins: [NSLayoutConstraint] = []
 
     /// Fills `host` with `inner` by constraints, which stay right when the host was never laid out; a frame copied from a view that has not been laid out is zero.
@@ -66,6 +71,7 @@ final class Backdrop: NSView {
         pins = []
         content.translatesAutoresizingMaskIntoConstraints = true
         let radius = CGFloat(t.corner_radius)
+        margin = shapes && Self.usesShapes(t) ? Self.glassMargin : 0
         wantsLayer = true
         layer?.cornerRadius = radius
         layer?.masksToBounds = true
@@ -98,7 +104,7 @@ final class Backdrop: NSView {
             view.layer?.backgroundColor = t.background.cgColor
             view.addSubview(content)
         }
-        view.frame = bounds
+        view.frame = bounds.insetBy(dx: margin, dy: margin)
         view.autoresizingMask = [.width, .height]
         content.frame = view.bounds
         addSubview(view)
