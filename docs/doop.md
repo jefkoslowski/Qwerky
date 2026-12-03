@@ -55,3 +55,16 @@ These are gaps in the current Doop prototype that are not closed yet:
 - **Real query text.** The captures use "saf"; some frames use "sfi" to match the existing flow. Do not treat those words as the app's fixed behaviour.
 - **Footer hints.** Some captures do not show the bottom hint bar, so the Doop footer is an approximation until a capture shows it.
 - **Shared components.** The launcher panel and the Settings window frame are being built once as Doop shared components; frames that use them are checked against the captures, but not every frame has been checked yet.
+
+## Current gaps in the Doop frames (round 3)
+
+Each item is a gap the frames do not close yet. Each is checked against a capture where one exists.
+
+- **Scale.** Shared components are drawn at the captures' small size and scaled to fit the Doop desktop frames (about 0.7× to 1.5×), so text and borders are not pixel-identical to the captures.
+- **Fonts.** Doop uses a web substitute for the system font, so glyph widths can differ from the captures.
+- **Footer hint bar.** The built app's results panel has no footer hint bar (only the “Create alias” row in the empty state). The earlier Doop footer hints are removed from the search frames for that reason.
+- **Frames with no capture.** L6, L6b and L11 (folder browsing and file search) show guessed content: a sample folder path, a sample query and sample app icons. They need real captures before they can count as reference. Also without captures: L12 and L12b (after Enter and after a confirmed quit), the menu-bar menu, M5 and M6 (plugin results), and the “Dialog · Update available” sheet.
+- **Not built in the app.** The five “First run” frames describe a first-run flow that the app does not have. They are kept only as planned screens until the captain decides whether to keep them.
+- **Clipboard (⌘4).** Left out of Doop until LAUN-29 merges; the M3 frame and its menu-bar item are removed.
+- **Scratch paths.** Captures taken from the scratch test folders show a path under the captain's home. Those paths were replaced with the app's default location (`~/Library/Application Support/Launcher`) in the Doop frames. The original capture uploads are on the canvas page “App captures (to delete)”, which the captain should delete.
+- **Open at login.** The Settings · General frame is reported as matching the capture; a visual check of the switch state is still open.
