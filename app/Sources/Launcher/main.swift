@@ -253,13 +253,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(2))
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
-                settings.snapshot(to: "\(dir)/settings-index.png")
-                print("windowNumber=\(settings.windowNumber)")
-                print("rebuild button title: \(settings.debugRebuildTitle)"); fflush(stdout)
-                try? await Task.sleep(for: .seconds(4))
                 settings.refreshIndex()
+                print("Settings folder lines when captured:\n\(settings.debugIndexInfo)")
+                settings.captureScreen(to: "\(dir)/settings-index.png")
+                print("windowNumber=\(settings.windowNumber)")
+                try? await Task.sleep(for: .seconds(4))
                 print("status: \(core.indexStatus)")
-                print("Settings folder lines:\n\(settings.debugIndexInfo)")
                 exit(0)
             }
         } else if args.contains("--enter-proof") {

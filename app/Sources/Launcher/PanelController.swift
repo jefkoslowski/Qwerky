@@ -601,11 +601,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     var debugContentSize: CGSize { backdrop.content.frame.size }
     var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name + ($0.kind.map { " [\($0)]" } ?? "") } }
-    /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
     private var fieldEditor: NSTextView? { panel.fieldEditor(false, for: field) as? NSTextView }
     var debugCaret: Int { fieldEditor?.selectedRange.location ?? -1 }
     func debugSetCaret(_ n: Int) { fieldEditor?.setSelectedRange(NSRange(location: n, length: 0)) }
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
+    /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
