@@ -175,7 +175,7 @@ extension AppDelegate {
             panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("⌘4 switches to Clipboard", panel.debugMode == .clipboard)
             check("right after ⌘4 the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
-            check("no outline around the panels: the window adds no shadow of its own and leaves room for the glass shadows", panel.debugShapesShadowedOnlyByThemselves)
+            check("no outline around the panels: on this glass theme the window adds no shadow of its own and leaves the glass room for theirs", panel.debugShadowOnlyFromShapes(glass: true))
             check("rows show the newest first with their type and age, and no key hint above them", rows() == ["delta | text · just now", "gamma line one line two | text · just now", "alpha | text · just now", "beta | text · just now"], "\(rows())")
             shot("1-clipboard")
             await type("gam"); await pause(0.3)
@@ -201,12 +201,16 @@ extension AppDelegate {
             check("the preview pane has its PREVIEW heading and shows the whole copy with where it was made and the time of day under it", panel.debugPreview == "gamma line one\n   line two | Copied in Safari · \(gammaTime)" && panel.debugPreviewHeading == "PREVIEW", panel.debugPreview)
             check("the preview pane lists the four keys, Delete last", panel.debugPreviewKeys == ["↵ Paste", "⌘C Copy again", "⌘P Pin", "⌘⌫ Delete item"], "\(panel.debugPreviewKeys)")
             check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
+            let glassTop = panel.debugDrawnTop
             panel.apply(themes.load("retro-phosphor").theme); await pause(0.3)
+            check("on a theme that fills its window, the window keeps its own shadow", panel.debugShadowOnlyFromShapes(glass: false))
+            check("swapping glass for a solid theme on the open panel keeps what it draws where it was", abs(panel.debugDrawnTop - glassTop) < 0.5, "\(glassTop) → \(panel.debugDrawnTop)")
             panel.debugKey("\u{F701}", code: 125); await pause(0.3)
             check("and on a theme without glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             shot("6-clipboard-plain")
             check("after the panel widens, the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             panel.apply(themes.load(themes.choice).theme); await pause(0.3)
+            check("and swapping back keeps it there too", abs(panel.debugDrawnTop - glassTop) < 0.5, "\(glassTop) → \(panel.debugDrawnTop)")
             let wide = NSImage(size: NSSize(width: 1600, height: 400), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
             let widePNG = wide.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }!
             let wideFile = dir + "/wide.png"

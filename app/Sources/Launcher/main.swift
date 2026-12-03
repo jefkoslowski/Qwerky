@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if args.contains("--settings-live") {
             // Opens the real Settings window, picks themes through its picker, and logs what the panel does.
             Task { @MainActor in
-                @MainActor func log(_ what: String) { print("\(what): panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name) panel=\(panel.panel.frame) settingsKey=\(settings.isKey) settings=\(settings.windowFrame!)"); fflush(stdout) }
+                @MainActor func log(_ what: String) { print("\(what): panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name) panel=\(panel.drawnFrame) settingsKey=\(settings.isKey) settings=\(settings.windowFrame!)"); fflush(stdout) }
                 // A second show sometimes makes the window key; settingsKey in the log says whether it did.
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.debugPick("daylight")
                 try? await Task.sleep(for: .seconds(1))
                 log("picked Daylight")
-                print("overlap=\(panel.panel.frame.intersects(settings.windowFrame!))"); fflush(stdout)
+                print("overlap=\(panel.drawnFrame.intersects(settings.windowFrame!))"); fflush(stdout)
                 for i in 1...6 { try? await Task.sleep(for: .seconds(0.5)); log("\(i * 500) ms after the pick") }
                 settings.debugPick("retro-phosphor")
                 try? await Task.sleep(for: .seconds(1))
@@ -540,7 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.preview(themes.load("daylight").theme, beside: settings.windowFrame)
                 try? await Task.sleep(for: .seconds(1))
                 print("after pick: panel visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) theme=\(panel.theme.name)")
-                print("panel \(panel.panel.frame) overlaps settings \(settings.windowFrame!): \(panel.panel.frame.intersects(settings.windowFrame!))")
+                print("panel \(panel.drawnFrame) overlaps settings \(settings.windowFrame!): \(panel.drawnFrame.intersects(settings.windowFrame!))")
                 panel.toggle()
                 print("right after shortcut: visible=\(panel.isVisible) key=\(panel.panel.isKeyWindow) active=\(NSApp.isActive)")
                 try? await Task.sleep(for: .seconds(1))
