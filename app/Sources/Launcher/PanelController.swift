@@ -290,7 +290,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listGlass = nil
         listStack.removeFromSuperview()
         previewStack.removeFromSuperview()
-        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18) {
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18, theme: t) {
             g.translatesAutoresizingMaskIntoConstraints = false
             backdrop.content.addSubview(g)
             let body = NSView()
@@ -317,7 +317,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         // The preview pane has the same surface as the list, and the height of the list beside it.
         let host: NSView, inner: NSView
-        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18) {
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 18, theme: t) {
             g.translatesAutoresizingMaskIntoConstraints = false
             backdrop.content.addSubview(g)
             let body = NSView()
@@ -971,7 +971,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return .infinity }
         return row.frame.maxX - highlight.frame.maxX
     }
-    /// Every visible text the panel draws in `t`'s secondary colour, with its box in window coordinates.
+    /// Every visible text the panel draws in `t`'s secondary colour, and the keycaps' letters in its text colour (the red Delete keycap is
+    /// destructive red by design, not a secondary label), with its box in window coordinates.
     func debugSecondaryLabels(_ t: Theme) -> [(text: String, rect: NSRect)] {
         panel.contentView?.layoutSubtreeIfNeeded()
         func same(_ c: NSColor?, _ want: NSColor) -> Bool {
@@ -981,7 +982,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         var out: [(text: String, rect: NSRect)] = []
         func walk(_ v: NSView) {
             guard !v.isHidden, v.alphaValue > 0 else { return }
-            if let f = v as? NSTextField, !f.stringValue.isEmpty, same(f.textColor, t.secondary) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
+            if let f = v as? NSTextField, !f.stringValue.isEmpty,
+               same(f.textColor, t.secondary) || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
             if let g = v as? EmojiGrid { let f = g.debugFoot; if !f.text.isEmpty { out.append((f.text, g.convert(f.rect, to: nil))) } }
             v.subviews.forEach(walk)
         }
@@ -1195,7 +1197,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // The key is drawn as a small keycap before its title, as the prototype does.
             let cap = NSTextField(labelWithString: key)
             cap.font = theme.font(-3, weight: .medium)
-            cap.textColor = danger ? .systemRed : theme.secondary
+            // The cap's own fill sits behind the letters and lightens the glass, so they take the text colour.
+            cap.textColor = danger ? .systemRed : theme.text
+            cap.identifier = NSUserInterfaceItemIdentifier("keycap")
             cap.alignment = .center
             cap.wantsLayer = true
             cap.layer?.cornerRadius = 4
@@ -1713,7 +1717,7 @@ final class PaneView: NSView {
         bodyPins = []
         body.translatesAutoresizingMaskIntoConstraints = true
         body.removeFromSuperview()
-        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: min(CGFloat(t.corner_radius), 18)) {
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: min(CGFloat(t.corner_radius), 18), theme: t) {
             g.frame = bounds
             g.autoresizingMask = [.width, .height]
             addSubview(g)

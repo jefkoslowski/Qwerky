@@ -14,11 +14,18 @@ final class Backdrop: NSView {
     /// The panel with Liquid Glass: each pane and the list are their own glass shapes over a clear panel, merged by one container.
     static func usesShapes(_ t: Theme) -> Bool { t.material == "glass" && glassAvailable }
 
-    /// A glass shape for a pane or the list; nil before macOS 26.
-    static func glassShape(radius: CGFloat) -> NSView? {
+    /// How strongly a glass shape is tinted with the theme's background colour. Untinted glass takes its brightness from the window behind
+    /// it: over a white window Liquid Dark's glass turned mid-grey (#848484) and its grey labels fell to 1.3:1, and even over a dark window
+    /// they reached only 3.8:1, under the 4.5:1 Apple asks of small text. This tint keeps the glass near the theme's own colour over any
+    /// window while its edges, highlights and a trace of what is behind still show; `--contrast-proof` measures the labels it carries.
+    static let glassTint: CGFloat = 0.8
+
+    /// A glass shape for a pane or the list, tinted with `t`'s background; nil before macOS 26.
+    static func glassShape(radius: CGFloat, theme t: Theme) -> NSView? {
         if #available(macOS 26, *) {
             let g = NSGlassEffectView()
             g.cornerRadius = radius
+            g.tintColor = Theme.color(t.colors.background).withAlphaComponent(glassTint)
             return g
         }
         return nil

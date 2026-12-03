@@ -418,7 +418,7 @@ final class ModeBar: NSView {
         glass = nil
         NSLayoutConstraint.deactivate(pins)
         body.removeFromSuperview()
-        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 12) {
+        if Backdrop.usesShapes(t), let g = Backdrop.glassShape(radius: 12, theme: t) {
             g.frame = bounds
             g.autoresizingMask = [.width, .height]
             addSubview(g)
