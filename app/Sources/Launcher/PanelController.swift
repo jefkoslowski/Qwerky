@@ -300,9 +300,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Re-runs the current query, for example after the app list changed.
-    /// The highlight stays on the same item, since the index can change while someone is choosing; a folder being browsed is read live and needs none.
+    /// The highlight stays on the same item, since the index can change while someone is choosing; a folder being browsed is read again off the main thread.
     func reload() {
-        guard isVisible, levels.isEmpty else { return }
+        guard isVisible else { return }
+        if !levels.isEmpty {
+            readListing(keeping: results.indices.contains(sel) ? results[sel].path : nil, reload: true)
+            return
+        }
         update(query: field.stringValue, keeping: results.indices.contains(sel) ? results[sel].path : nil)
     }
 
@@ -319,10 +323,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         scroll = 0
         pluginHits = []
         if let dir = levels.last?.dir {
-            coreHits = browseReady ? core.browse(dir, query: query) : []
-            results = coreHits
-            sel = keeping == nil ? 0 : selection(in: results)
-            refresh()
+            // Until the folder is read the rows stay as they are, and nothing says the folder is empty.
+            if browseReady {
+                coreHits = core.browse(dir, query: query)
+                results = coreHits
+                sel = keeping == nil ? 0 : selection(in: results)
+                refresh()
+            }
             return
         }
         guard !query.isEmpty else {
@@ -489,7 +496,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             } else if !hasQuery && !results.isEmpty {
                 caption("Suggestions · by use")
             }
-            if results.isEmpty && (browsing || hasQuery && pendingAnswers == 0) {
+            if results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
                 if !browsing && pendingAlias == nil {
                     add(RowView(theme: theme, icon: nil, title: "Create alias “\(field.stringValue)”…", badge: nil), selected: true)
@@ -595,6 +602,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugContentSize: CGSize { backdrop.content.frame.size }
     var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name + ($0.kind.map { " [\($0)]" } ?? "") } }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
+    var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
     func snapshot(to path: String) {
@@ -611,11 +619,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         readListing()
     }
 
-    /// Reads the browsed folder once, off the main thread; keys then narrow it in memory.
-    private func readListing(keeping: String? = nil) {
+    /// Reads the browsed folder off the main thread; keys then narrow it in memory. The shown rows stay until it answers.
+    /// A `reload` keeps narrowing the listing already held; entering or leaving a folder waits for the new one.
+    private func readListing(keeping: String? = nil, reload: Bool = false) {
         guard let dir = levels.last?.dir else { return }
-        browseReady = false
-        update(query: field.stringValue, keeping: keeping)
+        if !reload { browseReady = false }
         let core = self.core
         fileQueue.async { [weak self] in
             core.browseRead(dir)

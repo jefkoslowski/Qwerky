@@ -1,6 +1,6 @@
 // Intent: LAUN-25 - the captain searched "foto.png" in ~/Downloads and found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
 // folders can be browsed, a refused folder is reported, and learning applies to files.
-use launcher_core::files::{children, narrow, rescan_dir, scan_root as scan, Access};
+use launcher_core::files::{children, narrow, rescan_dir, rescan_dirs, scan_root as scan, Access};
 use launcher_core::{AppItem, Engine};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -186,7 +186,7 @@ fn a_changed_folder_is_read_again_and_the_rest_stays() {
     fs::remove_file(d.join("foto.png")).unwrap();
     fs::remove_file(d.join("Viagem/Praia/areia.png")).unwrap();
     fs::remove_dir_all(d.join("Viagem/Velho")).unwrap();
-    let next = rescan_dir(&old, &d.join("Viagem"), usize::MAX);
+    let next = rescan_dir(&old, &d.join("Viagem"), usize::MAX).unwrap();
     let names: Vec<&str> = next.names().collect();
     assert!(names.contains(&"praia-nova.png"));
     assert!(!names.contains(&"IMG_2041.HEIC"));
@@ -195,8 +195,42 @@ fn a_changed_folder_is_read_again_and_the_rest_stays() {
     assert!(!names.contains(&"antigo.png") && !names.contains(&"Velho"), "a folder that was deleted takes its names with it");
     assert_eq!(names.iter().filter(|n| **n == "areia.png").count(), 1, "a folder inside the one read again keeps what the index holds, once");
     // A folder the index did not know is found through the nearest known folder above it.
-    let after = rescan_dir(&next, &d.join("Novo/dentro"), usize::MAX);
+    let after = rescan_dir(&next, &d.join("Novo/dentro"), usize::MAX).unwrap();
     assert!(after.names().any(|n| n == "contrato.pdf"));
     let hit = after.entries.iter().find(|e| after.name(e) == "contrato.pdf").map(|e| after.path(e)).unwrap();
     assert_eq!(hit, d.join("Novo/dentro/contrato.pdf").to_string_lossy());
+}
+
+#[test]
+fn a_name_twenty_folders_deep_is_found_with_its_whole_path() {
+    let d = downloads("deep");
+    let deep = (1..=20).fold(d.clone(), |p, i| p.join(format!("n{i}")));
+    touch(&deep.join("relatorio-fundo.pdf"));
+    let hit = &engine_with(&d).search("relatorio-fundo", 3)[0];
+    assert_eq!(hit.path, deep.join("relatorio-fundo.pdf").to_string_lossy());
+}
+
+#[test]
+fn a_change_inside_a_hidden_node_modules_or_package_folder_is_not_read() {
+    let d = downloads("ignored");
+    let old = scan(&d, usize::MAX);
+    for inside in ["node_modules/pkg", ".cache/x", "Safari Extra.app/Contents"] {
+        assert!(rescan_dir(&old, &d.join(inside), usize::MAX).is_none(), "{inside}");
+    }
+    assert!(rescan_dir(&old, &d.join("Viagem"), usize::MAX).is_some());
+}
+
+#[test]
+fn several_changed_folders_are_read_in_one_update_even_when_one_is_inside_another() {
+    let d = downloads("batch");
+    touch(&d.join("Viagem/Praia/areia.png"));
+    let old = scan(&d, usize::MAX);
+    touch(&d.join("Viagem/Praia/mar.png")); // inside Viagem, which is also named
+    touch(&d.join("Viagem/novo-na-viagem.png"));
+    touch(&d.join("novo-no-topo.png"));
+    let next = rescan_dirs(&old, &[d.join("Viagem"), d.join("Viagem/Praia"), d.clone()], usize::MAX).unwrap();
+    let names: Vec<&str> = next.names().collect();
+    for n in ["mar.png", "areia.png", "novo-na-viagem.png", "novo-no-topo.png", "foto-praia.png"] {
+        assert_eq!(names.iter().filter(|x| **x == n).count(), 1, "{n}");
+    }
 }

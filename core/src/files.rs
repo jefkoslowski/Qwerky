@@ -4,10 +4,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A walk stops here per folder: bounds memory and guards against pathological trees.
-const MAX_DEPTH: usize = 12;
-/// Names kept in all chosen folders together; about 70 bytes each in memory, so the index stays near 30 MB however large the folders are.
-/// A guard against a runaway folder, not a working limit: it is far above what a person keeps in the chosen folders.
+/// Names kept in all chosen folders together. A guard against a runaway folder, not a working limit: far above what a person keeps in them.
 pub const TOTAL_NAMES: usize = 3_000_000;
 
 /// Folders Finder shows as one file, the common ones (an in-progress Safari download, iWork documents, disk images, project and library bundles).
@@ -195,7 +192,7 @@ pub fn scan_root(root: &Path, budget: usize) -> RootIndex {
         out.access = if e.kind() == std::io::ErrorKind::NotFound { Access::Missing } else { Access::Denied };
         return out;
     }
-    walk(&mut out, root, 0, 0, budget);
+    walk(&mut out, root, 0, budget);
     out.shrink();
     out
 }
@@ -218,14 +215,14 @@ fn read_dir_names(dir: &Path) -> Vec<(String, Kind, bool)> {
     v
 }
 
-/// Adds the names under `start` (folder `dir_id` of `out`, `depth` levels below the root) until `out` holds `budget` names.
-fn walk(out: &mut RootIndex, start: &Path, dir_id: u32, depth: usize, budget: usize) {
-    let mut stack = vec![(start.to_path_buf(), dir_id, depth)];
-    while let Some((dir, dir_id, depth)) = stack.pop() {
+/// Adds the names under `start` (folder `dir_id` of `out`) until `out` holds `budget` names. Links are never entered, so no depth limit is needed.
+fn walk(out: &mut RootIndex, start: &Path, dir_id: u32, budget: usize) {
+    let mut stack = vec![(start.to_path_buf(), dir_id)];
+    while let Some((dir, dir_id)) = stack.pop() {
         for (name, kind, enter) in read_dir_names(&dir) {
-            if enter && depth + 1 < MAX_DEPTH {
+            if enter {
                 out.dirs.push(Dir { parent: dir_id, name: name.as_str().into() });
-                stack.push((dir.join(&name), (out.dirs.len() - 1) as u32, depth + 1));
+                stack.push((dir.join(&name), (out.dirs.len() - 1) as u32));
             }
             out.push(dir_id, &name, kind);
             if out.entries.len() >= budget {
@@ -235,59 +232,87 @@ fn walk(out: &mut RootIndex, start: &Path, dir_id: u32, depth: usize, budget: us
     }
 }
 
-/// The index of `old`'s root after one folder, `changed`, was read again: its own names are replaced and the folders inside it that still exist keep what the index
-/// holds, so a folder that changes often costs one directory listing. A folder the index does not know yet, or one that is gone, falls back to the nearest
-/// folder above it that exists and is known.
-pub fn rescan_dir(old: &RootIndex, changed: &Path, budget: usize) -> RootIndex {
+/// `rescan_dirs` for one folder.
+pub fn rescan_dir(old: &RootIndex, changed: &Path, budget: usize) -> Option<RootIndex> {
+    rescan_dirs(old, &[changed.to_path_buf()], budget)
+}
+
+/// The index of `old`'s root after the folders in `changed` were read again, all in one update: each folder's own names are replaced and the folders inside it
+/// that still exist keep what the index holds, so a folder that changes often costs one directory listing. A folder the index does not know yet, or one that is
+/// gone, stands for the nearest folder above it that exists and is known. Paths inside a hidden, `node_modules` or package folder are not read, and None means
+/// nothing was left to read.
+pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Option<RootIndex> {
     let root = old.root.as_path();
-    if old.access != Access::Ok || !changed.starts_with(root) {
-        return scan_root(root, budget);
+    if old.access != Access::Ok {
+        return Some(scan_root(root, budget));
     }
-    let mut start = changed.to_path_buf();
-    while start != root && !start.is_dir() {
-        start.pop();
-    }
-    let mut target = 0u32;
-    let mut depth = 0usize;
-    let mut walked = root.to_path_buf();
-    for comp in start.strip_prefix(root).unwrap_or(Path::new("")).components() {
-        let name = comp.as_os_str().to_string_lossy();
-        match old.dirs.iter().position(|d| d.parent == target && *d.name == *name) {
-            Some(i) => { target = i as u32; depth += 1; walked.push(comp); }
-            None => break,
+    let unindexed = |c: std::path::Component| {
+        let n = c.as_os_str().to_string_lossy();
+        skipped(&n) || extension_is_package(&n)
+    };
+    let mut targets: std::collections::BTreeMap<u32, PathBuf> = Default::default();
+    for c in changed {
+        let Ok(rel) = c.strip_prefix(root) else { return Some(scan_root(root, budget)) };
+        if rel.components().any(unindexed) {
+            continue;
         }
+        let mut start = c.to_path_buf();
+        while start != root && !start.is_dir() {
+            start.pop();
+        }
+        let (mut target, mut walked) = (0u32, root.to_path_buf());
+        for comp in start.strip_prefix(root).unwrap_or(Path::new("")).components() {
+            let name = comp.as_os_str().to_string_lossy();
+            match old.dirs.iter().position(|d| d.parent == target && *d.name == *name) {
+                Some(i) => { target = i as u32; walked.push(comp); }
+                None => break,
+            }
+        }
+        targets.insert(target, walked);
     }
-    let now = read_dir_names(&walked);
-    let still: std::collections::HashSet<&str> = now.iter().filter(|(_, _, enter)| *enter).map(|(n, _, _)| n.as_str()).collect();
+    if targets.is_empty() {
+        return None;
+    }
+    let listings: std::collections::HashMap<u32, Vec<(String, Kind, bool)>> = targets.iter().map(|(id, path)| (*id, read_dir_names(path))).collect();
     // Folders are numbered after their parents, so one pass finds everything below a folder that went away.
     let mut gone = vec![false; old.dirs.len()];
     let mut new_id = vec![u32::MAX; old.dirs.len()];
+    let mut kept: std::collections::HashMap<u32, std::collections::HashSet<&str>> = Default::default();
     let mut out = RootIndex::new(root, Access::Ok);
     new_id[0] = 0;
     for (i, d) in old.dirs.iter().enumerate().skip(1) {
-        gone[i] = gone[d.parent as usize] || (d.parent == target && !still.contains(&*d.name));
+        let removed = listings.get(&d.parent).map_or(false, |l| !l.iter().any(|(n, _, enter)| *enter && **n == *d.name));
+        gone[i] = gone[d.parent as usize] || removed;
         if !gone[i] {
             out.dirs.push(Dir { parent: new_id[d.parent as usize], name: d.name.clone() });
             new_id[i] = (out.dirs.len() - 1) as u32;
+            if listings.contains_key(&d.parent) {
+                kept.entry(d.parent).or_default().insert(&d.name);
+            }
         }
     }
     for e in &old.entries {
-        if e.dir != target && !gone[e.dir as usize] {
+        if !gone[e.dir as usize] && !listings.contains_key(&e.dir) {
             out.push(new_id[e.dir as usize], old.raw(e), e.kind);
         }
     }
-    let target_new = new_id[target as usize];
-    let kept: std::collections::HashSet<&str> = old.dirs.iter().enumerate().skip(1).filter(|(i, d)| d.parent == target && !gone[*i]).map(|(_, d)| &*d.name).collect();
-    for (name, kind, enter) in now {
-        if enter && depth + 1 < MAX_DEPTH && !kept.contains(name.as_str()) {
-            out.dirs.push(Dir { parent: target_new, name: name.as_str().into() });
-            let id = (out.dirs.len() - 1) as u32;
-            walk(&mut out, &walked.join(&name), id, depth + 1, budget);
+    for (tid, listing) in listings {
+        let target_new = new_id[tid as usize];
+        if gone[tid as usize] {
+            continue;
         }
-        out.push(target_new, &name, kind);
+        let had = kept.get(&tid);
+        for (name, kind, enter) in listing {
+            if enter && !had.map_or(false, |k| k.contains(name.as_str())) {
+                out.dirs.push(Dir { parent: target_new, name: name.as_str().into() });
+                let id = (out.dirs.len() - 1) as u32;
+                walk(&mut out, &targets[&tid].join(&name), id, budget);
+            }
+            out.push(target_new, &name, kind);
+        }
     }
     out.shrink();
-    out
+    Some(out)
 }
 
 /// One child of a folder, read now.

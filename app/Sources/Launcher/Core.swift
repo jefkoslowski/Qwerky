@@ -93,8 +93,11 @@ final class Core: @unchecked Sendable {
     /// Names under the chosen folders, read on the calling thread; nil rescans all of them. Returns how many names are indexed.
     @discardableResult func indexScan(root: String? = nil) -> Int { Int(lc_index_scan(handle, root)) }
 
-    /// Reads only `changed` (a folder under `root`) again, on the calling thread.
-    @discardableResult func indexRescan(root: String, changed: String) -> Int { Int(lc_index_rescan(handle, root, changed)) }
+    /// Reads only the folders in `changed` (under `root`) again, as one update, on the calling thread.
+    @discardableResult func indexRescan(root: String, changed: [String]) -> Int {
+        let json = (try? JSONEncoder().encode(changed)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        return Int(lc_index_rescan(handle, root, json))
+    }
 
     var indexRoots: [String] {
         guard let p = lc_index_roots() else { return [] }
@@ -132,15 +135,15 @@ final class Core: @unchecked Sendable {
     @discardableResult func rescan() -> Int { Int(lc_rescan(handle)) }
 }
 
-/// Keeps the file-name index current. FSEvents names the folders that changed; only those are read again (`request(root:changed:)`),
-/// on a queue of their own, and changes that arrive during a read are read together afterwards. Reads are small, so a busy folder cannot hold back another.
+/// Keeps the file-name index current. FSEvents names the folders that changed; only those are read again (`request(root:changed:)`).
+/// Each chosen folder has a queue of its own, so a busy one never holds back another, and changes that arrive during a read are read together afterwards.
 final class IndexRefresher: @unchecked Sendable {
     private let core: Core
-    private let queue = DispatchQueue(label: "launcher.index", qos: .utility)
     private let lock = NSLock()
-    /// For each chosen folder, the changed folders to read again; nil means all of it.
+    private var queues: [String: DispatchQueue] = [:]
+    /// For each chosen folder, the changed folders to read again; `.some(nil)` means all of it.
     private var pending: [String: Set<String>?] = [:]
-    private var scheduled = false
+    private var scheduled = Set<String>()
     private let onDone: @Sendable () -> Void
 
     init(core: Core, onDone: @escaping @Sendable () -> Void) {
@@ -148,7 +151,7 @@ final class IndexRefresher: @unchecked Sendable {
         self.onDone = onDone
     }
 
-    /// `changed` nil reads the whole folder (launch, Rebuild).
+    /// `changed` nil reads the whole folder (launch, Rebuild, or FSEvents losing track of what changed).
     func request(root: String, changed: [String]? = nil) {
         lock.lock()
         if let changed, let had = pending[root] {
@@ -158,22 +161,22 @@ final class IndexRefresher: @unchecked Sendable {
         } else {
             pending[root] = .some(nil)
         }
-        let start = !scheduled
-        scheduled = true
+        let start = scheduled.insert(root).inserted
+        let queue = queues[root] ?? DispatchQueue(label: "launcher.index." + root, qos: .utility)
+        queues[root] = queue
         lock.unlock()
-        if start { queue.async { self.drain() } }
+        if start { queue.async { self.drain(root) } }
     }
 
-    private func drain() {
+    private func drain(_ root: String) {
         lock.lock()
-        let work = pending
-        pending = [:]
-        scheduled = false
+        let work = pending.removeValue(forKey: root) ?? nil
+        scheduled.remove(root)
         lock.unlock()
-        for (root, changed) in work.sorted(by: { $0.key < $1.key }) {
-            guard let changed else { core.indexScan(root: root); continue }
-            // A folder inside another changed folder is read with it.
-            for dir in changed.sorted() where !changed.contains(where: { $0 != dir && dir.hasPrefix($0 + "/") }) { core.indexRescan(root: root, changed: dir) }
+        if let changed = work {
+            core.indexRescan(root: root, changed: changed.sorted())
+        } else {
+            core.indexScan(root: root)
         }
         onDone()
     }

@@ -54,15 +54,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload() } }
         }
 
-        // Names are read in the background, so results from apps never wait. Only a normal run and the two proofs that are about the index
+        // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof")
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
         let readsIndex = indexProof || !args.contains { $0.hasPrefix("--") }
         if readsIndex { indexRoots.forEach { refresher.request(root: $0) } }
-        if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root], onPaths: { refresher.request(root: root, changed: $0) }) } }
+        if readsIndex { indexWatchers = indexRoots.map { root in AppWatcher(roots: [root], onPaths: { dirs, lost in refresher.request(root: root, changed: lost ? nil : dirs) }) } }
 
         if args.contains("--measure") {
             Task { @MainActor in
@@ -138,7 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("index: \(core.indexStatus)")
                 panel.toggle(); await pause()
                 var frames: [String] = []
-                for c in "foto.png" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)); frames.append("\(panel.debugRows.count)") }
+                // Rows are read right after each key, before the file answer can arrive, which is when an emptied list would show.
+                for c in "foto.png" { panel.debugKey(String(c), code: 0); frames.append("\(panel.debugRows.count)"); try? await Task.sleep(for: .milliseconds(40)) }
                 print("rows per key while typing foto.png: \(frames)"); await pause(); log("typed foto.png", shot: "1-foto")
                 clear(8)
                 try? FileManager.default.createDirectory(atPath: core.indexRoots[0], withIntermediateDirectories: true)
@@ -151,12 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 print(String(format: "new file searchable after %.2f s (found=%@)", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9, "\(found)"))
                 clear(0); await type("viagem"); await pause(); log("typed viagem", shot: "2-folder")
-                panel.debugKey("\u{F703}", code: 124); await pause(); log("Right: browse", shot: "3-browse")
+                panel.debugKey("\u{F703}", code: 124); print("Right, read before the folder answers: \(panel.debugList)"); await pause(); log("Right: browse", shot: "3-browse")
                 await type("foto"); await pause(); log("typed foto inside the folder")
                 clear(4); await pause()
                 panel.debugKey("\u{F701}", code: 125); panel.debugKey("\u{F703}", code: 124); await pause(); log("Down to a file, Right: nothing happens")
                 panel.debugKey("\u{F702}", code: 123); await pause(); log("Left: back to the typed query", shot: "4-back")
                 panel.debugKey("\u{F702}", code: 123); await pause(); log("Left at the top level: nothing happens")
+                // A folder that is not the first row: ← must put the highlight back on it, not on whatever row sits at its old index.
+                panel.debugTypeAsync(""); await type("praia"); await pause(); log("typed praia")
+                panel.debugKey("\u{F701}", code: 125); await pause(); let entered = panel.debugSelected
+                panel.debugKey("\u{F703}", code: 124); await pause(); log("Right on \(entered)")
+                panel.debugKey("\u{F702}", code: 123); await pause(); print("Left: highlight is \(panel.debugSelected) (entered from \(entered))"); fflush(stdout)
                 panel.debugTypeAsync(""); await type("qzx"); await pause(); log("typed qzx", shot: "5-empty")
                 panel.debugTypeAsync(""); await type("12*"); panel.debugKey("3", code: 0); log("12*3 right after the keystroke (plugin pending)"); await pause(); log("12*3 after the plugin answered")
                 panel.debugTypeAsync(""); await type("qzx"); await pause()
@@ -164,6 +170,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await type("foto.p"); await pause(); panel.debugKey("\r", code: 36); await pause(0.5)
                 print("alias qzx now finds: \(core.searchAll("qzx").map { $0.name })")
                 try? FileManager.default.removeItem(atPath: core.indexRoots[0] + "/novo-arquivo.txt")
+                exit(0)
+            }
+        } else if args.contains("--busy-proof") {
+            // LAUNCHER_INDEX_DIRS="<Documents-like>:<Downloads-like>": while the first changes continuously, files saved in the second are found fast.
+            Task { @MainActor in
+                let fm = FileManager.default
+                let docs = core.indexRoots[0], dl = core.indexRoots[1]
+                try? fm.createDirectory(atPath: dl + "/Sub", withIntermediateDirectories: true)
+                fm.createFile(atPath: dl + "/relatorio.txt", contents: Data("x".utf8))
+                try? await Task.sleep(for: .seconds(2))
+                func cpu() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
+                let cpu0 = cpu(), t0 = DispatchTime.now().uptimeNanoseconds
+                // The burst runs in its own process so the CPU time printed below is the app's alone.
+                let burst = Process()
+                burst.executableURL = URL(fileURLWithPath: "/bin/sh")
+                burst.arguments = ["-c", "i=0; while [ $i -lt 4000 ]; do mkdir -p \"$1/build/d$i/x\"; : > \"$1/build/d$i/x/out.o\"; i=$((i+1)); done", "sh", docs]
+                try? burst.run()
+                try? await Task.sleep(for: .seconds(1))
+                @MainActor func wait(_ what: String, _ ok: @MainActor () -> Bool) async {
+                    let t = DispatchTime.now().uptimeNanoseconds
+                    while !ok() && DispatchTime.now().uptimeNanoseconds - t < 5_000_000_000 { try? await Task.sleep(for: .milliseconds(20)) }
+                    print(String(format: "%@ after %.2f s (found=%@)", what, Double(DispatchTime.now().uptimeNanoseconds - t) / 1e9, "\(ok())")); fflush(stdout)
+                }
+                fm.createFile(atPath: dl + "/foto.png", contents: Data("x".utf8))
+                await wait("foto.png saved in the quiet folder is found at its path") { core.searchAll("foto.png").first?.path == dl + "/foto.png" }
+                try? fm.moveItem(atPath: dl + "/relatorio.txt", toPath: dl + "/Sub/relatorio.txt")
+                await wait("relatorio.txt moved into a subfolder is found at its new path") { core.searchAll("relatorio").first?.path == dl + "/Sub/relatorio.txt" }
+                print(String(format: "burst running=%@ for %.1f s of wall time; app CPU time during it: %.2f s", "\(burst.isRunning)", Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9, cpu() - cpu0))
+                while burst.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+                for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(500)); print("  names now: \(core.indexStatus.first { $0.path == docs }?.files ?? 0)") }
+                print("Documents-like names after the burst: \(core.indexStatus.first { $0.path == docs }?.files ?? 0) (expected build + 4000 folders d + 4000 x + 4000 out.o = 12001)")
                 exit(0)
             }
         } else if let i = args.firstIndex(of: "--index-settings-proof"), args.count > i + 1 {

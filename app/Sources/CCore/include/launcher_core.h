@@ -12,7 +12,7 @@ char *lc_search_all(Handle *h, const char *query, size_t limit);
 char *lc_index_roots(void);
 size_t lc_index_scan(Handle *h, const char *root);
 char *lc_index_status(Handle *h);
-size_t lc_index_rescan(Handle *h, const char *root, const char *changed);
+size_t lc_index_rescan(Handle *h, const char *root, const char *changed_json);
 void lc_browse_read(const char *dir);
 char *lc_browse(const char *dir, const char *query, size_t limit);
 void lc_learn(Handle *h, const char *query, const char *path);

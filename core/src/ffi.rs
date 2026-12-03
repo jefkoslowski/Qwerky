@@ -89,9 +89,9 @@ pub extern "C" fn lc_index_scan(h: *mut Handle, root: *const c_char) -> usize {
     h.0.lock().unwrap().file_count()
 }
 
-/// Reads again only the folder `changed` under the chosen folder `root`, keeping every other name as it is. Returns the number of names now indexed.
+/// Reads again only the folders in `changed_json` (a JSON array of paths) under the chosen folder `root`, in one update, keeping every other name as it is. Returns the number of names now indexed.
 #[no_mangle]
-pub extern "C" fn lc_index_rescan(h: *mut Handle, root: *const c_char, changed: *const c_char) -> usize {
+pub extern "C" fn lc_index_rescan(h: *mut Handle, root: *const c_char, changed_json: *const c_char) -> usize {
     let Some(h) = (unsafe { h.as_ref() }) else { return 0 };
     let root = PathBuf::from(s(root));
     let (old, others) = {
@@ -100,11 +100,13 @@ pub extern "C" fn lc_index_rescan(h: *mut Handle, root: *const c_char, changed: 
     };
     let budget = files::TOTAL_NAMES.saturating_sub(others);
     let next = match old {
-        Some(old) => files::rescan_dir(&old, std::path::Path::new(&s(changed)), budget),
-        None => files::scan_root(&root, budget),
+        Some(old) => files::rescan_dirs(&old, &serde_json::from_str::<Vec<PathBuf>>(&s(changed_json)).unwrap_or_default(), budget),
+        None => Some(files::scan_root(&root, budget)),
     };
     let mut e = h.0.lock().unwrap();
-    e.set_root(next);
+    if let Some(next) = next {
+        e.set_root(next);
+    }
     e.file_count()
 }
 
