@@ -246,15 +246,31 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         refresh(animated: false)
     }
 
-    /// Restyles the open or hidden panel at once; rows are rebuilt by `refresh`.
-    func apply(_ t: Theme) {
+    private var swapToken = 0
+
+    /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. A swap that changes the window's margin cannot crossfade, since the old theme's picture would sit off its place by the window's growth; the panel fades out, takes the new theme and size at once while it is out, and fades in. `done` runs once the theme is applied.
+    func apply(_ t: Theme, done: @escaping @MainActor () -> Void = {}) {
+        swapToken += 1
+        let token = swapToken, hideAt = hideToken
+        guard isVisible && animates && Backdrop.margin(for: t) != backdrop.margin else {
+            // A fade-out left unfinished by an earlier swap would leave the panel clear.
+            if panel.alphaValue < 1 && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.08; panel.animator().alphaValue = 1 } }
+            applyNow(t); done(); return
+        }
+        NSAnimationContext.runAnimationGroup({ c in c.duration = 0.1; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // A newer swap or a hide that came meanwhile wins.
+                guard let self, token == self.swapToken, hideAt == self.hideToken, self.isVisible else { return }
+                self.applyNow(t); done()
+                NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 }
+            }
+        })
+    }
+
+    private func applyNow(_ t: Theme) {
         theme = t
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        // The crossfade draws the old theme's picture pinned to the layer's corner, so across a margin change it would sit off its place by the window's growth. Such a swap is drawn only at each theme's own place: the new theme fades in instead.
-        let marginChanges = (Backdrop.usesShapes(t) ? Backdrop.glassMargin : 0) != backdrop.margin
-        debugCrossfaded = false
-        if isVisible && animates && !marginChanges {
-            debugCrossfaded = true
+        if isVisible && animates && Backdrop.margin(for: t) == backdrop.margin {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.2
@@ -336,12 +352,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for p in panes { p.apply(t) }
         modeBar.apply(t)
         emojiGrid.theme = t
-        // A theme change resizes the window at once, under the crossfade: the window's clear margin changes with the theme, and a glide would draw the glass that many points off its place meanwhile.
+        // A theme change resizes the window at once: the window's clear margin changes with the theme, and a glide would draw the glass that many points off its place meanwhile.
         refresh(animated: false)
-        if isVisible && animates && marginChanges {
-            panel.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { c in c.duration = 0.2; panel.animator().alphaValue = 1 }
-        }
     }
 
     // MARK: show / hide
@@ -963,9 +975,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return glass ? (backdrop.margin == Backdrop.glassMargin && !panel.hasShadow && abs(room - 2 * Backdrop.glassMargin) < 0.5)
                      : (backdrop.margin == 0 && panel.hasShadow && abs(room) < 0.5)
     }
+    /// Whether the content layer is crossfading between two themes; Core Animation keys a transition by its own name.
+    var debugCrossfading: Bool { backdrop.layer?.animation(forKey: kCATransition) != nil }
     /// Top edge of the glass as it is on screen, from the window and the glass view, not from this controller's bookkeeping.
-    /// Whether the last theme change crossfaded the content layer.
-    private(set) var debugCrossfaded = false
     var debugGlassTop: CGFloat { panel.frame.minY + backdrop.glassFrame.maxY }
     /// Whether the first clipboard row's title is cut: drawn narrower than its text.
     var debugFirstTitleCut: Bool {

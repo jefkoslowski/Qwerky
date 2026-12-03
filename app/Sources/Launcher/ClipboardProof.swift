@@ -14,16 +14,17 @@ extension AppDelegate {
             @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) } }
             @MainActor func key(_ c: String, _ code: UInt16, _ m: NSEvent.ModifierFlags = []) async { panel.debugKey(c, code: code, modifiers: m); await pause(0.25) }
             @MainActor func shot(_ n: String) { panel.captureScreen(to: "\(dir)/\(n).png") }
-            /// A recording of the panel window across a theme swap, so the 0.2 s crossfade is on film; evidence, nothing asserts on it. The recorder needs a moment to start, so the swap waits for it.
-            @MainActor func swapRecording(_ n: String, _ swap: () -> CGFloat) -> CGFloat {
+            /// A recording of the panel window across a theme swap, so the old theme fading out and the new one fading in are on film; evidence, nothing asserts on it. The recorder needs a moment to start, so the swap waits for it.
+            @MainActor func swapRecording(_ n: String, _ swap: () -> Void) async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
                 p.arguments = ["-v", "-V", "2", "-l", "\(panel.debugWindowNumber)", "\(dir)/\(n).mov"]
                 try? p.run()
-                Thread.sleep(forTimeInterval: 0.8)
-                let top = swap()
-                p.waitUntilExit()
-                return top
+                await pause(0.8)
+                swap()
+                // Suspending lets the swap's fade-out completion run on the main actor, which a nested run loop does not serve.
+                await pause(1.2)
+                while p.isRunning { await pause(0.05) }
             }
             @MainActor func fresh() async { panel.hide(); await pause(0.3); panel.toggle(); await pause(0.4) }
             @MainActor func rows() -> [String] { panel.debugListWithBadges }
@@ -214,8 +215,8 @@ extension AppDelegate {
             check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             panel.animates = true
             let glassTop = panel.debugGlassTop
-            var fadingA = true
-            let topA = swapRecording("swap-glass-to-solid") { panel.apply(themes.load("retro-phosphor").theme); fadingA = panel.debugCrossfaded; return panel.debugGlassTop }
+            var fadingA = true, topA = CGFloat.nan
+            await swapRecording("swap-glass-to-solid") { panel.apply(themes.load("retro-phosphor").theme) { [panel] in fadingA = panel!.debugCrossfading; topA = panel!.debugGlassTop } }
             check("a swap that changes the window's margin draws no crossfade, which would show the old theme off its place", !fadingA)
             check("the moment a solid theme is applied, what the panel draws has not moved", abs(topA - glassTop) < 0.5, "\(glassTop) → \(topA)")
             panel.animates = false
@@ -227,8 +228,8 @@ extension AppDelegate {
             shot("6-clipboard-plain")
             check("after the panel widens, the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             panel.animates = true
-            var fadingB = true
-            let topB = swapRecording("swap-solid-to-glass") { panel.apply(themes.load(themes.choice).theme); fadingB = panel.debugCrossfaded; return panel.debugGlassTop }
+            var fadingB = true, topB = CGFloat.nan
+            await swapRecording("swap-solid-to-glass") { panel.apply(themes.load(themes.choice).theme) { [panel] in fadingB = panel!.debugCrossfading; topB = panel!.debugGlassTop } }
             check("and the swap back draws none either", !fadingB)
             check("the moment the glass theme comes back, what the panel draws has not moved", abs(topB - glassTop) < 0.5, "\(glassTop) → \(topB)")
             panel.animates = false

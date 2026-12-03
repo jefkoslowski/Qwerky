@@ -63,6 +63,9 @@ final class Backdrop: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The clear margin around the drawn panel: the glass shapes shadow themselves inside it, and a theme that fills its window has none.
+    static func margin(for t: Theme, shapes: Bool = true) -> CGFloat { shapes && usesShapes(t) ? glassMargin : 0 }
+
     /// `shapes`: the panel draws no glass of its own because its panes and list are glass shapes (see `usesShapes`).
     func configure(_ t: Theme, shapes: Bool = false) {
         Self.release(backing)
@@ -71,7 +74,7 @@ final class Backdrop: NSView {
         pins = []
         content.translatesAutoresizingMaskIntoConstraints = true
         let radius = CGFloat(t.corner_radius)
-        margin = shapes && Self.usesShapes(t) ? Self.glassMargin : 0
+        margin = Self.margin(for: t, shapes: shapes)
         wantsLayer = true
         layer?.cornerRadius = radius
         layer?.masksToBounds = true
