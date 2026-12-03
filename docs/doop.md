@@ -18,6 +18,7 @@ Doop is built from real captures of the built app, not from memory of it. Build 
 - Modes (Search, Text, Leader, Emoji): `LAUNCHER_DATA_DIR` set to a scratch folder, then `--modes-proof <dir>`.
 - Actions and the ⌘K menu: `--actions-proof <dir>` (it refuses to run while TextEdit is open).
 - First run (five steps, dark and light) and the menu-bar menu's titles, shortcuts and Pause behaviour: `LAUNCHER_DATA_DIR` and `LAUNCHER_INDEX_DIRS` set to scratch folders, then `--first-run-proof <dir>`. The menu itself is not captured as a picture; the proof prints its items.
+- The panel on screen over a dark and a white window, every mode, glass included: `LAUNCHER_DATA_DIR` set to a scratch folder, then `--contrast-proof <dir>` (add `--themes daylight` for the light theme).
 
 Each proof writes PNG captures next to its log. The captures are the Before and After pictures for Doop, matched by window size, theme and state.
 
@@ -70,3 +71,4 @@ Each item is a gap the frames do not close yet. Each is checked against a captur
 - **Clipboard (⌘4).** Left out of Doop until LAUN-29 merges; the M3 frame and its menu-bar item are removed.
 - **Scratch paths.** Captures taken from the scratch test folders show a path under the captain's home. Those paths were replaced with the app's default location (`~/Library/Application Support/Launcher`) in the Doop frames. The original capture uploads are on the canvas page “App captures (to delete)”, which the captain should delete.
 - **Open at login.** The Settings · General frame is reported as matching the capture; a visual check of the switch state is still open.
+- **Glass tint and Liquid Dark's grey.** The app now tints every glass pane, and the macOS 15 blur, with the theme's background colour, so Liquid Dark's glass stays dark over light windows; its grey labels are `#AEAEB6` (was `#9A9AA2`) and the Clipboard preview's keycap letters are white. The Doop frames still show the untinted glass and the older grey until they are redrawn from new captures.
