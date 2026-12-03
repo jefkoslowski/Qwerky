@@ -149,6 +149,9 @@ final class ClipboardHistory {
         }
     }
 
+    /// Keeps the write queue busy for `seconds`, so a proof can tell a flush from a write that merely finished on its own.
+    func holdWrites(for seconds: Double) { writer.async { Thread.sleep(forTimeInterval: seconds) } }
+
     /// Waits until every write queued so far is on disk; for proofs and for quitting.
     func flush() { writer.sync {} }
 

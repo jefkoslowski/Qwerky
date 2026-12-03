@@ -198,9 +198,11 @@ extension AppDelegate {
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("an empty history says so", rows() == ["Nothing copied yet. What you copy appears here."], "\(rows())")
             shot("4-clipboard-empty")
+            history.holdWrites(for: 1.5)
             history.add("quit-test", app: nil)
+            let early = (try? String(contentsOfFile: dataFile, encoding: .utf8)) ?? ""
             applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
-            check("quitting writes what was queued", ((try? String(contentsOfFile: dataFile, encoding: .utf8)) ?? "").contains("quit-test"))
+            check("a write held back is not on disk until quitting flushes it", !early.contains("quit-test") && ((try? String(contentsOfFile: dataFile, encoding: .utf8)) ?? "").contains("quit-test"), "before quit: \(early.contains("quit-test"))")
             history.add("stale", app: nil)
             history.days = 1
             history.now = { Date().addingTimeInterval(3 * 86_400) }
