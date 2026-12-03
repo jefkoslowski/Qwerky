@@ -167,6 +167,7 @@ extension AppDelegate {
             await fresh()
             panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("⌘4 switches to Clipboard", panel.debugMode == .clipboard)
+            check("right after ⌘4 the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             check("rows show the newest first with their type and age, and no key hint above them", rows() == ["delta | text · just now", "gamma line one line two | text · just now", "alpha | text · just now", "beta | text · just now"], "\(rows())")
             shot("1-clipboard")
             await type("gam"); await pause(0.3)
@@ -181,7 +182,7 @@ extension AppDelegate {
             let longCopy = String(repeating: "a very long copied sentence ", count: 8)
             await copy(longCopy, app: "Safari", id: "com.apple.Safari")
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
-            check("a long copy is cut at the end of its title and its type and age still shows", panel.debugSubtitlesWhole && rows().first?.hasSuffix("| text · just now") == true, "\(rows())")
+            check("a long copy is cut at the end of its title and its type and age still shows", panel.debugFirstTitleCut && panel.debugSubtitlesWhole && rows().first?.hasSuffix("| text · just now") == true, "\(rows())")
             history.delete(longCopy)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
 

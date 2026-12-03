@@ -810,8 +810,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         f.size.height = max(h, 190 + Self.barH)
         f.size.width = max(panesW, minW + (previewEntry == nil ? 0 : Self.previewW + 12))
         f.origin = NSPoint(x: mid - f.width / 2, y: top - f.height)
-        // The list is as wide as the panel, so the highlight takes the width the panel is about to have.
-        moveHighlight(to: selectedRow, animated: animated && moves && panel.isVisible, widen: f.width - panel.frame.width)
+        let chosen = selectedRow
         if animated && moves && panel.isVisible {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.2
@@ -820,10 +819,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 ctx.allowsImplicitAnimation = true
                 panel.animator().setFrame(f, display: true)
                 panel.contentView?.layoutSubtreeIfNeeded()
+            } completionHandler: { [weak self] in
+                // The rows only reach their final size and place once the panel has its new frame.
+                MainActor.assumeIsolated { if let row = chosen, row.superview != nil { self?.highlight.frame = row.frame } }
             }
+            moveHighlight(to: chosen, animated: true)
         } else {
             panel.setFrame(f, display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
+            moveHighlight(to: chosen, animated: false)
         }
     }
 
@@ -850,10 +854,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return ([Self.shortPath(first.dir)] + levels.dropFirst().map { ($0.dir as NSString).lastPathComponent }).joined(separator: " › ")
     }
 
-    private func moveHighlight(to row: RowView?, animated: Bool, widen: CGFloat = 0) {
+    private func moveHighlight(to row: RowView?, animated: Bool) {
         guard let row else { highlight.isHidden = true; highlightShown = false; return }
-        var target = row.frame
-        target.size.width += widen
+        let target = row.frame
         highlight.isHidden = false
         if animated && highlightShown {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -929,8 +932,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     /// Points by which the chosen row's right edge passes the highlight's.
     var debugHighlightShort: CGFloat {
-        guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return -1 }
+        guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return .infinity }
         return row.frame.maxX - highlight.frame.maxX
+    }
+    /// Whether the first clipboard row's title is cut: drawn narrower than its text.
+    var debugFirstTitleCut: Bool {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard let t = listStack.arrangedSubviews.compactMap({ ($0 as? RowView)?.titleField }).first else { return false }
+        return t.frame.width < t.fittingSize.width - 0.5
     }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
 
@@ -1680,6 +1689,8 @@ final class RowView: NSView {
     let badge: String?
     /// Set on two-line rows, to check the type and age is drawn whole.
     private(set) var subtitleField: NSTextField?
+    private(set) var titleField: NSTextField?
+    static let minWidth: CGFloat = 300
     init(theme: Theme, icon: NSImage?, title: String, badge: String?, twoLines: Bool = false) {
         self.title = title
         self.badge = badge
@@ -1702,6 +1713,7 @@ final class RowView: NSView {
             b.font = theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
             subtitleField = b
+            titleField = t
             let col = NSStackView(views: [t, b])
             col.orientation = .vertical
             col.alignment = .leading
@@ -1726,7 +1738,7 @@ final class RowView: NSView {
             s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minWidth),
         ])
     }
 
