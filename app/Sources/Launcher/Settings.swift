@@ -24,6 +24,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { panel.endPreview() }
     func windowWillClose(_ notification: Notification) { panel.endPreview() }
 
+    var windowFrame: NSRect? { window?.frame }
+
     func show() {
         if window == nil { build() }
         reloadThemes()
@@ -74,7 +76,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let id = themeIDs[themePicker.indexOfSelectedItem]
         let r = themes.load(id)
         themes.setChoice(id)
-        panel.preview(r.theme)
+        panel.preview(r.theme, beside: window?.frame)
         panel.themeWarning = core.warningLine(theme: r.warning)
         status.stringValue = r.warning ?? ""
     }

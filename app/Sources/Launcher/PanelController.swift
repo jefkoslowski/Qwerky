@@ -159,11 +159,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible }
 
-    func toggle() { isVisible && !hiding ? hide() : show() }
+    func toggle() { isVisible && !hiding && !previewing ? hide() : show() }
 
-    func show(takeKey: Bool = true) {
+    func show(takeKey: Bool = true, beside: NSRect? = nil) {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        let screen = beside.flatMap { r in NSScreen.screens.first { $0.frame.intersects(r) } }
+            ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         generation += 1
         latest.set(generation)
         hideToken += 1
@@ -178,7 +179,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         results = suggestions()
         let wasVisible = panel.isVisible
         refresh(animated: false)
-        if let f = screen?.visibleFrame, !wasVisible {
+        if let f = screen?.visibleFrame, !wasVisible, let r = beside {
+            placeBeside(r, in: f)
+        } else if let f = screen?.visibleFrame, !wasVisible {
             panel.setFrameTopLeftPoint(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.78))
         }
         if !wasVisible && animates { panel.alphaValue = 0 }
@@ -230,13 +233,26 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { if !previewing { hide() } }
 
     /// A theme picked in Settings shows on the open panel, so its crossfade can be watched; the panel does not take focus from Settings.
-    func preview(_ t: Theme) {
+    func preview(_ t: Theme, beside settings: NSRect?) {
         if panel.isVisible && !hiding { apply(t); return }
         previewing = true
-        show(takeKey: false)
+        show(takeKey: false, beside: settings)
         DispatchQueue.main.asyncAfter(deadline: .now() + (animates ? 0.25 : 0)) { [weak self] in
             MainActor.assumeIsolated { if self?.previewing == true { self?.apply(t) } }
         }
+    }
+
+    /// To the right of `r`, else to its left, else above or below it; never over it, so the theme picker stays clickable.
+    private func placeBeside(_ r: NSRect, in f: NSRect) {
+        let w = panel.frame.width, h = panel.frame.height, gap: CGFloat = 12
+        var x = r.maxX + gap
+        var top = min(r.maxY, f.maxY)
+        if x + w > f.maxX { x = r.minX - gap - w }
+        if x < f.minX {
+            x = min(max(r.minX, f.minX), f.maxX - w)
+            top = r.maxY + gap + h <= f.maxY ? r.maxY + gap + h : r.minY - gap
+        }
+        panel.setFrameTopLeftPoint(NSPoint(x: x, y: top))
     }
 
     /// Settings closed or lost focus: the preview panel goes away.
@@ -505,6 +521,11 @@ final class LauncherPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Draws but never takes clicks.
+final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 @MainActor
 final class PaneView: NSView {
     private let iconView = NSImageView()
@@ -517,7 +538,9 @@ final class PaneView: NSView {
     private var glass: NSView?
     /// Everything the pane draws; it moves into the pane's glass shape when there is one.
     private let body = NSView()
-    var active = false { didSet { layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
+    /// The focus outline lives inside `body` so it draws above the glass shape, with the glass's own corner radius.
+    private let outline = PassthroughView()
+    var active = false { didSet { outline.layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
 
     /// Enters from the left over about 200 ms while fading in.
     func slideIn() {
@@ -540,7 +563,8 @@ final class PaneView: NSView {
         captionLabel = NSTextField(labelWithString: caption)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.borderWidth = 1.5
+        outline.wantsLayer = true
+        outline.layer?.borderWidth = 1.5
         body.frame = bounds
         body.autoresizingMask = [.width, .height]
         addSubview(body)
@@ -551,6 +575,9 @@ final class PaneView: NSView {
             v.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(v)
         }
+        outline.frame = body.bounds
+        outline.autoresizingMask = [.width, .height]
+        body.addSubview(outline)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 150),
             captionLabel.topAnchor.constraint(equalTo: body.topAnchor, constant: 8),
@@ -594,7 +621,8 @@ final class PaneView: NSView {
         nameLabel.font = t.font(-1, weight: .medium)
         nameLabel.textColor = t.text
         iconView.contentTintColor = t.secondary
-        layer?.borderColor = (active ? t.accent : t.border).cgColor
+        outline.layer?.borderColor = (active ? t.accent : t.border).cgColor
+        outline.layer?.cornerRadius = Backdrop.usesShapes(t) ? min(CGFloat(t.corner_radius), 18) : min(CGFloat(t.corner_radius), 12)
     }
 
     func setField(_ f: NSTextField) {
