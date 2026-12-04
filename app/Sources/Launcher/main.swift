@@ -565,11 +565,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let free = Hotkey(key: UInt32(kVK_F9), mods: UInt32(controlKey | optionKey))
                 f.use(free)
                 check("a free shortcut is set and kept in config.toml", prefs.hotkey == free && hotkeyOK && (try? String(contentsOfFile: configPath, encoding: .utf8))?.contains("hotkey_key_code = \(kVK_F9)") == true, f.note)
+                // Record… as a person uses it: press the button, then the keys, which reach the window through the application.
+                let recorded = Hotkey(key: UInt32(kVK_F8), mods: UInt32(controlKey | optionKey))
+                f.go(.hotkey)
+                check("Record… waits for the keys", f.debugClick("Record…") && f.debugTexts.contains("Press the new shortcut…"))
+                if let w = f.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_F8)) { NSApp.sendEvent(e) }
+                await pause(0.2)
+                check("the recorded keys become the shortcut and the button is back", prefs.hotkey == recorded && f.note == "Shortcut set to \(recorded.text)." && f.debugTexts.contains("Record…"), f.note)
                 // Another registration of the same combination in this app stands for another app holding it.
                 let held = Hotkey(key: UInt32(kVK_F10), mods: UInt32(controlKey | optionKey))
                 _ = hotkeys.registerItems([held])
                 f.use(held); await pause(0.2)
-                check("a taken shortcut says so and the old one stays", prefs.hotkey == free && f.note.contains("already used by another app") && f.note.contains(free.text), f.note)
+                check("a taken shortcut says so and the old one stays", prefs.hotkey == recorded && f.note.contains("already used by another app") && f.note.contains(recorded.text), f.note)
                 f.captureScreen(to: "\(dir)/3-hotkey-taken.png")
                 _ = hotkeys.registerItems(prefs.items.hotkeys.map(\.hotkey))
                 f.go(.folders)
