@@ -164,7 +164,7 @@ extension AppDelegate {
             // A learned abbreviation matching Safari alone so Search also tests a selected row's badge ("“safa” used 1×").
             if let safari = core.search("saf").first { core.learn("safa", path: safari.path) }
 
-            let allStates: [(name: String, setUp: @MainActor () async -> Void)] = [
+            var allStates: [(name: String, setUp: @MainActor () async -> Void)] = [
                 ("search", { await open(.search); await type("saf") }),
                 ("search-learned", { await open(.search); await type("safa") }),
                 ("search-actions", { await open(.search); await type("saf"); await key("\t", 48) }),
@@ -176,7 +176,8 @@ extension AppDelegate {
                 ("clipboard", { await open(.clipboard) }),
                 ("clipboard-off", { await open(.clipboard, history: false) }),
                 ("emoji", { await open(.emoji) }),
-            ] + rowStates
+            ]
+            allStates.append(contentsOf: rowStates)
             let states: [(name: String, setUp: @MainActor () async -> Void)]
             let includeToast: Bool
             if let wanted = stateNames {
