@@ -102,7 +102,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     func windowDidResignKey(_ notification: Notification) { panel.endPreview() }
     /// Privacy shows answers that change in System Settings (Accessibility, Full Disk Access, the clipboard's Paste from Other Apps),
     /// so coming back from there reads them again.
-    func windowDidBecomeKey(_ notification: Notification) { if tab == .privacy { rebuildPage(keepingScroll: true) } }
+    func windowDidBecomeKey(_ notification: Notification) { if tab == .privacy { rebuildPage() } }
     func debugBecomeKey() { windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification)) }
     /// The state label in the row titled `title`, as drawn now.
     func debugRowControlText(_ title: String) -> String {
@@ -125,22 +125,23 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     func debugClose() { window?.performClose(nil) }
 
     func show(_ t: SettingsTab? = nil) {
+        let wasVisible = window?.isVisible == true
         if window == nil { build() }
-        if let t { select(t) } else { rebuildPage() }
+        if let t { select(t) } else { rebuildPage(keepingScroll: wasVisible) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
     /// Redraws the page on screen when something it shows has changed (the index finishing a read).
     func refreshIndex() { if tab == .index, window?.isVisible == true { rebuildPage() } }
-    func refreshUpdates() { if tab == .about, window?.isVisible == true { rebuildPage(keepingScroll: true) } }
+    func refreshUpdates() { if tab == .about, window?.isVisible == true { rebuildPage() } }
 
     func select(_ t: SettingsTab) {
         tab = t
         status.stringValue = ""
         if !visibleTabs.contains(t) { search.stringValue = ""; visibleTabs = SettingsTab.allCases; sidebar.reloadData() }
         if let i = visibleTabs.firstIndex(of: t) { sidebar.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false) }
-        rebuildPage()
+        rebuildPage(keepingScroll: false)
     }
 
     // MARK: window
@@ -274,7 +275,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         guard visibleTabs.indices.contains(r), visibleTabs[r] != tab || scroll.documentView == nil else { return }
         tab = visibleTabs[r]
         status.stringValue = ""
-        rebuildPage()
+        rebuildPage(keepingScroll: false)
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -286,8 +287,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
 
     // MARK: page
 
-    /// `keepingScroll`: a refresh while someone reads the page leaves it where it was instead of returning to the top.
-    func rebuildPage(keepingScroll: Bool = false) {
+    /// In-page refreshes keep the scroll offset so editing a lower row does not jump back to the top; switching tabs or reopening passes `false`.
+    func rebuildPage(keepingScroll: Bool = true) {
         let y = scroll.contentView.bounds.origin.y
         liveTimer?.invalidate(); liveTimer = nil
         handlers = []
@@ -331,15 +332,18 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
         ])
         if keepingScroll {
-            doc.layoutSubtreeIfNeeded()
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(y, max(0, doc.frame.height - scroll.contentView.bounds.height))))
+            scroll.layoutSubtreeIfNeeded()
+            let maxY = max(0, doc.frame.height - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(y, maxY))))
             scroll.reflectScrolledClipView(scroll.contentView)
         } else {
-            scroll.documentView?.scroll(.zero)
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
     func debugScroll(to y: CGFloat) { scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView) }
     var debugScrollY: CGFloat { scroll.contentView.bounds.origin.y }
+    var debugMaxScrollY: CGFloat { max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height) }
 
     /// Every string on the page on screen, for the proofs.
     var debugPageText: String {
@@ -503,6 +507,14 @@ extension SettingsController {
             guard let s = v as? NSStackView, s.orientation == .horizontal else { return false }
             return s.arrangedSubviews.first.map { allViews($0).contains { ($0 as? NSTextField)?.stringValue == title } } ?? false
         }
+    }
+
+    /// Presses the button titled `buttonTitle` inside the row titled `title`.
+    @discardableResult func debugClick(row title: String, button buttonTitle: String) -> Bool {
+        guard let r = debugRow(title),
+              let b = allViews(r).compactMap({ $0 as? NSButton }).first(where: { $0.title == buttonTitle }) else { return false }
+        b.performClick(nil)
+        return true
     }
 
     /// Flips the switch, or picks segment `index` of the segmented control, in the row titled `title`.

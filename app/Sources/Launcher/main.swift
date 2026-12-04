@@ -193,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof")
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
@@ -684,6 +684,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if args.contains("--drift-proof") {
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("needs LAUNCHER_DATA_DIR"); exit(2) }
             runDriftProof(dir: args[(args.firstIndex(of: "--drift-proof") ?? 0) + 1])
+        } else if let i = args.firstIndex(of: "--settings-scroll-proof"), args.count > i + 1 {
+            // In-page Settings changes keep scroll position while tab switches and fresh opens start at the top.
+            panel.animates = false
+            runSettingsScrollProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--actions-proof"), args.count > i + 1 {
             // Actions by item type, ⌘K, Quit confirmation and per-item shortcuts, through the panel window's key dispatch, over scratch data and index folders.
             let dir = args[i + 1]
