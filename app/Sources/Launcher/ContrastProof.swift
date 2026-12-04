@@ -65,14 +65,15 @@ private struct Capture {
 
 extension AppDelegate {
     /// Labels a glass theme draws in its secondary colour must read over a light window as they do over a dark one: over a white window
-    /// Liquid Dark's glass shapes once turned mid-grey and those labels nearly vanished, and over a dark window Daylight's did. The real panel
-    /// is shown in every mode over a solid backdrop window, its region is captured from the screen at full resolution, and every label drawn
-    /// in the theme's secondary colour, and the letters of the preview's keycaps, is measured from the capture. 4.5:1 is the least contrast
-    /// Apple's Human Interface Guidelines ask of text under 18 points; `strict` themes must reach it, the others are printed for comparison.
-    /// Labels on the selection highlight are printed apart: the highlight is its own surface. The empty field's placeholder is measured too,
-    /// against a lower bar of its own that `strictPlaceholder` themes must reach. After each theme's states over a window, the notice shown after
-    /// Enter is captured over it the same way: its text, and the band just above and below it, where a dark outline would show.
-    func runContrastProof(dir: String, themeIds: [String], strict: Set<String>, strictPlaceholder: Set<String>) {
+    /// Liquid Dark's glass shapes once turned mid-grey and those labels nearly vanished, and over a dark window Daylight's did. Every theme's
+    /// selected row (both its title and its secondary text: badges and Clipboard's type and age line) must also read against the selection
+    /// highlight. The real panel is shown in every mode over a solid backdrop window, its region is captured from the screen at full resolution,
+    /// and every secondary label, keycap letter and selected row title is measured from the capture. 4.5:1 is the least contrast Apple's Human
+    /// Interface Guidelines ask of text under 18 points; `strict` themes must reach it off the highlight, and every theme must reach it on the
+    /// highlight. The empty field's placeholder is measured too, against a lower bar of its own that `strictPlaceholder` themes must reach.
+    /// After each theme's states over a window, the notice shown after Enter is captured over it the same way: its text, and the band just above
+    /// and below it, where a dark outline would show.
+    func runContrastProof(dir: String, themeIds: [String], strict: Set<String>, strictPlaceholder: Set<String>, stateNames: [String]? = nil) {
         // A placeholder is faint by design: glass draws a dark theme's system placeholder at 2.3 to 2.5:1 over dark and light windows. One the
         // glass or the blur has swallowed falls well under 2:1, as the macOS 15 blur's did once tinted (1.1:1 over a white window). A light
         // theme's system placeholder is fainter by design, about 1.7:1 on Daylight's own near-white, so it is printed rather than held to it.
@@ -160,9 +161,12 @@ extension AppDelegate {
                 rowCounts[name] = n
                 rowStates.append((name, { await open(.search); await type(query) }))
             }
+            // A learned abbreviation so Search also tests a selected row's badge ("“sfi” used 1×").
+            if let safari = core.search("saf").first { core.learn("sfi", path: safari.path) }
 
-            let states: [(name: String, setUp: @MainActor () async -> Void)] = [
+            let allStates: [(name: String, setUp: @MainActor () async -> Void)] = [
                 ("search", { await open(.search); await type("saf") }),
+                ("search-learned", { await open(.search); await type("sfi") }),
                 ("search-actions", { await open(.search); await type("saf"); await key("\t", 48) }),
                 ("search-menu", { await open(.search); await type("saf"); await key("k", 40, .command) }),
                 ("search-nothing", { await open(.search); await type("zqxj") }),
@@ -172,7 +176,20 @@ extension AppDelegate {
                 ("clipboard", { await open(.clipboard) }),
                 ("clipboard-off", { await open(.clipboard, history: false) }),
                 ("emoji", { await open(.emoji) }),
-            ]
+            ] + rowStates
+            let states: [(name: String, setUp: @MainActor () async -> Void)]
+            let includeToast: Bool
+            if let wanted = stateNames {
+                let known = Set(allStates.map(\.name) + ["toast"])
+                let unknown = wanted.filter { !known.contains($0) }
+                guard unknown.isEmpty else { print("Unknown --states: \(unknown.joined(separator: ", "))"); exit(2) }
+                let keep = Set(wanted)
+                states = allStates.filter { keep.contains($0.name) }
+                includeToast = keep.contains("toast")
+            } else {
+                states = allStates
+                includeToast = true
+            }
             let backdrops: [(name: String, color: NSColor)] = [("dark", NSColor(srgbRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)), ("light", .white)]
             let backdrop = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
             backdrop.isReleasedWhenClosed = false
@@ -185,7 +202,7 @@ extension AppDelegate {
                 let theme = panel.theme
                 for b in backdrops {
                     backdrop.backgroundColor = b.color
-                    for s in states + rowStates {
+                    for s in states {
                         await s.setUp()
                         if let n = rowCounts[s.name], panel.debugRows.count != n {
                             failed += 1
@@ -227,14 +244,14 @@ extension AppDelegate {
                             continue
                         }
                         let pick = panel.debugSelectionFrame
-                        @MainActor func measure(_ text: String, _ rect: NSRect, least: Double, kind: String, held: Set<String>) {
+                        @MainActor func measure(_ text: String, _ rect: NSRect, least: Double, kind: String, held: Set<String>, requireOnSelection: Bool = false) {
                             let sr = panel.panel.convertToScreen(rect)
                             let k = CGFloat(shot.width) / frame.width
                             let r = CGRect(x: (sr.minX - frame.minX) * k, y: (frame.maxY - sr.maxY) * k, width: sr.width * k, height: sr.height * k)
                             guard let m = shot.contrast(in: r) else { return }
                             let onPick = pick.map { $0.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? false
                             let pass = m.ratio >= least
-                            let counts = held.contains(id) && !onPick
+                            let counts = onPick ? requireOnSelection : held.contains(id)
                             if counts && !pass { failed += 1 }
                             let tag = counts ? (pass ? "ok  " : "FAIL") : "info"
                             func hex(_ c: (Int, Int, Int)) -> String { String(format: "#%02X%02X%02X", c.0, c.1, c.2) }
@@ -243,10 +260,11 @@ extension AppDelegate {
                         }
                         let labels = panel.debugSecondaryLabels(theme)
                         if labels.isEmpty { print("info \(id) \(b.name) \(s.name): no label in the secondary colour") }
-                        for l in labels { measure(l.text, l.rect, least: 4.5, kind: "", held: strict) }
+                        for l in labels { measure(l.text, l.rect, least: 4.5, kind: "", held: strict, requireOnSelection: true) }
+                        if let title = panel.debugSelectedTitle { measure(title.text, title.rect, least: 4.5, kind: "title ", held: [], requireOnSelection: true) }
                         if let p = panel.debugPlaceholder { measure(p.text, p.rect, least: placeholderLeast, kind: "placeholder ", held: strictPlaceholder) }
                     }
-                    await measureToast(theme: id, backdrop: b, window: backdrop)
+                    if includeToast { await measureToast(theme: id, backdrop: b, window: backdrop) }
                 }
             }
             backdrop.orderOut(nil)

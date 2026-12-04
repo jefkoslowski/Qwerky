@@ -999,8 +999,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return .infinity }
         return row.frame.maxX - highlight.frame.maxX
     }
-    /// Every visible text the panel draws in `t`'s secondary colour, and the keycaps' letters in its text colour (the red Delete keycap is
-    /// destructive red by design, not a secondary label), with its box in window coordinates.
+    /// Every visible text the panel draws in `t`'s secondary colour, every row's badge/subtitle (selected rows may take another colour),
+    /// and the keycaps' letters in its text colour (the red Delete keycap is destructive red by design, not a secondary label), with its box in window coordinates.
     func debugSecondaryLabels(_ t: Theme) -> [(text: String, rect: NSRect)] {
         panel.contentView?.layoutSubtreeIfNeeded()
         func same(_ c: NSColor?, _ want: NSColor) -> Bool {
@@ -1011,7 +1011,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         func walk(_ v: NSView) {
             guard !v.isHidden, v.alphaValue > 0 else { return }
             if let f = v as? NSTextField, !f.stringValue.isEmpty,
-               same(f.textColor, t.secondary) || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
+               same(f.textColor, t.secondary) || f.identifier?.rawValue == "row-badge" || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
             if let g = v as? EmojiGrid { let f = g.debugFoot; if !f.text.isEmpty { out.append((f.text, g.convert(f.rect, to: nil))) } }
             v.subviews.forEach(walk)
         }
@@ -1041,6 +1041,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard field.stringValue.isEmpty, let p = field.placeholderAttributedString, let tc = (field.currentEditor() as? NSTextView)?.textContainer,
               let holder = field.superview else { return nil }
         return p.size().width <= min(field.bounds.width - 2 * tc.lineFragmentPadding, holder.bounds.width)
+    }
+    /// The selected row's title and its box in window coordinates, while a row is selected.
+    var debugSelectedTitle: (text: String, rect: NSRect)? {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard highlightShown, !highlight.isHidden,
+              let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }),
+              let t = row.titleField, !t.stringValue.isEmpty else { return nil }
+        return (t.stringValue, t.convert(t.bounds, to: nil))
     }
     /// The main field's placeholder and its box in window coordinates while the field is empty: the left half of the text, since the caret
     /// blinks at the field's centre.
@@ -1850,6 +1858,7 @@ final class RowView: NSView {
         // AppKit would widen the window to fit it, to the right of its fixed left edge.
         t.lineBreakMode = .byTruncatingTail
         t.setContentCompressionResistancePriority(Self.titleResistance, for: .horizontal)
+        titleField = t
         var views: [NSView] = icon == nil ? [t] : [img, t]
         if twoLines {
             // Prototype rows: the title is cut at its end over a "type · age" line that always shows.
@@ -1857,8 +1866,8 @@ final class RowView: NSView {
             let b = NSTextField(labelWithString: badge ?? "")
             b.font = theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
+            b.identifier = NSUserInterfaceItemIdentifier("row-badge")
             subtitleField = b
-            titleField = t
             let col = NSStackView(views: [t, b])
             col.orientation = .vertical
             col.alignment = .leading
@@ -1870,6 +1879,7 @@ final class RowView: NSView {
             // window under Daylight), so it takes the title's size, as a disclosure chevron does.
             b.font = badge == Self.groupChevron ? theme.font(weight: .medium) : theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
+            b.identifier = NSUserInterfaceItemIdentifier("row-badge")
             // A long path gives way (its middle is cut) before the title does.
             b.lineBreakMode = .byTruncatingMiddle
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
