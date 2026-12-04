@@ -481,7 +481,7 @@ extension SettingsController {
         let settings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
         return [
             group([
-                row("Everything stays on this Mac", "Launcher reads the names of files and folders under the folders you chose, never their contents, and, while the clipboard history is on, the text and pictures you copy. It uses no network and sends nothing anywhere."),
+                row("Everything stays on this Mac", "Launcher reads the names of files and folders under the folders you chose, never their contents, and, while the clipboard history is on, the text and pictures you copy. The only thing it uses the network for is looking for and downloading new versions of itself (About & updates, which you can turn off); nothing about you, your files or your use is sent."),
             ]),
             header("Clipboard history"),
             group([
@@ -643,7 +643,21 @@ extension SettingsController {
                 row("Verified by Apple", v.detail, control: label(v.verified ? "Yes" : "No", weight: .medium, color: v.verified ? .systemGreen : .secondaryLabelColor)),
                 row("Licenses", "The libraries built into Launcher.", control: button("Licenses") { [unowned self] in showLicenses() }),
             ]),
-        ]
+        ] + updatesGroup()
+    }
+
+    /// Update controls, shown only in a build that knows where its updates come from, so no control is left without an effect.
+    private func updatesGroup() -> [NSView] {
+        guard host.updatesAvailable else {
+            return [group([row("Updates", "This build has no update address, so it never uses the network. Install new versions from the website.")])]
+        }
+        let channels = UpdateChannel.allCases
+        return [group([
+            row("Check for updates", host.updateStatus, control: button("Check now") { [unowned self] in host.checkForUpdatesNow() }),
+            row("Check automatically", "Looks once a day. Only the update list is requested; nothing about you or your files is sent.", control: toggle(host.prefs.checkForUpdates) { [unowned self] on in host.change { $0.checkForUpdates = on }; rebuildPage(keepingScroll: true) }),
+            row("Automatically download updates", host.prefs.checkForUpdates ? "A new version is downloaded, checked against Launcher's signature and kept ready; you choose when to restart." : "Turn on Check automatically first.", control: toggle(host.prefs.autoDownloadUpdates) { [unowned self] on in host.change { $0.autoDownloadUpdates = on } }),
+            row("Channel", "Beta also offers versions still being tried.", control: popup(channels.map(\.rawValue), selected: channels.firstIndex(of: host.prefs.updateChannel) ?? 0) { [unowned self] i in host.change { $0.updateChannel = channels[i] } }),
+        ])]
     }
 
     private func showLicenses() {

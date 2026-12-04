@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var prefs: Prefs
     let hotkeys = HotkeyCenter()
     let history: ClipboardHistory
+    var updater: Updater!
 
     override init() {
         let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
@@ -99,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         history.prune()
         // The proofs name a mode of their own with a --flag; only a normal run watches the real clipboard.
         if !args.contains(where: { $0.hasPrefix("--") }) { history.start() }
+        updater = Updater(config: .fromBundle(proof: args.contains("--update-proof")), dataDir: dataDir) { [unowned self] in self.prefs }
+        updater.onChange = { [weak self] in self?.settings?.refreshUpdates() }
+        if !args.contains(where: { $0.hasPrefix("--") }) { updater.startSchedule() }
         let t = themes.load(themes.choice)
         // A choice saved under an old theme id moves to the theme that replaced it.
         if t.warning == nil && t.id != themes.choice { themes.setChoice(t.id) }
@@ -147,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pause.target = self
         pauseItem = pause
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        if updater.isConfigured { menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesNow), keyEquivalent: "").target = self }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
@@ -665,6 +670,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.animates = false
             let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid-dark", "daylight"]
             runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid-dark"])
+        } else if let i = args.firstIndex(of: "--update-proof"), args.count > i + 1 {
+            // Update checks, downloads, signature checks, the dialog and the install over scratch files; never reads a real feed.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The update proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runUpdateProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
             // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
@@ -840,6 +850,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showPanel() { panel.show() }
     @objc func showClipboard() { panel.showClipboard() }
     @objc func showSettings() { settings.show() }
+    @objc func checkForUpdatesNow() { Task { await updater.checkNow() } }
+    var updatesAvailable: Bool { updater.isConfigured }
+    var updateStatus: String { updater.statusLine }
 
     /// With a Dock icon, a click on it opens Settings.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -879,6 +892,8 @@ extension AppDelegate: SettingsHost {
         Log.shared.setLevel(next.logLevel)
         Log.shared.debug("settings changed")
         syncMenuKeys()
+        // Turning checking on looks at once, not at the next daily round.
+        if !old.checkForUpdates && next.checkForUpdates { Task { await updater.checkAutomatically() } }
         if old.showMenuIcon != next.showMenuIcon { item.isVisible = next.showMenuIcon }
         if old.showDockIcon != next.showDockIcon { NSApp.setActivationPolicy(next.showDockIcon ? .regular : .accessory) }
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }

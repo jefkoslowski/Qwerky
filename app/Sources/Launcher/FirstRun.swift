@@ -110,7 +110,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             views = [appIcon()] + heading("Welcome to Launcher", "Open anything with a few keystrokes. It runs only on your Mac.") + [
                 feature("magnifyingglass", .systemGray, "Fast and fuzzy", "Type a few letters of an app, file or folder."),
                 feature("brain", .systemOrange, "Learns from you", "Remembers the abbreviations you use. Stored only on this Mac."),
-                feature("lock.shield", .systemGreen, "Private by design", "No account, no network, no data collection."),
+                feature("lock.shield", .systemGreen, "Private by design", "No account and no data collection. It only looks for new versions of itself."),
             ]
         case .permissions:
             views = heading("Two permissions", "Both are optional. Nothing leaves your Mac.") + [

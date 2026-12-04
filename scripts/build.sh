@@ -8,7 +8,11 @@ APP=build/Launcher.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$(cd app && swift build -c release --show-bin-path)/Launcher" "$APP/Contents/MacOS/Launcher"
-cat > "$APP/Contents/Info.plist" <<'P'
+# LAUNCHER_VERSION and LAUNCHER_BUILD name a release. LAUNCHER_UPDATE_FEED (an https address of the update list) and
+# LAUNCHER_UPDATE_PUBLIC_KEY (from scripts/update-tool.swift keygen) switch update checks on; without both the app never uses the network.
+VERSION=${LAUNCHER_VERSION:-0.1.0}
+BUILD=${LAUNCHER_BUILD:-1}
+cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -16,12 +20,18 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>Launcher</string>
 <key>CFBundleExecutable</key><string>Launcher</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P
+if [ -n "${LAUNCHER_UPDATE_FEED:-}" ] || [ -n "${LAUNCHER_UPDATE_PUBLIC_KEY:-}" ]; then
+  : "${LAUNCHER_UPDATE_FEED:?set both LAUNCHER_UPDATE_FEED and LAUNCHER_UPDATE_PUBLIC_KEY}"
+  : "${LAUNCHER_UPDATE_PUBLIC_KEY:?set both LAUNCHER_UPDATE_FEED and LAUNCHER_UPDATE_PUBLIC_KEY}"
+  case "$LAUNCHER_UPDATE_FEED" in https://*) ;; *) echo "LAUNCHER_UPDATE_FEED must be an https address" >&2; exit 1 ;; esac
+  /usr/libexec/PlistBuddy -c "Add :LauncherUpdateFeed string $LAUNCHER_UPDATE_FEED" -c "Add :LauncherUpdatePublicKey string $LAUNCHER_UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+fi
 codesign --force --sign - "$APP"
 echo "built $APP"

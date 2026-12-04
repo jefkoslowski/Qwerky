@@ -18,6 +18,10 @@ protocol SettingsHost: AnyObject {
     func setItems(_ items: ItemPrefs) -> Bool
     func rebuildIndex()
     func resetSettings()
+    /// Whether this build knows where to look for updates (set when it was built).
+    var updatesAvailable: Bool { get }
+    var updateStatus: String { get }
+    func checkForUpdatesNow()
     /// Applies settings read from a file; the theme in it, when there is one, is chosen too.
     /// Returns a note for the person when part of the file could not be applied.
     func importPrefs(_ p: Prefs) -> String?
@@ -128,6 +132,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     /// Redraws the page on screen when something it shows has changed (the index finishing a read).
+    func refreshUpdates() { if tab == .about, window?.isVisible == true { rebuildPage(keepingScroll: true) } }
     func refreshIndex() { if tab == .index, window?.isVisible == true { rebuildPage() } }
 
     func select(_ t: SettingsTab) {

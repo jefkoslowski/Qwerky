@@ -4,6 +4,7 @@
 #   scripts/release.sh             dry run: ad-hoc signature, no keychain, no network (checks the pipeline only)
 #   scripts/release.sh --notarize  needs LAUNCHER_SIGN_IDENTITY ("Developer ID Application: ...") and
 #                                  LAUNCHER_NOTARY_PROFILE (a `xcrun notarytool store-credentials` profile)
+# Set LAUNCHER_VERSION (and LAUNCHER_BUILD) for a release, and LAUNCHER_UPDATE_FEED with LAUNCHER_UPDATE_PUBLIC_KEY to build in update checks (see scripts/build.sh).
 set -eu
 cd "$(dirname "$0")/.."
 MODE=dry
@@ -54,5 +55,10 @@ if [ "$MODE" = notarize ]; then
   xcrun stapler staple "$DMG"
   xcrun stapler validate "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+fi
+# With LAUNCHER_UPDATE_KEY_FILE (made by `swift scripts/update-tool.swift keygen`) the DMG's update signature is printed: it goes in the update list.
+# Sign after notarization and stapling, because stapling changes the DMG's bytes.
+if [ -n "${LAUNCHER_UPDATE_KEY_FILE:-}" ]; then
+  echo "update signature: $(swift scripts/update-tool.swift sign "$LAUNCHER_UPDATE_KEY_FILE" "$DMG")"
 fi
 echo "built $DMG ($MODE)"

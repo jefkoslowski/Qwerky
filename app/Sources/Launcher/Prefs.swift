@@ -38,6 +38,10 @@ struct Prefs: Equatable {
     /// Leave out what is copied from 1Password, Bitwarden, Keychain Access and Passwords.
     var ignorePasswordManagers = true
     var logLevel = LogLevel.errors
+    /// Look for new versions now and then, and download them when found. Both on by default; they only act in a build that has an update address.
+    var checkForUpdates = true
+    var autoDownloadUpdates = true
+    var updateChannel = UpdateChannel.stable
     /// Folders whose names are searched; nil means the defaults.
     var indexFolders: [String]? = nil
     var theme: String? = nil
@@ -66,6 +70,9 @@ struct Prefs: Equatable {
         out.append("clipboard_days = \(clipboardDays)")
         out.append("ignore_password_managers = \(ignorePasswordManagers)")
         out.append("log_level = " + str(logLevel.rawValue.lowercased()))
+        out.append("check_for_updates = \(checkForUpdates)")
+        out.append("auto_download_updates = \(autoDownloadUpdates)")
+        out.append("update_channel = " + str(updateChannel.configName))
         if let f = indexFolders { out.append("index_folders = [" + f.map(str).joined(separator: ", ") + "]") }
         if let t = theme { out.append("theme = " + str(t)) }
         if !items.pinned.isEmpty { out.append("pinned_items = [" + items.pinned.map(str).joined(separator: ", ") + "]") }
@@ -108,6 +115,9 @@ struct Prefs: Equatable {
             case "clipboard_days": guard let i = v as? Int, clipboardChoices.contains(i) else { return bad() }; p.clipboardDays = i
             case "ignore_password_managers": guard let b = v as? Bool else { return bad() }; p.ignorePasswordManagers = b
             case "log_level": guard let s = v as? String, let l = LogLevel.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.logLevel = l
+            case "check_for_updates": guard let b = v as? Bool else { return bad() }; p.checkForUpdates = b
+            case "auto_download_updates": guard let b = v as? Bool else { return bad() }; p.autoDownloadUpdates = b
+            case "update_channel": guard let s = v as? String, let c = UpdateChannel.allCases.first(where: { $0.configName == s }) else { return bad() }; p.updateChannel = c
             case "index_folders": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.indexFolders = a
             case "theme": guard let s = v as? String else { return bad() }; p.theme = s
             case "pinned_items": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.items.pinned = a
