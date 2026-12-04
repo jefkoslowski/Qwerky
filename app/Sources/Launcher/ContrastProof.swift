@@ -161,12 +161,12 @@ extension AppDelegate {
                 rowCounts[name] = n
                 rowStates.append((name, { await open(.search); await type(query) }))
             }
-            // A learned abbreviation so Search also tests a selected row's badge ("“sfi” used 1×").
-            if let safari = core.search("saf").first { core.learn("sfi", path: safari.path) }
+            // A learned abbreviation matching Safari alone so Search also tests a selected row's badge ("“safa” used 1×").
+            if let safari = core.search("saf").first { core.learn("safa", path: safari.path) }
 
             let allStates: [(name: String, setUp: @MainActor () async -> Void)] = [
                 ("search", { await open(.search); await type("saf") }),
-                ("search-learned", { await open(.search); await type("sfi") }),
+                ("search-learned", { await open(.search); await type("safa") }),
                 ("search-actions", { await open(.search); await type("saf"); await key("\t", 48) }),
                 ("search-menu", { await open(.search); await type("saf"); await key("k", 40, .command) }),
                 ("search-nothing", { await open(.search); await type("zqxj") }),
