@@ -761,7 +761,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 listStack.addArrangedSubview(l)
             }
             if level.isEmpty { add(RowView(theme: theme, icon: nil, title: "No leader keys. Add some to leader.txt.", badge: nil), selected: false) }
-            for n in level { add(RowView(theme: theme, icon: nil, title: "\(n.key)   \(n.label)", badge: n.isGroup ? "›" : n.target), selected: false) }
+            for n in level { add(RowView(theme: theme, icon: nil, title: "\(n.key)   \(n.label)", badge: n.isGroup ? RowView.groupChevron : n.target), selected: false) }
         } else if mode == .emoji {
             emojiGrid.set(emojiItems, selected: emojiSel)
             listStack.addArrangedSubview(emojiGrid)
@@ -1784,6 +1784,8 @@ final class RowView: NSView {
     private(set) var subtitleField: NSTextField?
     private(set) var titleField: NSTextField?
     static let minWidth: CGFloat = 300
+    /// The badge of a leader key that opens a group of keys.
+    static let groupChevron = "›"
     init(theme: Theme, icon: NSImage?, title: String, badge: String?, twoLines: Bool = false) {
         self.title = title
         self.badge = badge
@@ -1814,7 +1816,9 @@ final class RowView: NSView {
             views = icon == nil ? [col] : [img, col]
         } else if let badge {
             let b = NSTextField(labelWithString: badge)
-            b.font = theme.font(-3, weight: .medium)
+            // The chevron is one thin stroke: at the badges' small size its antialiased stem never darkens to the grey (3.8:1 over a white
+            // window under Daylight), so it takes the title's size, as a disclosure chevron does.
+            b.font = badge == Self.groupChevron ? theme.font(weight: .medium) : theme.font(-3, weight: .medium)
             b.textColor = theme.secondary
             // A long path gives way (its middle is cut) before the title does.
             b.lineBreakMode = .byTruncatingMiddle
