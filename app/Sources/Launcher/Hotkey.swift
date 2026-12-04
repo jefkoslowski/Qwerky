@@ -69,11 +69,19 @@ final class HotkeyCenter {
     func setClipboardAction(_ action: @escaping @Sendable () -> Void) { clipboardAction = action }
     private var clipboardRef: EventHotKeyRef?
 
-    /// While paused no combination is held, so other apps get theirs back. What was asked for is kept and registered again by `resume`;
-    /// until then a registration answers true, since whether another app holds the combination can only be known on resume.
+    /// While paused no combination is held, so other apps get theirs back. What was asked for is kept and registered again by `resume`.
+    /// A registration made while paused is still tried and let go at once, so its answer is real and a combination another app holds
+    /// is refused as it is otherwise, leaving the old shortcut in place.
     private(set) var paused = false
     private var wantedItems: [Hotkey] = []
     private var wantedClipboard: Hotkey?
+
+    private func canHold(_ k: Hotkey) -> Bool {
+        var probe: EventHotKeyRef?
+        guard RegisterEventHotKey(k.key, k.mods, EventHotKeyID(signature: OSType(0x4C4E4348), id: 999), GetApplicationEventTarget(), 0, &probe) == noErr, let probe else { return false }
+        UnregisterEventHotKey(probe)
+        return true
+    }
 
     func pause() {
         guard !paused else { return }
@@ -97,7 +105,7 @@ final class HotkeyCenter {
     func registerClipboard(_ k: Hotkey) -> Bool {
         clipboardAttempts += 1
         wantedClipboard = k
-        if paused { return true }
+        if paused { return canHold(k) }
         install()
         if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
         var ref: EventHotKeyRef?
@@ -120,7 +128,7 @@ final class HotkeyCenter {
     /// Replaces the item shortcuts; answers, for each, whether it is now active (false: another app, or the main shortcut, holds it).
     func registerItems(_ list: [Hotkey]) -> [Bool] {
         wantedItems = list
-        if paused { return list.map { _ in true } }
+        if paused { return list.map(canHold) }
         install()
         itemRefs.forEach { UnregisterEventHotKey($0) }
         itemRefs = []
@@ -147,7 +155,11 @@ final class HotkeyCenter {
 
     /// True when `key` is now the shortcut.
     func register(_ key: Hotkey) -> Bool {
-        if paused { current = key; return true }
+        if paused {
+            guard canHold(key) else { return false }
+            current = key
+            return true
+        }
         install()
         let previous = ref
         if let previous { UnregisterEventHotKey(previous); ref = nil }

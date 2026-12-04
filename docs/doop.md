@@ -17,6 +17,7 @@ Doop is built from real captures of the built app, not from memory of it. Build 
 - Settings, all nine tabs and their alerts: `LAUNCHER_DATA_DIR`, `LAUNCHER_INDEX_DIRS` and `LAUNCHER_LOG_DIR` set to scratch folders, then `--settings-tabs-proof <dir>`.
 - Modes (Search, Text, Leader, Emoji): `LAUNCHER_DATA_DIR` set to a scratch folder, then `--modes-proof <dir>`.
 - Actions and the ⌘K menu: `--actions-proof <dir>` (it refuses to run while TextEdit is open).
+- First run (five steps, dark and light) and the menu-bar menu's titles, shortcuts and Pause behaviour: `LAUNCHER_DATA_DIR` and `LAUNCHER_INDEX_DIRS` set to scratch folders, then `--first-run-proof <dir>`. The menu itself is not captured as a picture; the proof prints its items.
 
 Each proof writes PNG captures next to its log. The captures are the Before and After pictures for Doop, matched by window size, theme and state.
 
@@ -63,8 +64,9 @@ Each item is a gap the frames do not close yet. Each is checked against a captur
 - **Scale.** Shared components are drawn at the captures' small size and scaled to fit the Doop desktop frames (about 0.7× to 1.5×), so text and borders are not pixel-identical to the captures.
 - **Fonts.** Doop uses a web substitute for the system font, so glyph widths can differ from the captures.
 - **Footer hint bar.** The built app's results panel has no footer hint bar (only the “Create alias” row in the empty state). The earlier Doop footer hints are removed from the search frames for that reason.
-- **Frames with no capture.** L6, L6b and L11 (folder browsing and file search) show guessed content: a sample folder path, a sample query and sample app icons. They need real captures before they can count as reference. Also without captures: L12 and L12b (after Enter and after a confirmed quit), the menu-bar menu, M5 and M6 (plugin results), and the “Dialog · Update available” sheet.
-- **Not built in the app.** The five “First run” frames describe a first-run flow that the app does not have. The captain chose to keep them as planned screens. Each is labelled “Planned · not built in the app yet”.
+- **Frames with no capture.** L6, L6b and L11 (folder browsing and file search) show guessed content: a sample folder path, a sample query and sample app icons. They need real captures before they can count as reference. Also without captures: L12 and L12b (after Enter and after a confirmed quit), M5 and M6 (plugin results), and the “Dialog · Update available” sheet.
+- **First run.** Built (LAUN-30). The Doop First run frames have not been updated to the built steps: the built Welcome, Two permissions, Pick your hotkey, What should it find? and You’re all set are in the proof’s captures, and the Doop frames (app icon, three feature rows, page dots) still show the earlier layout for steps 2 to 5. Updating the Doop canvas needs the Doop key and is not done.
+- **Menu-bar menu.** Built (Open Launcher, Clipboard History, Pause Launcher, Settings…, Quit Launcher; Check for Updates… is not built). The Doop menu frame still shows Check for Updates… and has no capture to compare with.
 - **Clipboard (⌘4).** Left out of Doop until LAUN-29 merges; the M3 frame and its menu-bar item are removed.
 - **Scratch paths.** Captures taken from the scratch test folders show a path under the captain's home. Those paths were replaced with the app's default location (`~/Library/Application Support/Launcher`) in the Doop frames. The original capture uploads are on the canvas page “App captures (to delete)”, which the captain should delete.
 - **Open at login.** The Settings · General frame is reported as matching the capture; a visual check of the switch state is still open.

@@ -1,0 +1,69 @@
+import AppKit
+
+/// A view whose fill and border follow the appearance of the window it is in, also when the appearance changes while it is shown.
+/// A colour resolved once, outside the window, would stay the one it had then (a light-mode fill that is invisible on a dark window).
+final class FillView: NSView {
+    var fill: NSColor { didSet { needsDisplay = true } }
+    var border: NSColor? { didSet { needsDisplay = true } }
+    init(fill: NSColor, radius: CGFloat, border: NSColor? = nil) {
+        self.fill = fill
+        self.border = border
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = radius
+        layer?.cornerCurve = .continuous
+        if border != nil { layer?.borderWidth = 0.5 }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = border?.cgColor
+        }
+    }
+}
+
+/// Controls both windows that build their own pages draw the same way.
+@MainActor
+enum Widgets {
+    static let spotlightHelp = "Spotlight owns ⌘ Space by default. Record another shortcut, or turn off Spotlight's in System Settings › Keyboard › Keyboard Shortcuts. Launcher never changes Spotlight's settings."
+
+    static func openKeyboardSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+    }
+
+    static func label(_ s: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, wrap: Bool = false, width: CGFloat = 0) -> NSTextField {
+        let l = wrap ? NSTextField(wrappingLabelWithString: s) : NSTextField(labelWithString: s)
+        l.font = .systemFont(ofSize: size, weight: weight)
+        l.textColor = color
+        if wrap && width > 0 { l.preferredMaxLayoutWidth = width }
+        return l
+    }
+
+    /// `keep` receives the handler the button's target needs, so the page that owns the button keeps it alive.
+    static func button(_ title: String, danger: Bool = false, keep: (Handler) -> Void, _ f: @escaping () -> Void) -> NSButton {
+        let h = Handler { _ in f() }
+        keep(h)
+        let b = NSButton(title: title, target: h, action: #selector(Handler.fire(_:)))
+        b.bezelStyle = .rounded
+        if danger { b.contentTintColor = .systemRed }
+        return b
+    }
+
+    /// Keys of a shortcut drawn as small caps, one per symbol.
+    static func keycaps(_ symbols: [String], large: Bool = false) -> NSView {
+        let caps: [NSView] = symbols.map { s in
+            let l = label(s, size: large ? 15 : 12, weight: .medium, color: .secondaryLabelColor)
+            let box = FillView(fill: NSColor.labelColor.withAlphaComponent(0.08), radius: 5)
+            l.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(l)
+            let h: CGFloat = large ? 10 : 7, v: CGFloat = large ? 4 : 2
+            NSLayoutConstraint.activate([l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: h), l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -h), l.topAnchor.constraint(equalTo: box.topAnchor, constant: v), l.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -v)])
+            return box
+        }
+        let s = NSStackView(views: caps)
+        s.spacing = 4
+        return s
+    }
+}

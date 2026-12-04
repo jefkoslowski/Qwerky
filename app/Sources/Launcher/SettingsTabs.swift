@@ -12,8 +12,8 @@ extension SettingsController {
             row("Global hotkey", "Opens the launcher from any app.", control: buttons([keycaps(p.hotkey.modifierSymbols + [p.hotkey.keyName]), button("Record…") { [unowned self] in recordShortcut { self.useShortcut($0) } }])),
         ]
         if !host.hotkeyOK {
-            first.append(row("\(p.hotkey.text) is in use by another app", "Spotlight owns ⌘ Space by default. Record another shortcut, or turn off Spotlight's in System Settings › Keyboard › Keyboard Shortcuts. Launcher never changes Spotlight's settings.", control: button("Open Keyboard Settings…") {
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            first.append(row("\(p.hotkey.text) is in use by another app", Widgets.spotlightHelp, control: button("Open Keyboard Settings…") {
+                Widgets.openKeyboardSettings()
             }))
         }
         first.append(row("Open at login", "Start the launcher when you sign in to your Mac.", control: toggle(SMAppService.mainApp.status == .enabled) { [unowned self] on in setLogin(on) }))
@@ -477,8 +477,6 @@ extension SettingsController {
         }
     }
 
-    private func hasFullDiskAccess() -> String { FullDiskAccess.state }
-
     func privacyPage() -> [NSView] {
         let settings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
         return [
@@ -495,7 +493,7 @@ extension SettingsController {
             header("Permissions"),
             group([
                 row("Accessibility", "Not needed for searching or opening. Only Paste uses it, to send ⌘V to the app in front; without it Paste only copies.", control: buttons([label(AXIsProcessTrusted() ? "Allowed" : "Not allowed", color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Accessibility") }])),
-                row("Full Disk Access", "Needed only to search folders macOS protects, such as Mail.", control: buttons([label(hasFullDiskAccess(), color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_AllFiles") }])),
+                row("Full Disk Access", "Needed only to search folders macOS protects, such as Mail.", control: buttons([label(FullDiskAccess.state, color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_AllFiles") }])),
             ]),
             header("Your data"),
             group([

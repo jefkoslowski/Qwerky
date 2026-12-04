@@ -351,11 +351,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     // MARK: building blocks
 
     func label(_ s: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, wrap: Bool = false, width: CGFloat = 0) -> NSTextField {
-        let l = wrap ? NSTextField(wrappingLabelWithString: s) : NSTextField(labelWithString: s)
-        l.font = .systemFont(ofSize: size, weight: weight)
-        l.textColor = color
-        if wrap && width > 0 { l.preferredMaxLayoutWidth = width }
-        return l
+        Widgets.label(s, size: size, weight: weight, color: color, wrap: wrap, width: width)
     }
 
     func header(_ s: String) -> NSView {
@@ -426,12 +422,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func button(_ title: String, danger: Bool = false, _ f: @escaping () -> Void) -> NSButton {
-        let h = Handler { _ in f() }
-        handlers.append(h)
-        let b = NSButton(title: title, target: h, action: #selector(Handler.fire(_:)))
-        b.bezelStyle = .rounded
-        if danger { b.contentTintColor = .systemRed }
-        return b
+        Widgets.button(title, danger: danger, keep: { [unowned self] in handlers.append($0) }, f)
     }
 
     func toggle(_ on: Bool, _ f: @escaping (Bool) -> Void) -> NSSwitch {
@@ -463,23 +454,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         return p
     }
 
-    /// Keys of a shortcut drawn as small caps, one per symbol.
-    func keycaps(_ symbols: [String]) -> NSView {
-        let caps: [NSView] = symbols.map { s in
-            let l = label(s, size: 12, weight: .medium, color: .secondaryLabelColor)
-            let box = NSView()
-            box.wantsLayer = true
-            box.layer?.cornerRadius = 5
-            box.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
-            l.translatesAutoresizingMaskIntoConstraints = false
-            box.addSubview(l)
-            NSLayoutConstraint.activate([l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 7), l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -7), l.topAnchor.constraint(equalTo: box.topAnchor, constant: 2), l.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2)])
-            return box
-        }
-        let s = NSStackView(views: caps)
-        s.spacing = 4
-        return s
-    }
+    func keycaps(_ symbols: [String]) -> NSView { Widgets.keycaps(symbols) }
 
     func buttons(_ views: [NSView]) -> NSView {
         let s = NSStackView(views: views)

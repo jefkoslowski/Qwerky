@@ -1,15 +1,18 @@
 import AppKit
 import Carbon
 
-/// The one-time welcome: five steps that explain what the launcher needs and let the person choose the shortcut and the folders.
-/// Nothing is changed until a button in a step is pressed; closing the window at any point ends it for good.
+/// The one-time welcome, drawn after the prototype's First run frames: no title text, the app icon and a centred heading on the first and last step,
+/// page dots, and a Continue that is the window's default button. Nothing is changed until a button in a step is pressed;
+/// closing the window at any point ends it for good.
 @MainActor
 final class FirstRunController: NSObject, NSWindowDelegate {
     enum Step: Int, CaseIterable { case welcome, permissions, hotkey, folders, done }
 
+    private static let columnWidth: CGFloat = 464
+
     let core: Core
     unowned let host: SettingsHost
-    /// Called once when the window ends, by Try It, by the last step or by closing it; `tryIt` is true for Try It.
+    /// Called once when the window ends, by Try It or by closing it; `tryIt` is true for Try It.
     var onFinish: (_ tryIt: Bool) -> Void = { _ in }
     private(set) var window: NSWindow?
     private(set) var step = Step.welcome
@@ -26,9 +29,6 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         self.host = host
         super.init()
     }
-
-    var isVisible: Bool { window?.isVisible ?? false }
-    var windowNumber: Int { window?.windowNumber ?? 0 }
 
     func show() {
         if window == nil { build() }
@@ -55,138 +55,198 @@ final class FirstRunController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) { finish(tryIt: false) }
+    /// Permissions can change in System Settings while this window waits.
     func windowDidBecomeKey(_ notification: Notification) { if step == .permissions { render() } }
 
     // MARK: window
 
     private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "Welcome to Launcher"
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.isMovableByWindowBackground = true
         w.isReleasedWhenClosed = false
         w.delegate = self
         let root = NSView()
         w.contentView = root
         body.translatesAutoresizingMaskIntoConstraints = false
         footer.orientation = .horizontal
+        footer.alignment = .centerY
         footer.spacing = 8
         footer.translatesAutoresizingMaskIntoConstraints = false
-        let line = NSBox()
-        line.boxType = .separator
-        line.translatesAutoresizingMaskIntoConstraints = false
-        [body, line, footer].forEach(root.addSubview)
+        [body, footer].forEach(root.addSubview)
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 520),
-            body.topAnchor.constraint(equalTo: root.topAnchor, constant: 36),
-            body.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 36),
-            body.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -36),
-            line.topAnchor.constraint(equalTo: body.bottomAnchor, constant: 12),
-            line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            footer.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 12),
-            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 36),
-            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -36),
-            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            root.widthAnchor.constraint(equalToConstant: 560),
+            root.heightAnchor.constraint(equalToConstant: 560),
+            body.topAnchor.constraint(equalTo: root.topAnchor, constant: 52),
+            body.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            body.widthAnchor.constraint(equalToConstant: Self.columnWidth),
+            body.heightAnchor.constraint(equalToConstant: 400),
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 48),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -48),
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -32),
         ])
         window = w
     }
 
     // MARK: steps
 
-    private var title: String {
-        ["Welcome to Launcher", "Permissions", "Your shortcut", "What should it find?", "You’re all set"][step.rawValue]
-    }
-
     private func render() {
         handlers = []
         body.subviews.forEach { $0.removeFromSuperview() }
         footer.arrangedSubviews.forEach { footer.removeArrangedSubview($0); $0.removeFromSuperview() }
+        let w = Self.columnWidth
 
-        let heading = label(title, size: 24, weight: .bold)
-        var views: [NSView] = [heading]
+        func centred(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+            let l = Widgets.label(s, size: size, weight: weight, color: color, wrap: true, width: w)
+            l.alignment = .center
+            return l
+        }
+        func heading(_ t: String, _ sub: String) -> [NSView] { [centred(t, size: 26, weight: .bold), centred(sub, size: 13, color: .secondaryLabelColor)] }
+
+        var views: [NSView] = []
         switch step {
         case .welcome:
-            views += [
-                label("Press a shortcut, type a few letters and press Return: Launcher opens apps, files and folders by name, and learns the abbreviations you use.", wrap: true),
-                label("Everything stays on this Mac. Launcher reads names only, never what is inside a file, and uses no network.", color: .secondaryLabelColor, wrap: true),
+            views = [appIcon()] + heading("Welcome to Launcher", "Open anything with a few keystrokes. It runs only on your Mac.") + [
+                feature("magnifyingglass", .systemGray, "Fast and fuzzy", "Type a few letters of an app, file or folder."),
+                feature("brain", .systemOrange, "Learns from you", "Remembers the abbreviations you use. Stored only on this Mac."),
+                feature("lock.shield", .systemGreen, "Private by design", "No account, no network, no data collection."),
             ]
         case .permissions:
-            views += [
-                label("Launcher works without either of these. Each one adds one thing.", color: .secondaryLabelColor, wrap: true),
-                permissionRow("Accessibility", "Lets Paste send ⌘V to the app in front. Without it Paste only copies.", state: AXIsProcessTrusted() ? "Allowed" : "Not allowed", pane: "Privacy_Accessibility"),
-                permissionRow("Full Disk Access", "Lets Launcher search folders macOS protects, such as Mail.", state: FullDiskAccess.state, pane: "Privacy_AllFiles"),
+            views = heading("Two permissions", "Both are optional. Nothing leaves your Mac.") + [
+                permissionRow("accessibility", .systemBlue, "Accessibility", "Lets Paste send ⌘V to the app in front. Without it Paste only copies.", state: AXIsProcessTrusted() ? "Allowed" : "Not allowed", pane: "Privacy_Accessibility"),
+                permissionRow("externaldrive", .systemGray, "Full Disk Access", "Lets Launcher search folders macOS protects, such as Mail.", state: FullDiskAccess.state, pane: "Privacy_AllFiles"),
             ]
         case .hotkey:
             let k = host.prefs.hotkey
-            views += [
-                label("Open Launcher from any app with this shortcut.", color: .secondaryLabelColor, wrap: true),
-                hstack([keycaps(k.modifierSymbols + [k.keyName]), button(recording == nil ? "Record…" : "Press the new shortcut…") { [unowned self] in toggleRecording() }]),
-                label(host.hotkeyOK ? "Spotlight uses ⌘ Space by default. If it opens instead of Launcher, record another shortcut or turn Spotlight’s off in System Settings › Keyboard › Keyboard Shortcuts. Launcher never changes Spotlight’s settings." : "\(k.text) is in use by another app. Spotlight owns ⌘ Space by default: record another shortcut, or turn Spotlight’s off in System Settings › Keyboard › Keyboard Shortcuts. Launcher never changes Spotlight’s settings.", size: 12, color: host.hotkeyOK ? .secondaryLabelColor : .systemOrange, wrap: true),
-                button("Open Keyboard Settings…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!) },
+            let box = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 12, border: recording == nil ? .separatorColor : .controlAccentColor)
+            let caps = Widgets.keycaps(k.modifierSymbols + [k.keyName], large: true)
+            caps.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(caps)
+            NSLayoutConstraint.activate([caps.centerXAnchor.constraint(equalTo: box.centerXAnchor), caps.centerYAnchor.constraint(equalTo: box.centerYAnchor), box.widthAnchor.constraint(equalToConstant: w), box.heightAnchor.constraint(equalToConstant: 84)])
+            views = heading("Pick your hotkey", "Open Launcher from any app with this shortcut.") + [
+                box,
+                button(recording == nil ? "Record…" : "Press the new shortcut…") { [unowned self] in toggleRecording() },
+                centred(host.hotkeyOK ? Widgets.spotlightHelp : "\(k.text) is in use by another app. " + Widgets.spotlightHelp, size: 12, color: host.hotkeyOK ? .secondaryLabelColor : .systemOrange),
+                button("Open Keyboard Settings…") { Widgets.openKeyboardSettings() },
             ]
         case .folders:
             let roots = core.indexRoots
-            var rows: [NSView] = roots.map { r in
-                folderRow(r)
-            }
-            if rows.isEmpty { rows = [label("No folders. Apps are still found.", color: .secondaryLabelColor)] }
-            views += [
-                label("Launcher finds files and folders by name in these folders. It reads names only, never what is inside a file. macOS may ask your permission for Desktop, Documents and Downloads.", color: .secondaryLabelColor, wrap: true),
-            ] + rows + [button("Add folder…") { [unowned self] in addFolder() }]
+            var rows: [NSView] = roots.map(folderRow)
+            if rows.isEmpty { rows = [centred("No folders. Apps are still found.", size: 13, color: .secondaryLabelColor)] }
+            views = heading("What should it find?", "Launcher finds files and folders by name in these folders. It reads names only, never what is inside a file. macOS may ask your permission for Desktop, Documents and Downloads.") + rows + [button("Add folder…") { [unowned self] in addFolder() }]
         case .done:
             let k = host.prefs.hotkey
-            views += [
-                label("Press \(k.text) from any app to open Launcher. Everything else is in the menu bar icon and in Settings.", wrap: true),
-                keycaps(k.modifierSymbols + [k.keyName]),
-            ]
+            views = [appIcon()] + heading("You’re all set", host.hotkeyOK ? "Press \(k.text) from any app to open Launcher. Everything else is in the menu bar icon and in Settings." : "\(k.text) is in use by another app, so choose another shortcut in Settings. Everything else is in the menu bar icon.")
+            if host.hotkeyOK { views.append(Widgets.keycaps(k.modifierSymbols + [k.keyName], large: true)) }
         }
-        if !note.isEmpty { views.append(label(note, size: 12, color: .secondaryLabelColor, wrap: true)) }
+        if !note.isEmpty { views.append(centred(note, size: 12, color: .secondaryLabelColor)) }
 
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
-        stack.alignment = .leading
+        stack.alignment = .centerX
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.setCustomSpacing(6, after: views[step == .welcome || step == .done ? 1 : 0])
         body.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: body.topAnchor), stack.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: body.trailingAnchor), stack.bottomAnchor.constraint(lessThanOrEqualTo: body.bottomAnchor),
-            body.heightAnchor.constraint(equalToConstant: 300),
-        ])
-        for v in views.dropFirst() where v is NSTextField { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: body.topAnchor), stack.centerXAnchor.constraint(equalTo: body.centerXAnchor), stack.widthAnchor.constraint(equalToConstant: w)])
 
-        let dots = label("Step \(step.rawValue + 1) of \(Step.allCases.count)", size: 11, color: .secondaryLabelColor)
-        footer.addArrangedSubview(dots)
-        footer.addArrangedSubview(NSView())
+        footer.addArrangedSubview(dots())
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        footer.addArrangedSubview(spacer)
         if step != .welcome { footer.addArrangedSubview(button("Back") { [unowned self] in go(Step(rawValue: step.rawValue - 1)!) }) }
-        let next: NSButton
-        if step == .done { next = button("Try It") { [unowned self] in finish(tryIt: true) } } else { next = button("Continue") { [unowned self] in go(Step(rawValue: step.rawValue + 1)!) } }
+        let next = step == .done ? button("Try It") { [unowned self] in finish(tryIt: true) } : button("Continue") { [unowned self] in go(Step(rawValue: step.rawValue + 1)!) }
         next.keyEquivalent = "\r"
         footer.addArrangedSubview(next)
     }
 
+    private func appIcon() -> NSView {
+        let icon = FillView(fill: .systemPurple, radius: 19)
+        let img = NSImageView(image: NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Launcher")?.withSymbolConfiguration(.init(pointSize: 40, weight: .semibold)) ?? NSImage())
+        img.contentTintColor = .white
+        img.translatesAutoresizingMaskIntoConstraints = false
+        icon.addSubview(img)
+        NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 84), icon.heightAnchor.constraint(equalToConstant: 84), img.centerXAnchor.constraint(equalTo: icon.centerXAnchor), img.centerYAnchor.constraint(equalTo: icon.centerYAnchor)])
+        return icon
+    }
+
+    private func chip(_ symbol: String, _ color: NSColor, size: CGFloat) -> NSView {
+        let c = FillView(fill: color, radius: size * 0.26)
+        let img = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size * 0.46, weight: .semibold)) ?? NSImage())
+        img.contentTintColor = .white
+        img.translatesAutoresizingMaskIntoConstraints = false
+        c.addSubview(img)
+        NSLayoutConstraint.activate([c.widthAnchor.constraint(equalToConstant: size), c.heightAnchor.constraint(equalToConstant: size), img.centerXAnchor.constraint(equalTo: c.centerXAnchor), img.centerYAnchor.constraint(equalTo: c.centerYAnchor)])
+        return c
+    }
+
+    private func texts(_ title: String, _ detail: String, width: CGFloat) -> NSStackView {
+        let s = NSStackView(views: [Widgets.label(title, weight: .semibold), Widgets.label(detail, size: 12, color: .secondaryLabelColor, wrap: true, width: width)])
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = 2
+        return s
+    }
+
+    private func feature(_ symbol: String, _ color: NSColor, _ title: String, _ detail: String) -> NSView {
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [chip(symbol, color, size: 40), texts(title, detail, width: Self.columnWidth - 56), spacer])
+        row.alignment = .centerY
+        row.spacing = 16
+        // Every row spans the column, so the icons share one left edge instead of each row centring on its own text.
+        row.widthAnchor.constraint(equalToConstant: Self.columnWidth).isActive = true
+        return row
+    }
+
     /// A long path gives way in the middle so Remove always stays in view.
     private func folderRow(_ path: String) -> NSView {
-        let name = label((path as NSString).abbreviatingWithTildeInPath, weight: .medium)
+        let name = Widgets.label((path as NSString).abbreviatingWithTildeInPath, weight: .medium)
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         name.setContentHuggingPriority(.init(1), for: .horizontal)
         let remove = button("Remove") { [unowned self] in removeFolder(path) }
         remove.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let row = hstack([name, remove])
-        row.widthAnchor.constraint(lessThanOrEqualToConstant: 448).isActive = true
+        let row = NSStackView(views: [name, remove])
+        row.spacing = 10
+        row.widthAnchor.constraint(equalToConstant: Self.columnWidth).isActive = true
         return row
     }
 
-    private func permissionRow(_ name: String, _ what: String, state: String, pane: String) -> NSView {
-        let texts = NSStackView(views: [label(name, weight: .medium), label(what, size: 11, color: .secondaryLabelColor, wrap: true)])
-        texts.orientation = .vertical
-        texts.alignment = .leading
-        texts.spacing = 2
-        texts.widthAnchor.constraint(lessThanOrEqualToConstant: 270).isActive = true
-        let row = hstack([texts, NSView(), label(state, color: state == "Allowed" ? .systemGreen : .secondaryLabelColor), button("Open System Settings…") {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
-        }])
-        return row
+    private func permissionRow(_ symbol: String, _ color: NSColor, _ name: String, _ what: String, state: String, pane: String) -> NSView {
+        let card = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 12, border: .separatorColor)
+        let status = Widgets.label(state, size: 12, weight: .medium, color: state == "Allowed" ? .systemGreen : .secondaryLabelColor)
+        let open = button("Open Settings…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!) }
+        let right = NSStackView(views: [status, open])
+        right.orientation = .vertical
+        right.alignment = .trailing
+        right.spacing = 6
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [chip(symbol, color, size: 36), texts(name, what, width: 200), spacer, right])
+        row.alignment = .centerY
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14), row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 12), row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+            card.widthAnchor.constraint(equalToConstant: Self.columnWidth),
+        ])
+        return card
+    }
+
+    /// One dot per step, the current one in the label colour.
+    private func dots() -> NSView {
+        let s = NSStackView(views: Step.allCases.map { st in
+            let d = FillView(fill: st == step ? .labelColor : .tertiaryLabelColor, radius: 3.5)
+            d.widthAnchor.constraint(equalToConstant: 7).isActive = true
+            d.heightAnchor.constraint(equalToConstant: 7).isActive = true
+            return d
+        })
+        s.spacing = 7
+        return s
     }
 
     // MARK: actions
@@ -249,51 +309,8 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         }
     }
 
-    // MARK: building blocks
-
-    private func label(_ s: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, wrap: Bool = false) -> NSTextField {
-        let l = wrap ? NSTextField(wrappingLabelWithString: s) : NSTextField(labelWithString: s)
-        l.font = .systemFont(ofSize: size, weight: weight)
-        l.textColor = color
-        // The window is 520 wide with 36 of margin on each side; a wrapping label that did not know this would widen the window.
-        if wrap { l.preferredMaxLayoutWidth = 448 }
-        return l
-    }
-
     private func button(_ title: String, _ f: @escaping () -> Void) -> NSButton {
-        let h = Handler { _ in f() }
-        handlers.append(h)
-        let b = NSButton(title: title, target: h, action: #selector(Handler.fire(_:)))
-        b.bezelStyle = .rounded
-        return b
-    }
-
-    private func hstack(_ views: [NSView]) -> NSStackView {
-        let s = NSStackView(views: views)
-        s.orientation = .horizontal
-        s.alignment = .centerY
-        s.spacing = 10
-        s.distribution = .fill
-        if let spacer = views.first(where: { $0.subviews.isEmpty && !($0 is NSControl) && !($0 is NSStackView) }) { spacer.setContentHuggingPriority(.init(1), for: .horizontal) }
-        s.translatesAutoresizingMaskIntoConstraints = false
-        return s
-    }
-
-    private func keycaps(_ symbols: [String]) -> NSView {
-        let caps: [NSView] = symbols.map { s in
-            let l = label(s, size: 13, weight: .medium, color: .secondaryLabelColor)
-            let box = NSView()
-            box.wantsLayer = true
-            box.layer?.cornerRadius = 5
-            box.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
-            l.translatesAutoresizingMaskIntoConstraints = false
-            box.addSubview(l)
-            NSLayoutConstraint.activate([l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8), l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8), l.topAnchor.constraint(equalTo: box.topAnchor, constant: 3), l.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -3)])
-            return box
-        }
-        let s = NSStackView(views: caps)
-        s.spacing = 4
-        return s
+        Widgets.button(title, keep: { handlers.append($0) }, f)
     }
 }
 
