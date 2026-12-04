@@ -267,7 +267,7 @@ extension AppDelegate {
                         reset(good2)
                         if sheet { updater.ask = { _, _ in false }; await updater.checkNow(); updater.ask = nil; reset(good2) }
                         var seen: (active: Bool, buttons: [String], texts: [String]) = (false, [], [])
-                        // Waits for the dialog to be on screen, lets it settle, captures the screen under it and answers Later.
+                        // Waits for the dialog to be on screen, lets it settle, captures it and answers Later.
                         var settled = 0
                         let timer = Timer(timeInterval: 0.3, repeats: true) { _ in
                             MainActor.assumeIsolated {
@@ -276,8 +276,16 @@ extension AppDelegate {
                                 settled += 1
                                 guard settled == 3 else { return }
                                 seen = (NSApp.isActive, buttons(in: w), texts(in: w))
+                                // A modal alert's own window comes out of `screencapture -l` blank, so the screen region is captured, and only
+                                // while this app's window is the topmost one at the region's centre (another app's panel would show in the picture).
                                 let f = (sheet ? settings.window?.frame : w.frame) ?? .zero
                                 let top = NSScreen.screens[0].frame.maxY
+                                let centre = CGPoint(x: f.midX, y: top - f.midY)
+                                let front = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).first {
+                                    guard let b = $0[kCGWindowBounds as String] as? [String: CGFloat], let alpha = $0[kCGWindowAlpha as String] as? Double, alpha > 0, !(["Dock", "Window Server"].contains($0[kCGWindowOwnerName as String] as? String ?? "")) else { return false }
+                                    return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(centre)
+                                }
+                                guard front?[kCGWindowOwnerPID as String] as? Int32 == getpid() else { settled = 2; return }
                                 let m: CGFloat = sheet ? 0 : 24
                                 let p = Process()
                                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
