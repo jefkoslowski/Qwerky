@@ -352,7 +352,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         NSLayoutConstraint.activate(previewConstraints)
         host.isHidden = true
         previewHost = host
-        highlight.layer?.backgroundColor = t.accent.withAlphaComponent(0.55).cgColor
+        highlight.layer?.backgroundColor = t.selection.fill.cgColor
         highlight.layer?.cornerRadius = min(CGFloat(t.corner_radius), 7)
         for f in [field, aliasField] {
             f.font = t.font(2, weight: .medium)
@@ -747,7 +747,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         var selectedRow: RowView?
-        func add(_ row: RowView, selected: Bool) {
+        func add(icon: NSImage? = nil, title: String, badge: String? = nil, twoLines: Bool = false, selected: Bool) {
+            let row = RowView(theme: theme, icon: icon, title: title, badge: badge, twoLines: twoLines, selected: selected)
             listStack.addArrangedSubview(row)
             if selected { selectedRow = row }
         }
@@ -769,8 +770,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 l.preferredMaxLayoutWidth = minW - 40
                 listStack.addArrangedSubview(l)
             }
-            if level.isEmpty { add(RowView(theme: theme, icon: nil, title: "No leader keys. Add some to leader.txt.", badge: nil), selected: false) }
-            for n in level { add(RowView(theme: theme, icon: nil, title: "\(n.key)   \(n.label)", badge: n.isGroup ? RowView.groupChevron : n.target), selected: false) }
+            if level.isEmpty { add(title: "No leader keys. Add some to leader.txt.", selected: false) }
+            for n in level { add(title: "\(n.key)   \(n.label)", badge: n.isGroup ? RowView.groupChevron : n.target, selected: false) }
         } else if mode == .emoji {
             emojiGrid.set(emojiItems, selected: emojiSel)
             listStack.addArrangedSubview(emojiGrid)
@@ -779,7 +780,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             c.font = theme.font(-3, weight: .semibold)
             c.textColor = theme.secondary
             listStack.addArrangedSubview(c)
-            for (i, r) in rows.enumerated() { add(RowView(theme: theme, icon: nil, title: r.title, badge: r.badge), selected: i == menuIdx) }
+            for (i, r) in rows.enumerated() { add(title: r.title, badge: r.badge, selected: i == menuIdx) }
         } else if recording {
             let c = NSTextField(wrappingLabelWithString: "Press the shortcut for “\(recordingFor?.name ?? "")” (it needs ⌘, ⌃ or ⌥). Esc cancels.")
             c.font = theme.font(-1)
@@ -787,18 +788,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             c.preferredMaxLayoutWidth = minW - 40
             listStack.addArrangedSubview(c)
         } else if focus == 1 && pluginHit {
-            add(RowView(theme: theme, icon: nil, title: "Copy", badge: nil), selected: true)
+            add(title: "Copy", selected: true)
         } else if focus == 1 {
-            for (i, a) in acts.enumerated() { add(RowView(theme: theme, icon: nil, title: a.title, badge: a.keys), selected: i == actionIdx) }
+            for (i, a) in acts.enumerated() { add(title: a.title, badge: a.keys, selected: i == actionIdx) }
         } else if focus == 2 && act == .openWith {
-            for (i, u) in openWithApps.enumerated() { add(RowView(theme: theme, icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "default" : nil), selected: i == owIdx) }
-            if openWithApps.isEmpty { add(RowView(theme: theme, icon: nil, title: "No app can open this file", badge: nil), selected: false) }
+            for (i, u) in openWithApps.enumerated() { add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "default" : nil, selected: i == owIdx) }
+            if openWithApps.isEmpty { add(title: "No app can open this file", selected: false) }
         } else if focus == 2 && act == .quit, let h = hit {
             let c = NSTextField(labelWithString: quitQuestion(h))
             c.font = theme.font(-1)
             c.textColor = theme.text
             listStack.addArrangedSubview(c)
-            add(RowView(theme: theme, icon: nil, title: "Quit \(h.name)", badge: "↵ confirm · esc cancel"), selected: true)
+            add(title: "Quit \(h.name)", badge: "↵ confirm · esc cancel", selected: true)
         } else {
             func caption(_ text: String) {
                 let c = NSTextField(labelWithString: text)
@@ -837,7 +838,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
                 if !browsing && pendingAlias == nil {
-                    add(RowView(theme: theme, icon: nil, title: "Create alias “\(field.stringValue)”…", badge: nil), selected: true)
+                    add(title: "Create alias “\(field.stringValue)”…", selected: true)
                 }
             }
             // A long list (a folder's children) shows a window of rows that follows the selection.
@@ -848,14 +849,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
                     // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
                     let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
-                    add(RowView(theme: theme, icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true), selected: i == sel)
+                    add(icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true, selected: i == sel)
                     continue
                 }
                 if h.isPlugin || h.isText {
-                    add(RowView(theme: theme, icon: nil, title: h.name, badge: h.subtitle), selected: i == sel)
+                    add(title: h.name, badge: h.subtitle, selected: i == sel)
                     continue
                 }
-                add(RowView(theme: theme, icon: icon(h), title: h.name, badge: badge(h, browsing: browsing)), selected: i == sel)
+                add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), selected: i == sel)
             }
         }
         let previewEntry = mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
@@ -920,7 +921,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let row else { highlight.isHidden = true; highlightShown = false; return }
         let target = row.frame
         highlight.isHidden = false
-        if animated && highlightShown {
+        // Reverse-video ink (such as dark text on Retro Phosphor's amber bar) blends into the unselected background while a gliding highlight is still on its way.
+        if animated && highlightShown && !theme.selection.inverts {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.15
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -1841,19 +1843,22 @@ final class RowView: NSView {
     static let minWidth: CGFloat = 300
     /// The badge of a leader key that opens a group of keys.
     static let groupChevron = "›"
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?, twoLines: Bool = false) {
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?, twoLines: Bool = false, selected: Bool = false) {
         self.title = title
         self.badge = badge
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = min(CGFloat(theme.corner_radius), 7)
+        let style = selected ? theme.selection : nil
         let side: CGFloat = twoLines ? 26 : 22
         let img = NSImageView(image: icon ?? NSImage())
+        // Template symbols (Clipboard's text and link icons) follow the selected row's ink so they stay readable on reverse-video highlights.
+        if let style, icon?.isTemplate == true { img.contentTintColor = style.secondary }
         img.widthAnchor.constraint(equalToConstant: side).isActive = true
         img.heightAnchor.constraint(equalToConstant: side).isActive = true
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
-        t.textColor = theme.text
+        t.textColor = style?.text ?? theme.text
         // A title longer than the row gives way (its end is cut). At the default 750 it would outrank the window's own size (500), and
         // AppKit would widen the window to fit it, to the right of its fixed left edge.
         t.lineBreakMode = .byTruncatingTail
@@ -1865,7 +1870,7 @@ final class RowView: NSView {
             t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let b = NSTextField(labelWithString: badge ?? "")
             b.font = theme.font(-3, weight: .medium)
-            b.textColor = theme.secondary
+            b.textColor = style?.secondary ?? theme.secondary
             b.identifier = NSUserInterfaceItemIdentifier("row-badge")
             subtitleField = b
             let col = NSStackView(views: [t, b])
@@ -1878,7 +1883,7 @@ final class RowView: NSView {
             // The chevron is one thin stroke: at the badges' small size its antialiased stem never darkens to the grey (3.8:1 over a white
             // window under Daylight), so it takes the title's size, as a disclosure chevron does.
             b.font = badge == Self.groupChevron ? theme.font(weight: .medium) : theme.font(-3, weight: .medium)
-            b.textColor = theme.secondary
+            b.textColor = style?.secondary ?? theme.secondary
             b.identifier = NSUserInterfaceItemIdentifier("row-badge")
             // A long path gives way (its middle is cut) before the title does.
             b.lineBreakMode = .byTruncatingMiddle

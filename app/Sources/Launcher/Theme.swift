@@ -28,6 +28,90 @@ struct Theme: Decodable, Sendable {
     var border: NSColor { Theme.color(colors.border) }
     var isDark: Bool { Theme.color(colors.background).usingColorSpace(.sRGB).map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent < 0.5 } ?? true }
 
+    /// Fill and foreground colours for a selected row, chosen from the theme's palette so both the title and secondary text stay readable (>= 4.5:1)
+    /// against the highlight over dark and light windows. `inverts` is true when `text` blends into the unselected panel background (reverse video).
+    struct SelectionStyle: Sendable {
+        let fill: NSColor
+        let text: NSColor
+        let secondary: NSColor
+        let inverts: Bool
+    }
+
+    var selection: SelectionStyle {
+        typealias RGB = (r: Double, g: Double, b: Double)
+        func rgb(_ c: NSColor) -> (RGB, Double) {
+            let s = c.usingColorSpace(.sRGB) ?? c
+            return ((Double(s.redComponent), Double(s.greenComponent), Double(s.blueComponent)), Double(s.alphaComponent))
+        }
+        func blend(_ fg: RGB, over bg: RGB, alpha a: Double) -> RGB {
+            (fg.r * a + bg.r * (1 - a), fg.g * a + bg.g * (1 - a), fg.b * a + bg.b * (1 - a))
+        }
+        func luminance(_ c: RGB) -> Double {
+            func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        }
+        func contrast(_ a: RGB, _ b: RGB) -> Double {
+            let la = luminance(a), lb = luminance(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+        }
+        func color(_ c: RGB, alpha: Double = 1) -> NSColor {
+            NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: CGFloat(alpha))
+        }
+
+        let (bg, bgAlpha) = rgb(Theme.color(colors.background))
+        let (textRGB, _) = rgb(Theme.color(colors.text))
+        let (acc, _) = rgb(Theme.color(colors.accent))
+        let darkBack: RGB = (0.118, 0.118, 0.118), lightBack: RGB = (1, 1, 1)
+
+        // Approximate list surfaces over a dark and a white window. Dark glass brightens translucent fills slightly over white windows,
+        // so its upper estimate leaves room for the glass compositing lift measured on Liquid Dark.
+        let surfaces: [RGB]
+        if material == "glass" {
+            surfaces = isDark ? [blend(bg, over: darkBack, alpha: 0.80), blend(bg, over: lightBack, alpha: 0.85)]
+                              : [blend(bg, over: darkBack, alpha: 0.94), blend(bg, over: lightBack, alpha: 0.94)]
+        } else {
+            let eff = opacity * bgAlpha
+            surfaces = [blend(bg, over: darkBack, alpha: eff), blend(bg, over: lightBack, alpha: eff)]
+        }
+
+        func worst(_ ink: RGB, on hi: [RGB], alpha a: Double = 1) -> Double {
+            hi.map { contrast(blend(ink, over: $0, alpha: a), $0) }.min() ?? 1
+        }
+        // Softest secondary alpha that clears 5.3:1 in sRGB, leaving margin for antialiased small glyphs and Display P3 compositing to stay >= 4.5:1.
+        func make(fill: RGB, fillAlpha: Double, ink: RGB, hi: [RGB]) -> SelectionStyle {
+            let secAlpha = [0.82, 0.88, 0.92, 0.96, 1.0].first { worst(ink, on: hi, alpha: $0) >= 5.3 } ?? 1.0
+            let inverts = (surfaces.map { contrast(ink, $0) }.min() ?? 21) < 3.0
+            return SelectionStyle(fill: color(fill, alpha: fillAlpha), text: color(ink), secondary: color(ink, alpha: secAlpha), inverts: inverts)
+        }
+
+        // 1. Default 0.55 accent tint with the theme's text ink (keeps Liquid Dark and Daylight's native selection fill).
+        let hi55 = surfaces.map { blend(acc, over: $0, alpha: 0.55) }
+        if worst(textRGB, on: hi55) >= 5.8 { return make(fill: acc, fillAlpha: 0.55, ink: textRGB, hi: hi55) }
+
+        // 2. Reverse-video: opaque accent with the theme's background ink when bright or dark enough (e.g. dark phosphor text on Retro Phosphor amber).
+        let hi100 = [acc]
+        if worst(bg, on: hi100) >= 7.0 { return make(fill: acc, fillAlpha: 1, ink: bg, hi: hi100) }
+
+        // 3. Softer accent tint keeping the theme's text ink (e.g. Quicksilver Classic's cool blue).
+        for a in [0.45, 0.40, 0.35, 0.30, 0.25, 0.20] {
+            let hi = surfaces.map { blend(acc, over: $0, alpha: a) }
+            if worst(textRGB, on: hi) >= 5.8 { return make(fill: acc, fillAlpha: a, ink: textRGB, hi: hi) }
+        }
+
+        // 4. Fallback for extreme custom themes: opaque accent with white or black, pushing out of the mid-luminance dead zone if needed.
+        let white: RGB = (1, 1, 1), black: RGB = (0, 0, 0)
+        for ink in [white, black] where worst(ink, on: hi100) >= 5.5 {
+            return make(fill: acc, fillAlpha: 1, ink: ink, hi: hi100)
+        }
+        let anchor = isDark ? black : white
+        let ink = isDark ? white : black
+        for step in 1...10 {
+            let shifted = blend(anchor, over: acc, alpha: Double(step) * 0.1)
+            if contrast(ink, shifted) >= 6.0 { return make(fill: shifted, fillAlpha: 1, ink: ink, hi: [shifted]) }
+        }
+        return make(fill: anchor, fillAlpha: 1, ink: ink, hi: [anchor])
+    }
+
     /// The core has already validated the format ("#RRGGBB" or "#RRGGBBAA").
     static func color(_ hex: String) -> NSColor {
         let h = hex.dropFirst()
