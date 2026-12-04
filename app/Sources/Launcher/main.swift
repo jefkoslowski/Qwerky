@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !args.contains(where: { $0.hasPrefix("--") }) { history.start() }
         updater = Updater(config: .fromBundle(proof: args.contains("--update-proof")), dataDir: dataDir) { [unowned self] in self.prefs }
         updater.onChange = { [weak self] in self?.settings?.refreshUpdates() }
+        updater.present = { [weak self] alert, done in MainActor.assumeIsolated { self?.settings.present(alert, done) } }
         if !args.contains(where: { $0.hasPrefix("--") }) { updater.startSchedule() }
         let t = themes.load(themes.choice)
         // A choice saved under an old theme id moves to the theme that replaced it.
@@ -611,13 +612,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let menu = item.menu!
                 func menuTitles() -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
                 print("menu: \(menuTitles())")
-                check("menu groups Open Launcher and Clipboard History, then Pause Launcher with Settings…, then Quit Launcher apart", menuTitles() == ["Open Launcher", "Clipboard History", "-", "Pause Launcher", "Settings…", "-", "Quit Launcher"])
+                check("menu groups Open Launcher and Clipboard History, then Pause Launcher with Settings…, then Quit Launcher apart", menuTitles().filter { $0 != "Check for Updates…" } == ["Open Launcher", "Clipboard History", "-", "Pause Launcher", "Settings…", "-", "Quit Launcher"])
                 let open = menu.items[0]
                 check("Open Launcher shows no key for a shortcut a menu cannot draw (\(prefs.hotkey.text))", open.keyEquivalent == "" && open.keyEquivalentModifierMask == [.control, .option], "\(open.keyEquivalent) \(open.keyEquivalentModifierMask)")
                 change { $0.hotkey = Hotkey.standard }
                 _ = hotkeys.register(Hotkey.standard)
                 check("Open Launcher shows ⌘Space with the standard shortcut", open.keyEquivalent == " " && open.keyEquivalentModifierMask == [.command], "\(open.keyEquivalent.debugDescription) \(open.keyEquivalentModifierMask)")
-                check("Settings… has ⌘, and Quit Launcher has ⌘Q", menu.items[4].keyEquivalent == "," && menu.items[6].keyEquivalent == "q" && menu.items[6].keyEquivalentModifierMask == [.command])
+                let settingsItem = menu.items.first { $0.title == "Settings…" }, quitItem = menu.items.first { $0.title == "Quit Launcher" }
+                check("Settings… has ⌘, and Quit Launcher has ⌘Q", settingsItem?.keyEquivalent == "," && quitItem?.keyEquivalent == "q" && quitItem?.keyEquivalentModifierMask == [.command])
                 change { $0.clipboardOn = true }
                 check("Clipboard History shows ⇧⌘V while the history is on", menu.items[1].keyEquivalent == "v" && menu.items[1].keyEquivalentModifierMask == [.command, .shift])
                 menu.performActionForItem(at: 3)

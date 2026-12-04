@@ -5,6 +5,7 @@
 #   scripts/release.sh --notarize  needs LAUNCHER_SIGN_IDENTITY ("Developer ID Application: ...") and
 #                                  LAUNCHER_NOTARY_PROFILE (a `xcrun notarytool store-credentials` profile)
 # Set LAUNCHER_VERSION (and LAUNCHER_BUILD) for a release, and LAUNCHER_UPDATE_FEED with LAUNCHER_UPDATE_PUBLIC_KEY to build in update checks (see scripts/build.sh).
+# LAUNCHER_UPDATE_KEY_FILE, when set, is checked against LAUNCHER_UPDATE_PUBLIC_KEY before anything is built.
 set -eu
 cd "$(dirname "$0")/.."
 MODE=dry
@@ -23,6 +24,11 @@ else
   IDENTITY=-
 fi
 
+# Fail before building when the signing key is not the one the app will trust, or the app would be unable to update itself.
+if [ -n "${LAUNCHER_UPDATE_KEY_FILE:-}" ]; then
+  : "${LAUNCHER_UPDATE_PUBLIC_KEY:?set LAUNCHER_UPDATE_PUBLIC_KEY, the public key built into this release}"
+  [ "$(swift scripts/update-tool.swift public "$LAUNCHER_UPDATE_KEY_FILE")" = "$LAUNCHER_UPDATE_PUBLIC_KEY" ] || { echo "LAUNCHER_UPDATE_KEY_FILE is not the private half of LAUNCHER_UPDATE_PUBLIC_KEY" >&2; exit 1; }
+fi
 scripts/build.sh
 APP=build/Launcher.app
 DMG=build/Launcher.dmg
@@ -56,9 +62,7 @@ if [ "$MODE" = notarize ]; then
   xcrun stapler validate "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 fi
-# With LAUNCHER_UPDATE_KEY_FILE (made by `swift scripts/update-tool.swift keygen`) the DMG's update signature is printed: it goes in the update list.
-# Sign after notarization and stapling, because stapling changes the DMG's bytes.
-if [ -n "${LAUNCHER_UPDATE_KEY_FILE:-}" ]; then
-  echo "update signature: $(swift scripts/update-tool.swift sign "$LAUNCHER_UPDATE_KEY_FILE" "$DMG")"
-fi
+# The DMG's SHA-256 goes in the update list, which is then signed with the key file (`swift scripts/update-tool.swift sign <key> feed.json`).
+# Taken last, because notarization and stapling change the DMG's bytes.
+echo "update list sha256: $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
 echo "built $DMG ($MODE)"

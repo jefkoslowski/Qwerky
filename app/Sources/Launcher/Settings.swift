@@ -132,8 +132,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     /// Redraws the page on screen when something it shows has changed (the index finishing a read).
-    func refreshUpdates() { if tab == .about, window?.isVisible == true { rebuildPage(keepingScroll: true) } }
     func refreshIndex() { if tab == .index, window?.isVisible == true { rebuildPage() } }
+    func refreshUpdates() { if tab == .about, window?.isVisible == true { rebuildPage(keepingScroll: true) } }
 
     func select(_ t: SettingsTab) {
         tab = t

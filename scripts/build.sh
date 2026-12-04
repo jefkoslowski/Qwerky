@@ -31,6 +31,8 @@ if [ -n "${LAUNCHER_UPDATE_FEED:-}" ] || [ -n "${LAUNCHER_UPDATE_PUBLIC_KEY:-}" 
   : "${LAUNCHER_UPDATE_FEED:?set both LAUNCHER_UPDATE_FEED and LAUNCHER_UPDATE_PUBLIC_KEY}"
   : "${LAUNCHER_UPDATE_PUBLIC_KEY:?set both LAUNCHER_UPDATE_FEED and LAUNCHER_UPDATE_PUBLIC_KEY}"
   case "$LAUNCHER_UPDATE_FEED" in https://*) ;; *) echo "LAUNCHER_UPDATE_FEED must be an https address" >&2; exit 1 ;; esac
+  # A key the app cannot read would make it treat the build as having no update address, so no release could ever update itself.
+  [ "$(printf '%s' "$LAUNCHER_UPDATE_PUBLIC_KEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ] || { echo "LAUNCHER_UPDATE_PUBLIC_KEY must be the base64 of a 32-byte key (from scripts/update-tool.swift keygen)" >&2; exit 1; }
   /usr/libexec/PlistBuddy -c "Add :LauncherUpdateFeed string $LAUNCHER_UPDATE_FEED" -c "Add :LauncherUpdatePublicKey string $LAUNCHER_UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
 fi
 codesign --force --sign - "$APP"

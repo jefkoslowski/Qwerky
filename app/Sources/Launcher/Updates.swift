@@ -11,8 +11,8 @@ enum UpdateChannel: String, CaseIterable {
 struct UpdateRelease: Equatable, Sendable {
     let version: String
     let url: URL
-    /// Ed25519 signature over the DMG's bytes.
-    let signature: Data
+    /// Lowercase hex SHA-256 of the DMG, taken from the signed list.
+    let sha256: String
     let notes: String?
 }
 
@@ -45,9 +45,11 @@ enum UpdateVersion {
     }
 }
 
-/// The feed is one JSON file: `{"stable": {"version", "url", "signature", "notes"}, "beta": {...}}`; `beta` is optional.
+/// The feed is one JSON file, `{"stable": {"version", "url", "sha256", "notes"}, "beta": {...}}` (`beta` is optional), served beside a
+/// signature of its bytes at the same address plus `.sig`. The signature is checked before the list is read, so the version, the address,
+/// the notes and the DMG's hash all come from the key's owner.
 enum UpdateFeed {
-    private struct Entry: Decodable { let version: String; let url: String; let signature: String; let notes: String? }
+    private struct Entry: Decodable { let version: String; let url: String; let sha256: String; let notes: String? }
     private struct File: Decodable { let stable: Entry?; let beta: Entry? }
 
     /// The newest release the channel offers that is newer than `current`, or nil when there is none.
@@ -57,12 +59,12 @@ enum UpdateFeed {
         var best: UpdateRelease?
         for entry in [file.stable] + (channel == .beta ? [file.beta] : []) {
             guard let e = entry else { continue }
-            guard UpdateVersion.isValid(e.version), let url = URL(string: e.url), isAllowed(url, allowLocal: allowLocal), let sig = Data(base64Encoded: e.signature), sig.count == 64 else {
+            guard UpdateVersion.isValid(e.version), let url = URL(string: e.url), isAllowed(url, allowLocal: allowLocal), e.sha256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
                 return .failure(UpdateError("The update list has an entry that is not valid."))
             }
             guard UpdateVersion.isNewer(e.version, than: current) else { continue }
             if let b = best, !UpdateVersion.isNewer(e.version, than: b.version) { continue }
-            best = UpdateRelease(version: e.version, url: url, signature: sig, notes: e.notes)
+            best = UpdateRelease(version: e.version, url: url, sha256: e.sha256, notes: e.notes)
         }
         return .success(best)
     }
@@ -120,11 +122,25 @@ final class Updater {
     var quit: () -> Void = { NSApp.terminate(nil) }
     var installWaitPID: Int32 = getpid()
     var relaunchAfterInstall = true
+    /// What opens an app after the swap; the proof records instead of opening a second copy.
+    var opener = "/usr/bin/open"
     private(set) var installer: Process?
     private var dismissed: String?
     private var staged: URL?
-    private(set) var lastChecked: Date?
+    /// The release whose checked app is in `staged`, so a later check that finds it again does not download it twice.
+    private var stagedRelease: UpdateRelease?
     private var busy = false
+    /// Set when a person asked while a round was already running: that round then reports its result as if they had started it.
+    private var askedByPerson = false
+    /// Shows an alert the way the rest of the app does (a sheet on Settings when it is open); nil means a standalone dialog.
+    var present: ((NSAlert, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
+    private lazy var session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 30
+        c.httpAdditionalHeaders = ["User-Agent": "Launcher"]
+        c.httpCookieStorage = nil
+        return URLSession(configuration: c)
+    }()
 
     init(config: UpdateConfig, dataDir: String, prefs: @escaping () -> Prefs) {
         self.config = config
@@ -153,13 +169,15 @@ final class Updater {
 
     /// The menu item and the About button: always answers, with the dialog, an "up to date" note or what went wrong.
     func checkNow() async {
-        guard isConfigured, !busy else { return }
+        guard isConfigured else { return }
         dismissed = nil
+        if busy { askedByPerson = true; return }
         await run(userInitiated: true)
     }
 
     private func run(userInitiated: Bool) async {
         busy = true
+        askedByPerson = userInitiated
         defer { busy = false }
         state = .checking
         let release: UpdateRelease?
@@ -167,32 +185,41 @@ final class Updater {
         case .failure(let e):
             state = .failed(e.message)
             Log.shared.error("Update check: \(e.message)")
-            if userInitiated { info("Launcher could not check for updates", e.message) }
+            if askedByPerson { await info("Launcher could not check for updates", e.message) }
             return
         case .success(let r): release = r
         }
-        lastChecked = Date()
         guard let release else {
             state = .upToDate
-            if userInitiated { info("Launcher is up to date", "You have the newest \(prefs().updateChannel.rawValue.lowercased()) version, \(config.current).") }
+            if askedByPerson { await info("Launcher is up to date", "You have the newest \(prefs().updateChannel.rawValue.lowercased()) version, \(config.current).") }
             return
         }
-        state = .available(release)
-        if prefs().autoDownloadUpdates {
-            if case .failure(let e) = await download(release) { state = .failed(e.message); Log.shared.error("Update download: \(e.message)"); if userInitiated { info("The update could not be downloaded", e.message) }; return }
+        if stagedRelease == release, let staged, FileManager.default.fileExists(atPath: staged.path) {
+            state = .ready(release)
+        } else {
+            state = .available(release)
         }
-        guard userInitiated || dismissed != release.version else { return }
+        if prefs().autoDownloadUpdates, state != .ready(release) {
+            if case .failure(let e) = await download(release) { state = .failed(e.message); Log.shared.error("Update download: \(e.message)"); if askedByPerson { await info("The update could not be downloaded", e.message) }; return }
+        }
+        guard askedByPerson || dismissed != release.version else { return }
         await offer(release)
     }
 
+    /// For the proof: forget the downloaded copy as a person deleting the data folder would.
+    func forgetStaged() { staged = nil; stagedRelease = nil }
+
     private func offer(_ release: UpdateRelease) async {
         let isReady = state == .ready(release)
-        let go = ask.map { $0(release, isReady) } ?? (Updater.alert(for: release, current: config.current, ready: isReady).runModal() == .alertFirstButtonReturn)
+        let go: Bool
+        if let ask { go = ask(release, isReady) } else { go = await show(Updater.alert(for: release, current: config.current, ready: isReady)) == .alertFirstButtonReturn }
         guard go else { dismissed = release.version; return }
-        if !isReady, case .failure(let e) = await download(release) { state = .failed(e.message); info("The update could not be downloaded", e.message); return }
+        if !isReady, case .failure(let e) = await download(release) { state = .failed(e.message); await info("The update could not be downloaded", e.message); return }
         do { installer = try install(waitFor: installWaitPID, relaunch: relaunchAfterInstall); quit() } catch let e as UpdateError {
+            // A copy that failed its second check, or could not be installed, is not offered again: the next check downloads a fresh one.
+            stagedRelease = nil
             state = .failed(e.message)
-            info("The update could not be installed", e.message)
+            await info("The update could not be installed", e.message)
         } catch {}
     }
 
@@ -206,31 +233,35 @@ final class Updater {
         return a
     }
 
-    private func info(_ title: String, _ text: String) {
+    /// The app is an accessory app, so a dialog it opens by itself must bring it to the front to be seen, as Settings and the first run do.
+    private func show(_ a: NSAlert) async -> NSApplication.ModalResponse {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let present else { return a.runModal() }
+        return await withCheckedContinuation { c in present(a) { c.resume(returning: $0) } }
+    }
+
+    private func info(_ title: String, _ text: String) async {
         if let notice { notice(title, text); return }
         let a = NSAlert()
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: "OK")
-        a.runModal()
+        _ = await show(a)
     }
 
     // MARK: Network
 
-    private func session() -> URLSession {
-        let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 30
-        c.httpAdditionalHeaders = ["User-Agent": "Launcher"]
-        c.httpCookieStorage = nil
-        return URLSession(configuration: c)
-    }
-
     private func fetchNewest() async -> Result<UpdateRelease?, UpdateError> {
         guard let feed = config.feed else { return .failure(UpdateError("This build has no update address.")) }
         do {
-            let (data, resp) = try await session().data(from: feed)
+            let (data, resp) = try await session.data(from: feed)
             if let h = resp as? HTTPURLResponse, h.statusCode != 200 { return .failure(UpdateError("The update server answered \(h.statusCode).")) }
             guard data.count <= 256 * 1024 else { return .failure(UpdateError("The update list is too large.")) }
+            let (sigText, sigResp) = try await session.data(from: URL(string: feed.absoluteString + ".sig")!)
+            if let h = sigResp as? HTTPURLResponse, h.statusCode != 200 { return .failure(UpdateError("The update list has no signature.")) }
+            guard let key = config.key, let sig = Data(base64Encoded: String(decoding: sigText, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)), key.isValidSignature(sig, for: data) else {
+                return .failure(UpdateError("The update list is not signed by Launcher's key."))
+            }
             return UpdateFeed.newest(in: data, channel: prefs().updateChannel, current: config.current, allowLocal: config.allowLocal)
         } catch {
             return .failure(UpdateError("The update server could not be reached."))
@@ -239,32 +270,32 @@ final class Updater {
 
     static let maxDownload = 300 * 1024 * 1024
 
-    /// Downloads the DMG, checks its signature, opens it, checks the app inside and keeps a copy of that app ready to install.
+    /// Downloads the DMG, checks its hash against the signed list, opens it, checks the app inside and keeps a copy of that app ready to install.
     func download(_ r: UpdateRelease) async -> Result<Void, UpdateError> {
-        guard let key = config.key else { return .failure(UpdateError("This build has no update key.")) }
         state = .downloading(r)
         let fm = FileManager.default
         do {
-            try? fm.removeItem(at: stageDir)
+            try? fm.removeItem(at: stageDir); staged = nil; stagedRelease = nil
             try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
-            let (tmp, resp) = try await session().download(from: r.url)
+            let (tmp, resp) = try await session.download(from: r.url)
             if let h = resp as? HTTPURLResponse, h.statusCode != 200 { throw UpdateError("The download server answered \(h.statusCode).") }
             let dmg = stageDir.appendingPathComponent("Launcher.dmg")
             try fm.moveItem(at: tmp, to: dmg)
             let size = (try? fm.attributesOfItem(atPath: dmg.path)[.size] as? Int) ?? 0
             guard size > 0, size <= Self.maxDownload else { throw UpdateError("The download has an unexpected size.") }
             let bytes = try Data(contentsOf: dmg, options: .alwaysMapped)
-            guard key.isValidSignature(r.signature, for: bytes) else { throw UpdateError("The download is not signed by Launcher's key, so it was thrown away.") }
+            guard SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == r.sha256 else { throw UpdateError("The download does not match the signed update list, so it was thrown away.") }
             let app = try await Self.extractApp(from: dmg, into: stageDir, release: r, config: config)
             try? fm.removeItem(at: dmg)
             staged = app
+            stagedRelease = r
             state = .ready(r)
             return .success(())
         } catch let e as UpdateError {
-            try? fm.removeItem(at: stageDir)
+            try? fm.removeItem(at: stageDir); staged = nil; stagedRelease = nil
             return .failure(e)
         } catch {
-            try? fm.removeItem(at: stageDir)
+            try? fm.removeItem(at: stageDir); staged = nil; stagedRelease = nil
             return .failure(UpdateError("The update could not be downloaded."))
         }
     }
@@ -282,15 +313,20 @@ final class Updater {
             let source = mount.appendingPathComponent("Launcher.app")
             let out = dir.appendingPathComponent("Launcher.app")
             guard fm.fileExists(atPath: source.path), run("/usr/bin/ditto", [source.path, out.path]) else { throw UpdateError("The download has no Launcher app.") }
-            let plist = NSDictionary(contentsOf: out.appendingPathComponent("Contents/Info.plist"))
-            guard (plist?["CFBundleIdentifier"] as? String) == config.bundleID else { throw UpdateError("The download is not Launcher.") }
-            // The list is not signed, so the version it names is confirmed against the app: an old signed DMG cannot pass as a new one.
-            guard (plist?["CFBundleShortVersionString"] as? String) == release.version, UpdateVersion.isNewer(release.version, than: config.current) else {
-                throw UpdateError("The download is not the version the update list named.")
-            }
-            guard let why = codeProblem(out) else { return out }
-            throw UpdateError(why)
+            if let why = appProblem(out, release: release, config: config) { throw UpdateError(why) }
+            return out
         }.value
+    }
+
+    /// nil when the app is Launcher, at exactly the version the signed list named and newer than the running one (so an old, validly built DMG
+    /// cannot pass as a new one), with an intact code signature.
+    nonisolated static func appProblem(_ app: URL, release: UpdateRelease, config: UpdateConfig) -> String? {
+        let plist = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+        guard (plist?["CFBundleIdentifier"] as? String) == config.bundleID else { return "The download is not Launcher." }
+        guard (plist?["CFBundleShortVersionString"] as? String) == release.version, UpdateVersion.isNewer(release.version, than: config.current) else {
+            return "The download is not the version the update list named."
+        }
+        return codeProblem(app)
     }
 
     /// nil when the app's signature is intact and, if this copy is signed by a developer, is by the same one.
@@ -304,7 +340,7 @@ final class Updater {
         var infoRef: CFDictionary?
         SecCodeCopySigningInformation(mine, SecCSFlags(rawValue: kSecCSSigningInformation), &infoRef)
         let flags = ((infoRef as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32) ?? 0
-        // An ad-hoc copy (a build from source) has no developer to compare with; the list's signature is the check then.
+        // An ad-hoc copy (a build from source) has no developer to compare with; the signed list's hash is the check then.
         guard flags & 0x2 == 0 else { return nil }
         var req: SecRequirement?
         guard SecCodeCopyDesignatedRequirement(mine, [], &req) == errSecSuccess, let req else { return nil }
@@ -326,7 +362,7 @@ final class Updater {
     /// Puts the checked app next to the running one, then starts a helper that swaps them once this process has quit and opens the new one.
     /// The copy happens first so a folder Launcher cannot write to is reported while the person can still read it.
     func install(waitFor pid: Int32, relaunch: Bool) throws -> Process {
-        guard let staged, case .ready = state else { throw UpdateError("There is no downloaded update to install.") }
+        guard let staged, case .ready(let release) = state else { throw UpdateError("There is no downloaded update to install.") }
         let parent = config.target.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: parent.path) else {
             throw UpdateError("Launcher cannot change \(parent.path). Open the downloaded DMG from the website and drag Launcher over the old one.")
@@ -334,28 +370,40 @@ final class Updater {
         let incoming = parent.appendingPathComponent(".Launcher-incoming.app")
         try? FileManager.default.removeItem(at: incoming)
         guard Self.run("/usr/bin/ditto", [staged.path, incoming.path]) else { throw UpdateError("The update could not be copied next to Launcher.") }
+        // The staged copy sat in the data folder since the download, so it is checked again where it will run from.
+        if let why = Self.appProblem(incoming, release: release, config: config) {
+            try? FileManager.default.removeItem(at: incoming)
+            throw UpdateError(why)
+        }
+        // A failed swap puts the old app back and opens it, so Launcher is never left closed.
         let script = """
         while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
         old="$2"; new="$3"; bak="$(dirname "$old")/.Launcher-old.app"
         rm -rf "$bak"
-        if mv "$old" "$bak" && mv "$new" "$old"; then rm -rf "$bak"; else mv "$bak" "$old" 2>/dev/null; rm -rf "$new"; exit 1; fi
-        rm -rf "$5"
-        [ "$4" = 1 ] && open "$old"
-        exit 0
+        if mv "$old" "$bak" && mv "$new" "$old"; then
+          rm -rf "$bak" "$5"; ok=0
+        else
+          [ -e "$bak" ] && mv "$bak" "$old"; rm -rf "$new"; ok=1
+        fi
+        [ "$4" = 1 ] && "$6" "$old"
+        exit $ok
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script, "sh", String(pid), config.target.path, incoming.path, relaunch ? "1" : "0", stageDir.path]
+        p.arguments = ["-c", script, "sh", String(pid), config.target.path, incoming.path, relaunch ? "1" : "0", stageDir.path, opener]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { throw UpdateError("The update could not be started.") }
+        do { try p.run() } catch {
+            try? FileManager.default.removeItem(at: incoming)
+            throw UpdateError("The update could not be started.")
+        }
         return p
     }
 
     /// One line for About: what the last check found.
     var statusLine: String {
         switch state {
-        case .idle: return lastChecked == nil ? "Not checked yet." : "Checked."
+        case .idle: return "Not checked yet."
         case .checking: return "Checking…"
         case .upToDate: return "Launcher is up to date."
         case .available(let r): return "Version \(r.version) is available."
