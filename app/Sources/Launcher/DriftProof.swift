@@ -1,0 +1,52 @@
+import AppKit
+
+// `--drift-proof <dir>`: the panel stays centred where it opened while results change, and the list's surface stays drawn between the
+// keys of a query with no result. Types through the panel window's own key dispatch over scratch folders (scripts/drift-proof.sh).
+extension AppDelegate {
+    func runDriftProof(dir: String) {
+        Task { @MainActor in
+            var failed = false
+            @MainActor func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+            @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(110)) } }
+            @MainActor func back(_ n: Int) async { for _ in 0..<n { panel.debugKey("\u{7f}", code: 51); try? await Task.sleep(for: .milliseconds(110)) } }
+            @MainActor func check(_ ok: Bool, _ what: String) { print((ok ? "PASS " : "FAIL ") + what); fflush(stdout); if !ok { failed = true } }
+            let animated = ProcessInfo.processInfo.environment["DRIFT_ANIM"] != "off"
+            panel.animates = animated
+            await pause(2.5)  // the scratch index is read in the background
+            panel.staysOpen = true
+            NSApp.activate(ignoringOtherApps: true)
+            panel.toggle()
+            await pause(0.8)
+            let opened = panel.debugDrawn.midX
+            // Queries whose results have long titles: "sa"/"fa"/"wha" list long file names, and the long query's own caption is long.
+            var mids: [CGFloat] = []
+            for _ in 1...3 {
+                await type("sa"); await pause(0.6); await type("fa"); await pause(0.6)
+                await back(4); await pause(0.6); mids.append(panel.debugDrawn.midX)
+                await type("wha"); await pause(0.6); await back(3); await pause(0.6); mids.append(panel.debugDrawn.midX)
+                await type("qwertyuiopasdfghjklzxcvbnmqwertyuiopasdfghjklzxcvbnm"); await pause(0.8)
+                await back(52); await pause(0.6); mids.append(panel.debugDrawn.midX)
+            }
+            let drift = (mids.last ?? opened) - opened
+            check(abs(drift) <= 1, "the empty panel stays where it opened after 3 cycles (\(animated ? "animations on" : "animations off")): opened midX=\(opened), moved \(drift) pt")
+            // A query with no result: the list's surface must read shown after every key, polled every 2 ms for 40 ms.
+            await type("zzzzzzzz"); await pause(0.5); await back(8); await pause(0.5)
+            var hidden: [String] = []
+            for c in "zqx" {
+                panel.debugKey(String(c), code: 0)
+                let k0 = DispatchTime.now().uptimeNanoseconds
+                var seenHidden = false
+                while Double(DispatchTime.now().uptimeNanoseconds - k0) / 1e6 < 40 {
+                    if panel.debugListHidden { seenHidden = true }
+                    try? await Task.sleep(for: .milliseconds(2))
+                }
+                if seenHidden { hidden.append(String(c)) }
+                await pause(0.3)
+            }
+            check(hidden.isEmpty, "the list surface stays drawn after every key of a no-result query (hidden after: \(hidden))")
+            panel.hide(); await pause(0.4)
+            print(failed ? "DRIFT PROOF FAILED" : "DRIFT PROOF PASSED")
+            exit(failed ? 1 : 0)
+        }
+    }
+}

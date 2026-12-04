@@ -797,6 +797,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 c.textColor = theme.secondary
                 c.lineBreakMode = .byTruncatingHead
                 c.preferredMaxLayoutWidth = minW - 40
+                c.setContentCompressionResistancePriority(RowView.titleResistance, for: .horizontal)
                 listStack.addArrangedSubview(c)
             }
             if mode == .clipboard {
@@ -820,6 +821,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             if mode == .text && results.isEmpty && hasQuery && pendingAnswers == 0 {
                 caption("No answer for “\(field.stringValue)”")
+            } else if mode != .clipboard && results.isEmpty && !browsing && hasQuery && pendingAnswers > 0 {
+                // The searches have not answered yet. A blank line keeps the list's surface drawn at the height the caption will have,
+                // instead of hiding it for the frame or two before "Nothing found" appears.
+                caption(" ")
             } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
                 if !browsing && pendingAlias == nil {
@@ -944,6 +949,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
     var debugMode: Mode { mode }
+    var debugDrawn: NSRect { drawnFrame }
+    var debugListHidden: Bool { listGlass?.isHidden == true }
     var debugEmoji: (count: Int, selected: String) { (emojiItems.count, emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].name : "") }
     var debugTrail: String { leaderTrail }
     var debugSubject: String { field.stringValue }
@@ -1778,6 +1785,8 @@ final class PaneView: NSView {
 
 @MainActor
 final class RowView: NSView {
+    /// Below the window's own size priority (500) and above a badge's (.defaultLow, 250), so a badge is cut before a title.
+    static let titleResistance = NSLayoutConstraint.Priority(490)
     let title: String
     let badge: String?
     /// Set on two-line rows, to check the type and age is drawn whole.
@@ -1799,10 +1808,13 @@ final class RowView: NSView {
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
         t.textColor = theme.text
+        // A title longer than the row gives way (its end is cut). At the default 750 it would outrank the window's own size (500), and
+        // AppKit would widen the window to fit it, to the right of its fixed left edge.
+        t.lineBreakMode = .byTruncatingTail
+        t.setContentCompressionResistancePriority(Self.titleResistance, for: .horizontal)
         var views: [NSView] = icon == nil ? [t] : [img, t]
         if twoLines {
             // Prototype rows: the title is cut at its end over a "type · age" line that always shows.
-            t.lineBreakMode = .byTruncatingTail
             t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let b = NSTextField(labelWithString: badge ?? "")
             b.font = theme.font(-3, weight: .medium)
@@ -1823,7 +1835,6 @@ final class RowView: NSView {
             // A long path gives way (its middle is cut) before the title does.
             b.lineBreakMode = .byTruncatingMiddle
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            t.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             views.append(b)
         }
         let s = NSStackView(views: views)
