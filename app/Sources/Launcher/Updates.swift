@@ -226,6 +226,7 @@ final class Updater {
     /// The dialog: the prototype's "Launcher 0.2.0 is available" with Download and Restart, and Later.
     static func alert(for r: UpdateRelease, current: String, ready: Bool) -> NSAlert {
         let a = NSAlert()
+        a.icon = AppIcon.make()
         a.messageText = "Launcher \(r.version) is available"
         a.informativeText = "You have \(current)." + (r.notes.map { " " + $0 } ?? "") + (ready ? " It is downloaded and checked." : "")
         a.addButton(withTitle: ready ? "Restart to Update" : "Download and Restart")
@@ -243,6 +244,7 @@ final class Updater {
     private func info(_ title: String, _ text: String) async {
         if let notice { notice(title, text); return }
         let a = NSAlert()
+        a.icon = AppIcon.make()
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: "OK")
@@ -410,6 +412,30 @@ final class Updater {
         case .downloading(let r): return "Downloading version \(r.version)…"
         case .ready(let r): return "Version \(r.version) is downloaded and ready."
         case .failed(let m): return m
+        }
+    }
+}
+
+/// A placeholder icon for the update alerts, the purple bolt the first-run window already draws; the app has no icon file yet, and without
+/// one the alerts show macOS's blank placeholder. Drawn as macOS app icons are: a rounded square inset in its canvas (824 of 1024) with a soft shadow.
+enum AppIcon {
+    static func make(size: CGFloat = 128) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let body = rect.insetBy(dx: size * 0.098, dy: size * 0.098)
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+            shadow.shadowBlurRadius = size * 0.03
+            shadow.shadowOffset = NSSize(width: 0, height: -size * 0.01)
+            NSGraphicsContext.saveGraphicsState()
+            shadow.set()
+            NSColor.systemPurple.setFill()
+            NSBezierPath(roundedRect: body, xRadius: body.width * 0.225, yRadius: body.width * 0.225).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            let config = NSImage.SymbolConfiguration(pointSize: body.width * 0.5, weight: .semibold).applying(.init(paletteColors: [.white]))
+            if let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Launcher")?.withSymbolConfiguration(config) {
+                bolt.draw(in: NSRect(x: rect.midX - bolt.size.width / 2, y: rect.midY - bolt.size.height / 2, width: bolt.size.width, height: bolt.size.height))
+            }
+            return true
         }
     }
 }

@@ -3,8 +3,9 @@ import CryptoKit
 
 extension AppDelegate {
     /// LAUN-19 part 8, over a scratch data folder and scratch files: builds real signed DMGs of this app at other versions, serves them as
-    /// files, and drives the updater through good and bad releases, the dialog, About and the menu. Needs LAUNCHER_UPDATE_FEED and
-    /// LAUNCHER_UPDATE_KEY set to any file address and 32-byte key, so the menu item exists; the proof then swaps in its own.
+    /// files, and drives the updater through good and bad releases, the dialog, About and the menu. Needs an https LAUNCHER_UPDATE_FEED and
+    /// a 32-byte base64 LAUNCHER_UPDATE_KEY, so the menu item exists; the proof then swaps in its own. The feed must be https: a file
+    /// address is dropped outside the proof anyway, so it could not show whether the environment leaked into a normal run.
     func runUpdateProof(dir: String) {
         Task { @MainActor in
             var failed = 0
