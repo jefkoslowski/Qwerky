@@ -5,8 +5,11 @@
 # Applications folder and real data are never touched. Usage: scripts/update-restart-proof.sh [app] [log-dir]
 set -u
 cd "$(dirname "$0")/.."
+# Builds the app with the proof-only hook (a normal build has none), and puts a normal build back afterwards.
+LAUNCHER_RESTART_PROOF=1 scripts/build.sh >/dev/null 2>&1 || { echo "the proof build failed"; exit 1; }
 APP="${1:-build/Launcher.app}"; OUT="${2:-}"
-W=$(mktemp -d "${RESTART_PROOF_TMP:-$PWD/build}/restart.XXXXXX"); trap 'pkill -f "$W/" 2>/dev/null; chflags -R nouchg "$W" 2>/dev/null; rm -rf "$W"' EXIT
+W=$(mktemp -d "${RESTART_PROOF_TMP:-$PWD/build}/restart.XXXXXX") && [ -d "$W" ] || { echo "cannot make the scratch folder; make build/ or RESTART_PROOF_TMP first"; exit 1; }
+trap '[ -d "$W" ] && { pkill -f "$W/" 2>/dev/null; chflags -R nouchg "$W" 2>/dev/null; rm -rf "$W"; }; scripts/build.sh >/dev/null 2>&1' EXIT
 fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -37,10 +40,13 @@ runcase() {  # name, whether the swap is made to fail
     local name="$1" breakswap="$2"
     rm -rf "$W/Apps" "$W/opened.txt"; mkdir "$W/Apps"; ditto "$APP" "$W/Apps/Launcher.app"
     [ "$breakswap" = 1 ] && chflags uchg "$W/Apps/Launcher.app"
-    LAUNCHER_DATA_DIR="$W/data" LAUNCHER_INDEX_DIRS="$W/idx" LAUNCHER_LOG_DIR="$W/log" LAUNCHER_UPDATE_FEED="file://$W/feed.json" \
-        LAUNCHER_UPDATE_KEY="$(cat "$W/pub")" LAUNCHER_UPDATE_OPENER="$W/open.sh" \
-        "$W/Apps/Launcher.app/Contents/MacOS/Launcher" --update-restart-proof > "$W/$name.log" 2>&1 &
-    local first=$!
+    # Started through LaunchServices, as Finder or a login item starts it, so "the helper outlives it" is shown for a real app launch.
+    /usr/bin/open -n --env LAUNCHER_DATA_DIR="$W/data" --env LAUNCHER_INDEX_DIRS="$W/idx" --env LAUNCHER_LOG_DIR="$W/log" \
+        --env LAUNCHER_UPDATE_FEED="file://$W/feed.json" --env LAUNCHER_UPDATE_KEY="$(cat "$W/pub")" --env LAUNCHER_UPDATE_OPENER="$W/open.sh" \
+        --stdout "$W/$name.log" --stderr "$W/$name.log" "$W/Apps/Launcher.app" --args --update-restart-proof
+    local first="" j
+    for j in $(seq 1 20); do first=$(pgrep -f "$W/Apps/Launcher.app/Contents/MacOS/Launcher --update-restart-proof" | head -1); [ -n "$first" ] && break; sleep 0.5; done
+    [ -n "$first" ] || { bad "$name: the launcher did not start"; return; }
     # The schedule's first round runs 15 s after start; then it downloads, shows the dialog, and the proof presses its button.
     local i again=""
     for i in $(seq 1 120); do

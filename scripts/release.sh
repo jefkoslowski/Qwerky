@@ -29,6 +29,7 @@ if [ -n "${LAUNCHER_UPDATE_KEY_FILE:-}" ]; then
   : "${LAUNCHER_UPDATE_PUBLIC_KEY:?set LAUNCHER_UPDATE_PUBLIC_KEY, the public key built into this release}"
   [ "$(swift scripts/update-tool.swift public "$LAUNCHER_UPDATE_KEY_FILE")" = "$LAUNCHER_UPDATE_PUBLIC_KEY" ] || { echo "LAUNCHER_UPDATE_KEY_FILE is not the private half of LAUNCHER_UPDATE_PUBLIC_KEY" >&2; exit 1; }
 fi
+[ -z "${LAUNCHER_RESTART_PROOF:-}" ] || { echo "LAUNCHER_RESTART_PROOF builds in a proof-only hook and must not be set for a release" >&2; exit 1; }
 scripts/build.sh
 APP=build/Launcher.app
 DMG=build/Launcher.dmg

@@ -100,13 +100,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         history.prune()
         // The proofs name a mode of their own with a --flag; only a normal run watches the real clipboard.
         if !args.contains(where: { $0.hasPrefix("--") }) { history.start() }
-        // --update-restart-proof runs a normal launcher whose update address is a scratch file (see scripts/update-restart-proof.sh).
-        let restartProof = args.contains("--update-restart-proof")
+        // --update-restart-proof runs a normal launcher whose update address is a scratch file (see scripts/update-restart-proof.sh). It exists only in a
+        // build made with LAUNCHER_RESTART_PROOF=1: anywhere else it would let any program make an installed Launcher replace itself with its own app.
+        #if RESTART_PROOF
+        let restartFlags = ["--update-restart-proof"]
+        #else
+        let restartFlags: [String] = []
+        #endif
+        let restartProof = args.contains(where: restartFlags.contains)
         if restartProof && ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The update restart proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
         updater = Updater(config: .fromBundle(proof: args.contains("--update-proof") || restartProof), dataDir: dataDir) { [unowned self] in self.prefs }
         updater.onChange = { [weak self] in self?.settings?.refreshUpdates() }
         updater.present = { [weak self] alert, done in MainActor.assumeIsolated { self?.settings.present(alert, done) } }
-        if !args.contains(where: { $0.hasPrefix("--") && $0 != "--update-restart-proof" }) { updater.startSchedule() }
+        if !args.contains(where: { $0.hasPrefix("--") && !restartFlags.contains($0) }) { updater.startSchedule() }
+        #if RESTART_PROOF
         if restartProof {
             // Stands in for a person: presses the update dialog's first button once it is on screen. Everything after it is the real install.
             if let o = ProcessInfo.processInfo.environment["LAUNCHER_UPDATE_OPENER"] { updater.opener = o }
@@ -123,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             RunLoop.main.add(press, forMode: .common)
         }
+        #endif
         let t = themes.load(themes.choice)
         // A choice saved under an old theme id moves to the theme that replaced it.
         if t.warning == nil && t.id != themes.choice { themes.setChoice(t.id) }

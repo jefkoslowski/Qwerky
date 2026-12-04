@@ -3,7 +3,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 (cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)
-(cd app && swift build -c release)
+# LAUNCHER_RESTART_PROOF=1 compiles in the hook scripts/update-restart-proof.sh drives; release.sh refuses it, so no shipped build has the hook.
+FLAGS=""
+[ -n "${LAUNCHER_RESTART_PROOF:-}" ] && FLAGS="-Xswiftc -DRESTART_PROOF"
+(cd app && swift build -c release $FLAGS)
 APP=build/Launcher.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
