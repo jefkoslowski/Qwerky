@@ -256,11 +256,21 @@ extension AppDelegate {
         }
     }
 
-    /// Process numbers of other running copies of this program.
+    /// Process numbers of other running copies of this program that currently show an on-screen window.
+    /// An idle copy sitting in the menu bar has no panel on screen and cannot cover or tint this capture.
     private func otherLaunchers() -> [pid_t] {
         let me = ProcessInfo.processInfo.processIdentifier
         let name = Bundle.main.executableURL?.lastPathComponent ?? "Launcher"
-        return NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != me && $0.executableURL?.lastPathComponent == name }.map(\.processIdentifier)
+        let pids = Set(NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != me && $0.executableURL?.lastPathComponent == name }.map(\.processIdentifier))
+        guard !pids.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return list.compactMap { w in
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  // Layer 25 is the macOS menu bar (NSStatusItem); panels (101) and Settings (0) sit elsewhere.
+                  (w[kCGWindowLayer as String] as? Int ?? 0) != 25 else { return nil }
+            return pid
+        }
     }
 
     /// The apps whose on-screen windows lie above the panel, or the window numbered `above`, and over `frame` (screen points).
