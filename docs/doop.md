@@ -71,7 +71,7 @@ Each item is a gap the frames do not close yet. Each is checked against a captur
 - **First run.** Built (LAUN-30). The Doop First run frames predate the built window and differ from it: the built steps are Welcome, Two permissions, Pick your hotkey, What should it find? and You’re all set, each with page dots, and the Doop frames for steps 2 to 5 still use the earlier titles and layout. The built steps are in the proof’s captures. Updating the Doop canvas needs the Doop key and is not done.
 - **Menu-bar menu.** Built (Open Launcher, Clipboard History, Pause Launcher, Settings…, Quit Launcher, plus Check for Updates… after Settings… in a build that has an update address). The Doop menu frame shows Check for Updates… and has no capture to compare with.
 - **Clipboard (⌘4).** M3 is in the main flow with M1, M2 and M4. Its mode strip uses the same tab positions as the other frames, and its ⌘4 hotspot leads to M3. Gaps:
-  - The preview pane and the copy icon are drawn by hand from the app's strings; no capture of the preview pane exists yet.
+  - The preview pane and the copy icon are drawn by hand from the app's strings. The `--contrast-proof` clipboard capture shows the pane, and the frame's text weights match it.
   - Only the populated list and the empty state were captured. Clipboard access Waiting for you and Blocked have no capture yet, so those notices are not drawn.
   - The Settings › Privacy frame shows the history on or off with access Off. Its Permissions and Your data rows sit below the visible window height, as they do in the app until the window is scrolled.
   - No daylight-theme capture of the clipboard screens exists; the Doop frames use the liquid-dark theme.
