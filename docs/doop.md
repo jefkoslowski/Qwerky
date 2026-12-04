@@ -46,8 +46,8 @@ When a limit changes, update the row here in the same change. If a new screen ne
 
 ## Left out of Doop on purpose
 
-- **⌘4 Clipboard history.** It is not built on `main`. It exists only on the clipboard history branch (task LAUN-29), which is not merged. Doop has no ⌘4 tab, no Clipboard screen and no Clipboard tile until that work is merged. When it merges, add the ⌘4 tab, its screen and the tile in the same change.
 - **Frames for not-yet-built features** are kept out of the launcher flow until they are built or merged.
+- **Clipboard history waiting and blocked states.** The Clipboard access row and the ⌘4 notices are drawn for Off (history off) only. The Waiting for you and Blocked captures are not in Doop yet; see the round 3 gaps.
 
 ## Planned gaps in the Doop update
 
@@ -69,7 +69,12 @@ Each item is a gap the frames do not close yet. Each is checked against a captur
 - **Frames with no capture.** L6, L6b and L11 (folder browsing and file search) show guessed content: a sample folder path, a sample query and sample app icons. They need real captures before they can count as reference. Also without captures: L12 and L12b (after Enter and after a confirmed quit), and M5 and M6 (plugin results). The “Dialog · Update available” sheet is built and `--update-proof` captures it; its Doop frame is redrawn from those captures in a separate task. M5 and M6 draw their panel by hand in an earlier layout (larger panes with an empty Target pane, a labelled results list); their panes use the same tinted glass and grey as the shared components.
 - **First run.** Built (LAUN-30). The Doop First run frames predate the built window and differ from it: the built steps are Welcome, Two permissions, Pick your hotkey, What should it find? and You’re all set, each with page dots, and the Doop frames for steps 2 to 5 still use the earlier titles and layout. The built steps are in the proof’s captures. Updating the Doop canvas needs the Doop key and is not done.
 - **Menu-bar menu.** Built (Open Launcher, Clipboard History, Pause Launcher, Settings…, Quit Launcher, plus Check for Updates… after Settings… in a build that has an update address). The Doop menu frame shows Check for Updates… and has no capture to compare with.
-- **Clipboard (⌘4).** Left out of Doop until LAUN-29 merges; the M3 frame and its menu-bar item are removed.
+- **Clipboard (⌘4).** M3 is in the main flow with M1, M2 and M4. Its mode strip uses the same tab positions as the other frames, and its ⌘4 hotspot leads to M3. Gaps:
+  - The preview pane and the copy icon are drawn by hand from the app's strings; no capture of the preview pane exists yet.
+  - Only the populated list and the empty state were captured. Clipboard access Waiting for you and Blocked have no capture yet, so those notices are not drawn.
+  - The Settings › Privacy frame shows the history on or off with access Off. Its Permissions and Your data rows sit below the visible window height, as they do in the app until the window is scrolled.
+  - No daylight-theme capture of the clipboard screens exists; the Doop frames use the liquid-dark theme.
+  - The old M3 mock-up (EvTMD4h-lu) remains on the canvas page “App captures (to delete)” until that page is deleted.
 - **Scratch paths.** Captures taken from the scratch test folders show a path under the captain's home. Those paths were replaced with the app's default location (`~/Library/Application Support/Launcher`) in the Doop frames. The original capture uploads are on the canvas page “App captures (to delete)”, which the captain should delete.
 - **Open at login.** The Settings · General frame is reported as matching the capture; a visual check of the switch state is still open.
 - **Daylight's glass fill and grey, and the leader chevron.** Besides tinting it, the app fills each Daylight glass pane with its background colour, so Daylight's glass stays light over dark windows; Daylight's grey labels are `#5E5E63` (was `#6E6E73`); and a leader group's chevron (›) is drawn at the row text's size in every theme. The Doop frames still show the older look until they are redrawn from new captures.
