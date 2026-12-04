@@ -193,8 +193,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             f.alignment = .center
             f.delegate = self
         }
-        field.placeholderString = "Type…"
-        aliasField.placeholderString = "alias"
+        setPlaceholder(field, "Type…")
+        setPlaceholder(aliasField, "alias")
 
         let row = NSStackView(views: panes)
         rowView = row
@@ -350,6 +350,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for f in [field, aliasField] {
             f.font = t.font(2, weight: .medium)
             f.textColor = t.text
+            setPlaceholder(f, f.placeholderAttributedString?.string ?? f.placeholderString ?? "")
         }
         for p in panes { p.apply(t) }
         modeBar.apply(t)
@@ -383,7 +384,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.stringValue = ""
         mode = openMode ?? defaultMode
         modeBar.select(mode)
-        field.placeholderString = mode.placeholder
+        setPlaceholder(field, mode.placeholder)
         leaderPath = []
         emojiSel = 0
         if mode == .leader { loadLeader() }
@@ -456,6 +457,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// The four most used apps, shown under the empty field. Nothing has been used yet: nothing is suggested.
     private func suggestions() -> [Hit] { mode != .search ? [] : Array(shape(core.search("", limit: 4 + items.hidden.count).filter { $0.score > 0 }).prefix(4)) }
+
+    /// Sets `f`'s placeholder. On the macOS 15 blur, under the theme's tint, the system placeholder colour drew as the same dark grey over
+    /// any window and measured 1.3:1 over a dark window and 1.1:1 over a white one, so there it takes the theme's text colour at a fixed
+    /// strength: at 0.28 it measures 2.5 to 2.7:1, near the 2.3 to 2.5:1 of the system colour on glass. `--contrast-proof --no-glass` measures it.
+    private func setPlaceholder(_ f: NSTextField, _ s: String) {
+        f.placeholderAttributedString = nil
+        guard theme.material == "glass", !Backdrop.usesShapes(theme) else { f.placeholderString = s; return }
+        let p = NSMutableParagraphStyle()
+        p.alignment = f.alignment
+        f.placeholderAttributedString = NSAttributedString(string: s, attributes: [.foregroundColor: theme.text.withAlphaComponent(0.28), .font: f.font ?? .systemFont(ofSize: NSFont.systemFontSize), .paragraphStyle: p])
+    }
 
     func windowDidResignKey(_ notification: Notification) { if !previewing && !staysOpen { hide() } }
 
@@ -1082,7 +1094,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         mode = m
         modeBar.select(m)
         field.stringValue = ""
-        field.placeholderString = m.placeholder
+        setPlaceholder(field, m.placeholder)
         levels = []
         pendingAlias = nil
         menu = nil
@@ -1489,7 +1501,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // Empty state: the alias is made once the person picks what it opens.
             pendingAlias = typed
             field.stringValue = ""
-            field.placeholderString = "What does “\(typed)” open?"
+            setPlaceholder(field, "What does “\(typed)” open?")
             update(query: "")
             return
         }
