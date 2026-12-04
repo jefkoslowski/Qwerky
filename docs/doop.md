@@ -18,7 +18,7 @@ Doop is built from real captures of the built app, not from memory of it. Build 
 - Modes (Search, Text, Leader, Emoji): `LAUNCHER_DATA_DIR` set to a scratch folder, then `--modes-proof <dir>`.
 - Actions and the ⌘K menu: `--actions-proof <dir>` (it refuses to run while TextEdit is open).
 - First run (five steps, dark and light) and the menu-bar menu's titles, shortcuts and Pause behaviour: `LAUNCHER_DATA_DIR` and `LAUNCHER_INDEX_DIRS` set to scratch folders, then `--first-run-proof <dir>`. The menu itself is not captured as a picture; the proof prints its items.
-- The panel on screen over a dark and a white window, every mode, glass included: `LAUNCHER_DATA_DIR` set to a scratch folder, then `--contrast-proof <dir>` (add `--themes daylight` for the light theme).
+- The panel on screen over a dark and a white window, every mode, glass included: `LAUNCHER_DATA_DIR` set to a scratch folder, then `--contrast-proof <dir>` (Liquid Dark and Daylight; `--themes <id>` picks others).
 
 Each proof writes PNG captures next to its log. The captures are the Before and After pictures for Doop, matched by window size, theme and state.
 
