@@ -698,7 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The contrast proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid-dark", "daylight"]
-            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid-dark"])
+            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid-dark", "daylight"], strictPlaceholder: ["liquid-dark"])
         } else if let i = args.firstIndex(of: "--update-proof"), args.count > i + 1 {
             // Update checks, downloads, signature checks, the dialog and the install over scratch files; never reads a real feed.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The update proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }

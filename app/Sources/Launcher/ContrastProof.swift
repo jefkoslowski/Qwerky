@@ -45,15 +45,17 @@ private struct Capture {
 }
 
 extension AppDelegate {
-    /// Labels a glass theme draws in its secondary colour must read over a light window as they do over a dark one: over a white window the
-    /// glass shapes once turned mid-grey and those labels nearly vanished. The real panel is shown in every mode over a solid backdrop window,
-    /// its region is captured from the screen at full resolution, and every label drawn in the theme's secondary colour, and the letters of
-    /// the preview's keycaps, is measured from the capture. 4.5:1 is the least contrast Apple's Human Interface Guidelines ask of text under 18
-    /// points; `strict` themes must reach it, the others are printed for comparison. Labels on the selection highlight are printed apart: the
-    /// highlight is its own surface. The empty field's placeholder is measured too, against a lower bar of its own.
-    func runContrastProof(dir: String, themeIds: [String], strict: Set<String>) {
-        // A placeholder is faint by design: glass draws the system's at 2.3 to 2.5:1 over dark and light windows. One the glass or the blur
-        // has swallowed falls well under 2:1, as the macOS 15 blur's did once tinted (1.1:1 over a white window).
+    /// Labels a glass theme draws in its secondary colour must read over a light window as they do over a dark one: over a white window
+    /// Liquid Dark's glass shapes once turned mid-grey and those labels nearly vanished, and over a dark window Daylight's did. The real panel
+    /// is shown in every mode over a solid backdrop window, its region is captured from the screen at full resolution, and every label drawn
+    /// in the theme's secondary colour, and the letters of the preview's keycaps, is measured from the capture. 4.5:1 is the least contrast
+    /// Apple's Human Interface Guidelines ask of text under 18 points; `strict` themes must reach it, the others are printed for comparison.
+    /// Labels on the selection highlight are printed apart: the highlight is its own surface. The empty field's placeholder is measured too,
+    /// against a lower bar of its own that `strictPlaceholder` themes must reach.
+    func runContrastProof(dir: String, themeIds: [String], strict: Set<String>, strictPlaceholder: Set<String>) {
+        // A placeholder is faint by design: glass draws a dark theme's system placeholder at 2.3 to 2.5:1 over dark and light windows. One the
+        // glass or the blur has swallowed falls well under 2:1, as the macOS 15 blur's did once tinted (1.1:1 over a white window). A light
+        // theme's system placeholder is fainter by design, about 1.7:1 on Daylight's own near-white, so it is printed rather than held to it.
         let placeholderLeast = 2.0
         Task { @MainActor in
             var failed = 0
@@ -139,14 +141,14 @@ extension AppDelegate {
                             continue
                         }
                         let pick = panel.debugSelectionFrame
-                        @MainActor func measure(_ text: String, _ rect: NSRect, least: Double, kind: String) {
+                        @MainActor func measure(_ text: String, _ rect: NSRect, least: Double, kind: String, held: Set<String>) {
                             let sr = panel.panel.convertToScreen(rect)
                             let k = CGFloat(shot.width) / frame.width
                             let r = CGRect(x: (sr.minX - frame.minX) * k, y: (frame.maxY - sr.maxY) * k, width: sr.width * k, height: sr.height * k)
                             guard let m = shot.contrast(in: r) else { return }
                             let onPick = pick.map { $0.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? false
                             let pass = m.ratio >= least
-                            let counts = strict.contains(id) && !onPick
+                            let counts = held.contains(id) && !onPick
                             if counts && !pass { failed += 1 }
                             let tag = counts ? (pass ? "ok  " : "FAIL") : "info"
                             func hex(_ c: (Int, Int, Int)) -> String { String(format: "#%02X%02X%02X", c.0, c.1, c.2) }
@@ -155,8 +157,8 @@ extension AppDelegate {
                         }
                         let labels = panel.debugSecondaryLabels(theme)
                         if labels.isEmpty { print("info \(id) \(b.name) \(s.name): no label in the secondary colour") }
-                        for l in labels { measure(l.text, l.rect, least: 4.5, kind: "") }
-                        if let p = panel.debugPlaceholder { measure(p.text, p.rect, least: placeholderLeast, kind: "placeholder ") }
+                        for l in labels { measure(l.text, l.rect, least: 4.5, kind: "", held: strict) }
+                        if let p = panel.debugPlaceholder { measure(p.text, p.rect, least: placeholderLeast, kind: "placeholder ", held: strictPlaceholder) }
                     }
                 }
             }
