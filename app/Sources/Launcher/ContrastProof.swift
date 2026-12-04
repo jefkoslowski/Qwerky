@@ -48,9 +48,13 @@ extension AppDelegate {
     /// Labels a glass theme draws in its secondary colour must read over a light window as they do over a dark one: over a white window the
     /// glass shapes once turned mid-grey and those labels nearly vanished. The real panel is shown in every mode over a solid backdrop window,
     /// its region is captured from the screen at full resolution, and every label drawn in the theme's secondary colour, and the letters of
-    /// the preview's keycaps, is measured from the capture. 4.5:1 is the least contrast Apple's Human Interface Guidelines ask of text under 18 points; `strict` themes must reach it, the
-    /// others are printed for comparison. Labels on the selection highlight are printed apart: the highlight is its own surface.
+    /// the preview's keycaps, is measured from the capture. 4.5:1 is the least contrast Apple's Human Interface Guidelines ask of text under 18
+    /// points; `strict` themes must reach it, the others are printed for comparison. Labels on the selection highlight are printed apart: the
+    /// highlight is its own surface. The empty field's placeholder is measured too, against a lower bar of its own.
     func runContrastProof(dir: String, themeIds: [String], strict: Set<String>) {
+        // A placeholder is faint by design: glass draws the system's at 2.3 to 2.5:1 over dark and light windows. One the glass or the blur
+        // has swallowed falls well under 2:1, as the macOS 15 blur's did once tinted (1.1:1 over a white window).
+        let placeholderLeast = 2.0
         Task { @MainActor in
             var failed = 0
             @MainActor func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -134,23 +138,25 @@ extension AppDelegate {
                             print("FAIL \(id) \(b.name) \(s.name): the screen could not be captured"); fflush(stdout)
                             continue
                         }
-                        let labels = panel.debugSecondaryLabels(theme)
                         let pick = panel.debugSelectionFrame
-                        if labels.isEmpty { print("info \(id) \(b.name) \(s.name): no label in the secondary colour") }
-                        for l in labels {
-                            let sr = panel.panel.convertToScreen(l.rect)
+                        @MainActor func measure(_ text: String, _ rect: NSRect, least: Double, kind: String) {
+                            let sr = panel.panel.convertToScreen(rect)
                             let k = CGFloat(shot.width) / frame.width
                             let r = CGRect(x: (sr.minX - frame.minX) * k, y: (frame.maxY - sr.maxY) * k, width: sr.width * k, height: sr.height * k)
-                            guard let m = shot.contrast(in: r) else { continue }
-                            let onPick = pick.map { $0.contains(CGPoint(x: l.rect.midX, y: l.rect.midY)) } ?? false
-                            let pass = m.ratio >= 4.5
+                            guard let m = shot.contrast(in: r) else { return }
+                            let onPick = pick.map { $0.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? false
+                            let pass = m.ratio >= least
                             let counts = strict.contains(id) && !onPick
                             if counts && !pass { failed += 1 }
                             let tag = counts ? (pass ? "ok  " : "FAIL") : "info"
                             func hex(_ c: (Int, Int, Int)) -> String { String(format: "#%02X%02X%02X", c.0, c.1, c.2) }
-                            print("\(tag) \(id) \(b.name) \(s.name): “\(l.text.prefix(40))”\(onPick ? " (on the selection)" : "") \(String(format: "%.2f", m.ratio)):1, glyph \(hex(m.glyph)) on \(hex(m.surface))")
+                            print("\(tag) \(id) \(b.name) \(s.name): \(kind)“\(text.prefix(40))”\(onPick ? " (on the selection)" : "") \(String(format: "%.2f", m.ratio)):1, glyph \(hex(m.glyph)) on \(hex(m.surface))")
                             fflush(stdout)
                         }
+                        let labels = panel.debugSecondaryLabels(theme)
+                        if labels.isEmpty { print("info \(id) \(b.name) \(s.name): no label in the secondary colour") }
+                        for l in labels { measure(l.text, l.rect, least: 4.5, kind: "") }
+                        if let p = panel.debugPlaceholder { measure(p.text, p.rect, least: placeholderLeast, kind: "placeholder ") }
                     }
                 }
             }

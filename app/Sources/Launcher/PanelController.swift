@@ -990,6 +990,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let c = panel.contentView { walk(c) }
         return out
     }
+    /// The main field's placeholder and its box in window coordinates while the field is empty: the left half of the text, since the caret
+    /// blinks at the field's centre.
+    var debugPlaceholder: (text: String, rect: NSRect)? {
+        let p = field.placeholderAttributedString ?? field.placeholderString.map { NSAttributedString(string: $0, attributes: [.font: field.font ?? .systemFont(ofSize: NSFont.systemFontSize)]) }
+        guard field.stringValue.isEmpty, !field.isHiddenOrHasHiddenAncestor, field.window != nil, let p, !p.string.isEmpty else { return nil }
+        let w = min(p.size().width, field.bounds.width), b = field.bounds
+        return (p.string, field.convert(NSRect(x: b.midX - w / 2, y: b.minY, width: w / 2 - 3, height: b.height), to: nil))
+    }
     /// The selection highlight's box in window coordinates, while it shows.
     var debugSelectionFrame: NSRect? { highlightShown && !highlight.isHidden ? highlight.convert(highlight.bounds, to: nil) : nil }
     /// True when glass shapes float inside the window with their own shadows' room and the window adds none; `glass` says whether this theme must use shapes.
