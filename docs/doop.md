@@ -72,6 +72,7 @@ Each item is a gap the frames do not close yet. Each is checked against a captur
 - **Menu-bar menu.** Built (Open Launcher, Clipboard History, Pause Launcher, Settings…, Quit Launcher, plus Check for Updates… after Settings… in a build that has an update address). The Doop menu frame shows Check for Updates… and has no capture to compare with.
 - **Clipboard (⌘4).** M3 is in the main flow with M1, M2 and M4. Its mode strip uses the same tab positions as the other frames, and its ⌘4 hotspot leads to M3. Gaps:
   - The preview pane and the copy icon are drawn by hand from the app's strings; no capture of the preview pane exists yet.
+  - The preview pane's text is not at the app's weights yet: the copy is bold where the app draws it regular, the “Copied in …” line is regular where the app draws it semibold, and the keycaps are regular where the app draws them medium.
   - Only the populated list and the empty state were captured. Clipboard access Waiting for you and Blocked have no capture yet, so those notices are not drawn.
   - The Settings › Privacy frame shows the history on or off with access Off. Its Permissions and Your data rows sit below the visible window height, as they do in the app until the window is scrolled.
   - No daylight-theme capture of the clipboard screens exists; the Doop frames use the liquid-dark theme.
