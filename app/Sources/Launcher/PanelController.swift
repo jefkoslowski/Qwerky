@@ -141,6 +141,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var hiding = false
     private let toast = Toast()
     var debugToast: String { toast.debugState }
+    var debugToastFace: (text: String, label: NSRect, capsule: NSRect, radius: CGFloat, window: Int, visible: Bool) { toast.debugFace }
     /// False for snapshots, which capture a settled panel.
     var animates = true
     private var moves: Bool { animates && !Motion.reduced }

@@ -42,6 +42,25 @@ private struct Capture {
         let hi = max(glyph.l, surface.l), lo = min(glyph.l, surface.l)
         return ((hi + 0.05) / (lo + 0.05), glyph.c, surface.c)
     }
+
+    /// The darkest pixel whose centre lies `band` pixels above or below the straight top and bottom edges of `r` (pixels, top-left origin),
+    /// clear of its rounded ends of `radius`: a line drawn around the shape shows there, a soft shadow only as a slight darkening. Glass darkens
+    /// the far ends of its own shape, in a key window as well, so the ends are left out.
+    func darkestBeside(_ r: CGRect, radius: CGFloat, band: ClosedRange<CGFloat>) -> (Int, Int, Int)? {
+        var best: (l: Double, c: (Int, Int, Int))?
+        let x0 = max(0, Int((r.minX + radius).rounded(.up))), x1 = min(width, Int((r.maxX - radius).rounded(.down)))
+        let y0 = max(0, Int(r.minY - band.upperBound) - 1), y1 = min(height, Int(r.maxY + band.upperBound) + 1)
+        guard x1 > x0, y1 > y0 else { return nil }
+        for y in y0..<y1 {
+            let cy = CGFloat(y) + 0.5
+            guard band.contains(r.minY - cy) || band.contains(cy - r.maxY) else { continue }
+            for x in x0..<x1 {
+                let c = rgb(x, y), l = Self.luminance(c)
+                if best == nil || l < best!.l { best = (l, c) }
+            }
+        }
+        return best?.c
+    }
 }
 
 extension AppDelegate {
@@ -51,7 +70,8 @@ extension AppDelegate {
     /// in the theme's secondary colour, and the letters of the preview's keycaps, is measured from the capture. 4.5:1 is the least contrast
     /// Apple's Human Interface Guidelines ask of text under 18 points; `strict` themes must reach it, the others are printed for comparison.
     /// Labels on the selection highlight are printed apart: the highlight is its own surface. The empty field's placeholder is measured too,
-    /// against a lower bar of its own that `strictPlaceholder` themes must reach.
+    /// against a lower bar of its own that `strictPlaceholder` themes must reach. After each theme's states over a window, the notice shown after
+    /// Enter is captured over it the same way: its text, and the band just above and below it, where a dark outline would show.
     func runContrastProof(dir: String, themeIds: [String], strict: Set<String>, strictPlaceholder: Set<String>) {
         // A placeholder is faint by design: glass draws a dark theme's system placeholder at 2.3 to 2.5:1 over dark and light windows. One the
         // glass or the blur has swallowed falls well under 2:1, as the macOS 15 blur's did once tinted (1.1:1 over a white window). A light
@@ -66,6 +86,54 @@ extension AppDelegate {
                 history.enabled = on
                 panel.hide(); await pause(0.2)
                 panel.show(mode: m); await pause(0.4)
+            }
+
+            // The notice after Enter is a capsule of its own over the same window. Its text is held to 4.5:1 like the panel's labels. A window
+            // shadow around its clear window once traced the glass's edge as a line a pixel above and below it: #212121 under Liquid Dark over a
+            // white window (16:1), #A1A1A1 under Daylight (2.6:1) and #030303 over a dark window (1.24:1). The notice's own soft shadow darkens that
+            // band only to 1.15:1 over the white window and 1.02:1 over the dark one, so `strict` themes must stay under 1.5:1 and 1.1:1.
+            @MainActor func measureToast(theme id: String, backdrop b: (name: String, color: NSColor), window: NSWindow) async {
+                panel.hide(); await pause(0.3)
+                panel.notify("Opened Safari", typed: "", path: "")
+                await pause(0.2)
+                let face = panel.debugToastFace
+                window.setFrame(face.capsule.insetBy(dx: -240, dy: -240), display: true)
+                window.orderFront(nil)
+                await pause(0.6)
+                let region = face.capsule.insetBy(dx: -40, dy: -40)
+                let othersBefore = otherLaunchers()
+                let coverBefore = coveringWindows(region, above: face.window)
+                let captured = captureRegion(region, to: "\(dir)/\(id)-\(b.name)-toast.png")
+                let others = othersBefore + otherLaunchers()
+                let cover = Set(coverBefore + coveringWindows(region, above: face.window))
+                let shown = panel.debugToastFace.visible
+                // The notice fades out by itself; the next theme's panel must not open under it.
+                for _ in 0..<40 where panel.debugToastFace.visible { await pause(0.1) }
+                guard others.isEmpty, cover.isEmpty, shown, let (shot, frame) = captured else {
+                    failed += 1
+                    print("FAIL \(id) \(b.name) toast: \(!shown ? "the notice was gone before the capture" : !others.isEmpty ? "another Launcher was running" : !cover.isEmpty ? "a window of \(cover.sorted().joined(separator: ", ")) covers the notice" : "the screen could not be captured")")
+                    fflush(stdout)
+                    return
+                }
+                let k = CGFloat(shot.width) / frame.width
+                func pixels(_ sr: NSRect) -> CGRect { CGRect(x: (sr.minX - frame.minX) * k, y: (frame.maxY - sr.maxY) * k, width: sr.width * k, height: sr.height * k) }
+                func hex(_ c: (Int, Int, Int)) -> String { String(format: "#%02X%02X%02X", c.0, c.1, c.2) }
+                let held = strict.contains(id)
+                guard let m = shot.contrast(in: pixels(face.label)),
+                      let rim = shot.darkestBeside(pixels(face.capsule), radius: face.radius * k, band: 0.25 * k...2.5 * k) else {
+                    failed += 1
+                    print("FAIL \(id) \(b.name) toast: the notice's text or edges lie outside the capture"); fflush(stdout)
+                    return
+                }
+                let textPass = m.ratio >= 4.5
+                if held && !textPass { failed += 1 }
+                print("\(held ? (textPass ? "ok  " : "FAIL") : "info") \(id) \(b.name) toast: “\(face.text)” \(String(format: "%.2f", m.ratio)):1, glyph \(hex(m.glyph)) on \(hex(m.surface))")
+                let windowColor = shot.rgb(0, 0)
+                let ratio = (max(Capture.luminance(rim), Capture.luminance(windowColor)) + 0.05) / (min(Capture.luminance(rim), Capture.luminance(windowColor)) + 0.05)
+                let edgePass = ratio < (b.name == "light" ? 1.5 : 1.1)
+                if held && !edgePass { failed += 1 }
+                print("\(held ? (edgePass ? "ok  " : "FAIL") : "info") \(id) \(b.name) toast: darkest pixel just above or below it \(hex(rim)) on \(hex(windowColor)), \(String(format: "%.2f", ratio)):1")
+                fflush(stdout)
             }
 
             panel.staysOpen = true
@@ -160,6 +228,7 @@ extension AppDelegate {
                         for l in labels { measure(l.text, l.rect, least: 4.5, kind: "", held: strict) }
                         if let p = panel.debugPlaceholder { measure(p.text, p.rect, least: placeholderLeast, kind: "placeholder ", held: strictPlaceholder) }
                     }
+                    await measureToast(theme: id, backdrop: b, window: backdrop)
                 }
             }
             backdrop.orderOut(nil)
@@ -176,10 +245,10 @@ extension AppDelegate {
         return NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != me && $0.executableURL?.lastPathComponent == name }.map(\.processIdentifier)
     }
 
-    /// The apps whose on-screen windows lie above the panel and over `frame` (screen points).
-    private func coveringWindows(_ frame: NSRect) -> [String] {
+    /// The apps whose on-screen windows lie above the panel, or the window numbered `above`, and over `frame` (screen points).
+    private func coveringWindows(_ frame: NSRect, above: Int? = nil) -> [String] {
         guard let top = NSScreen.screens.first?.frame.maxY,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(panel.panel.windowNumber)) as? [[String: Any]] else { return [] }
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(above ?? panel.panel.windowNumber)) as? [[String: Any]] else { return [] }
         let me = ProcessInfo.processInfo.processIdentifier
         // Window bounds count from the top left of the main display, like `screencapture -R`.
         let r = CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
