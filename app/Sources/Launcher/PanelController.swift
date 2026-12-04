@@ -192,6 +192,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             f.drawsBackground = false
             f.focusRingType = .none
             f.alignment = .center
+            // A plain NSTextField wraps: a query wider than the pane, such as "100 usd to eur" in Menlo, went onto a second line of the
+            // one-line field and the field scrolled up to the caret, slicing the first line in half. It scrolls sideways on one line instead,
+            // and ends in "…" where the cell draws it without the editor.
+            f.usesSingleLineMode = true
+            f.cell?.isScrollable = true
+            f.lineBreakMode = .byTruncatingTail
             f.delegate = self
         }
         setPlaceholder(field, "Type…")
@@ -351,7 +357,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for f in [field, aliasField] {
             f.font = t.font(2, weight: .medium)
             f.textColor = t.text
-            setPlaceholder(f, f.placeholderAttributedString?.string ?? f.placeholderString ?? "")
+            setPlaceholder(f, f.placeholderAttributedString?.string ?? "")
         }
         for p in panes { p.apply(t) }
         modeBar.apply(t)
@@ -462,12 +468,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Sets `f`'s placeholder. On the macOS 15 blur, under the theme's tint, the system placeholder colour drew as the same dark grey over
     /// any window and measured 1.3:1 over a dark window and 1.1:1 over a white one, so there it takes the theme's text colour at a fixed
     /// strength: at 0.28 it measures 2.5 to 2.7:1, near the 2.3 to 2.5:1 of the system colour on glass. `--contrast-proof --no-glass` measures it.
+    /// The field editor draws the placeholder of the field being typed in and ignores the field's own truncation, so a placeholder wider than
+    /// the field, such as Text mode's, ends in "…" only through its own paragraph style; without it the editor cuts it off mid-letter.
     private func setPlaceholder(_ f: NSTextField, _ s: String) {
-        f.placeholderAttributedString = nil
-        guard theme.material == "glass", !Backdrop.usesShapes(theme) else { f.placeholderString = s; return }
         let p = NSMutableParagraphStyle()
         p.alignment = f.alignment
-        f.placeholderAttributedString = NSAttributedString(string: s, attributes: [.foregroundColor: theme.text.withAlphaComponent(0.28), .font: f.font ?? .systemFont(ofSize: NSFont.systemFontSize), .paragraphStyle: p])
+        p.lineBreakMode = .byTruncatingTail
+        let blur = theme.material == "glass" && !Backdrop.usesShapes(theme)
+        f.placeholderAttributedString = NSAttributedString(string: s, attributes: [.foregroundColor: blur ? theme.text.withAlphaComponent(0.28) : .placeholderTextColor, .font: f.font ?? .systemFont(ofSize: NSFont.systemFontSize), .paragraphStyle: p])
     }
 
     func windowDidResignKey(_ notification: Notification) { if !previewing && !staysOpen { hide() } }
@@ -1010,10 +1018,34 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let c = panel.contentView { walk(c) }
         return out
     }
+    /// How the Subject field lays out the query typed in it: the lines it takes, whether every letter lies inside the part of the field the
+    /// pane shows, and whether the end of the query, where the caret is, does. Nil while the field is not being typed in.
+    var debugSubjectText: (lines: Int, whole: Bool, endShown: Bool)? {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard let ed = field.currentEditor() as? NSTextView, let lm = ed.layoutManager, let tc = ed.textContainer, !field.stringValue.isEmpty else { return nil }
+        lm.ensureLayout(for: tc)
+        let glyphs = NSRange(location: 0, length: lm.numberOfGlyphs)
+        var lines = 0
+        lm.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in lines += 1 }
+        var box = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+        box.origin.x += ed.textContainerOrigin.x
+        box.origin.y += ed.textContainerOrigin.y
+        guard let holder = field.superview else { return nil }
+        let drawn = ed.convert(box, to: field), b = field.convert(holder.bounds, from: holder)
+        return (lines, drawn.minX >= b.minX - 0.5 && drawn.maxX <= b.maxX + 0.5, drawn.maxX >= b.minX && drawn.maxX <= b.maxX + 0.5)
+    }
+    /// Whether the empty Subject field's placeholder shows whole: the editor leaves it the field's width less its padding on both sides,
+    /// and the pane shows the part of the field inside its holder.
+    var debugPlaceholderFits: Bool? {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard field.stringValue.isEmpty, let p = field.placeholderAttributedString, let tc = (field.currentEditor() as? NSTextView)?.textContainer,
+              let holder = field.superview else { return nil }
+        return p.size().width <= min(field.bounds.width - 2 * tc.lineFragmentPadding, holder.bounds.width)
+    }
     /// The main field's placeholder and its box in window coordinates while the field is empty: the left half of the text, since the caret
     /// blinks at the field's centre.
     var debugPlaceholder: (text: String, rect: NSRect)? {
-        let p = field.placeholderAttributedString ?? field.placeholderString.map { NSAttributedString(string: $0, attributes: [.font: field.font ?? .systemFont(ofSize: NSFont.systemFontSize)]) }
+        let p = field.placeholderAttributedString
         guard field.stringValue.isEmpty, !field.isHiddenOrHasHiddenAncestor, field.window != nil, let p, !p.string.isEmpty else { return nil }
         let w = min(p.size().width, field.bounds.width), b = field.bounds
         return (p.string, field.convert(NSRect(x: b.midX - w / 2, y: b.minY, width: w / 2 - 3, height: b.height), to: nil))
@@ -1708,6 +1740,9 @@ final class PaneView: NSView {
         addSubview(body)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
+        // A query wider than the field scrolls inside an editor that reaches past the field's frame, which drew its first letters over the
+        // pane's outline and, on glass, past the pane's edge; the holder keeps it 4 pt inside the pane.
+        fieldHolder.clipsToBounds = true
         iconView.imageScaling = .scaleProportionallyUpOrDown
         for v in [captionLabel, fieldHolder, iconView, nameLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -1721,8 +1756,10 @@ final class PaneView: NSView {
             captionLabel.topAnchor.constraint(equalTo: body.topAnchor, constant: 8),
             captionLabel.centerXAnchor.constraint(equalTo: body.centerXAnchor),
             fieldHolder.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: 4),
-            fieldHolder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 6),
-            fieldHolder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -6),
+            // The field's frame reaches 2 pt past its holder on each side and its editor pads the text 4 pt inside that frame, so 4 pt
+            // here leaves 128 pt of text in a 140 pt pane: room for 14 characters of Menlo at 15 pt, Retro Phosphor's field size.
+            fieldHolder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 4),
+            fieldHolder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -4),
             fieldHolder.heightAnchor.constraint(equalToConstant: 22),
             iconView.topAnchor.constraint(equalTo: fieldHolder.bottomAnchor, constant: 6),
             iconView.centerXAnchor.constraint(equalTo: body.centerXAnchor),
