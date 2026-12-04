@@ -278,7 +278,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             fade.duration = 0.2
             backdrop.layer?.add(fade, forKey: "theme")
         }
-        backdrop.configure(t, shapes: true)
+        backdrop.configure(t)
         // Glass shapes shadow themselves; a window shadow would outline the union of their shapes. A theme that fills the window keeps the window's.
         panel.hasShadow = backdrop.margin == 0
         // Moving the list between the panel and its glass shape drops its constraints, so they are made again.

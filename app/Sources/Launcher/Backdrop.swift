@@ -28,10 +28,14 @@ final class Backdrop: NSView {
     /// at the glass's 0.8 they reached only 4.0:1. `--contrast-proof --no-glass` measures it.
     static let blurTint: CGFloat = 0.9
 
-    /// A glass shape for a pane or the list, tinted with `t`'s background and, for a light theme, filled with it; nil before macOS 26.
-    static func glassShape(radius: CGFloat, theme t: Theme) -> NSView? {
+    /// A glass shape for a pane, the list or the notice, tinted with `t`'s background and, for a light theme, filled with it; nil before macOS 26.
+    /// `key` is false in a window that never becomes key, such as the notice after Enter. Regular glass there draws its inactive look whatever
+    /// its tint: pale grey over a light window (Liquid Dark's white text on it at 1.6:1), with no shadow, and rimmed by a dark line over a dark
+    /// window. Clear glass keeps the tint and draws there much as regular glass does in a key window, without that rim.
+    static func glassShape(radius: CGFloat, theme t: Theme, key: Bool = true) -> NSView? {
         if #available(macOS 26, *) {
             let g = ShapeGlass()
+            g.style = key ? .regular : .clear
             g.cornerRadius = radius
             g.tintColor = Theme.color(t.colors.background).withAlphaComponent(glassTint)
             if !t.isDark { g.fill = Theme.color(t.colors.background).withAlphaComponent(lightFill) }
@@ -92,48 +96,41 @@ final class Backdrop: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// The clear margin around the drawn panel: the glass shapes shadow themselves inside it, and a theme that fills its window has none.
-    static func margin(for t: Theme, shapes: Bool = true) -> CGFloat { shapes && usesShapes(t) ? glassMargin : 0 }
+    static func margin(for t: Theme) -> CGFloat { usesShapes(t) ? glassMargin : 0 }
 
-    /// `shapes`: the panel draws no glass of its own because its panes and list are glass shapes (see `usesShapes`).
-    func configure(_ t: Theme, shapes: Bool = false) {
+    /// With Liquid Glass the face draws no glass of its own: its owner puts glass shapes in `content` (see `usesShapes`).
+    /// `radius` replaces the theme's corner radius on a face shorter than twice that radius, whose ends it would pinch into points.
+    func configure(_ t: Theme, radius: CGFloat? = nil) {
         Self.release(backing)
         content.removeFromSuperview()
         NSLayoutConstraint.deactivate(pins)
         pins = []
         content.translatesAutoresizingMaskIntoConstraints = true
-        let radius = CGFloat(t.corner_radius)
-        margin = Self.margin(for: t, shapes: shapes)
+        let radius = radius ?? CGFloat(t.corner_radius)
+        margin = Self.margin(for: t)
         wantsLayer = true
         layer?.cornerRadius = radius
         layer?.masksToBounds = true
         layer?.backgroundColor = nil
         let view: NSView
-        if shapes, Self.usesShapes(t), #available(macOS 26, *) {
+        if Self.usesShapes(t), #available(macOS 26, *) {
             layer?.masksToBounds = false
             let c = NSGlassEffectContainerView()
             c.spacing = 8
             c.contentView = content
             view = c
         } else if t.material == "glass" {
-            if #available(macOS 26, *), Self.glassAvailable {
-                let g = NSGlassEffectView()
-                g.cornerRadius = radius
-                g.tintColor = Theme.color(t.colors.background).withAlphaComponent(0.25)
-                g.contentView = content
-                view = g
-            } else {
-                let v = NSVisualEffectView()
-                v.material = .hudWindow
-                v.blendingMode = .behindWindow
-                v.state = .active
-                let tint = NSView(frame: v.bounds)
-                tint.wantsLayer = true
-                tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(Self.blurTint).cgColor
-                tint.autoresizingMask = [.width, .height]
-                v.addSubview(tint)
-                v.addSubview(content)
-                view = v
-            }
+            let v = NSVisualEffectView()
+            v.material = .hudWindow
+            v.blendingMode = .behindWindow
+            v.state = .active
+            let tint = NSView(frame: v.bounds)
+            tint.wantsLayer = true
+            tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(Self.blurTint).cgColor
+            tint.autoresizingMask = [.width, .height]
+            v.addSubview(tint)
+            v.addSubview(content)
+            view = v
         } else {
             view = NSView()
             view.wantsLayer = true
