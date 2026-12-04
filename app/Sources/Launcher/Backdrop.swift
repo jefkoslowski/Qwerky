@@ -19,33 +19,51 @@ final class Backdrop: NSView {
     /// they reached only 3.8:1, under the 4.5:1 Apple asks of small text. This tint keeps the glass near the theme's own colour over any
     /// window while its edges, highlights and a trace of what is behind still show; `--contrast-proof` measures the labels it carries.
     static let glassTint: CGFloat = 0.8
+    /// A light theme's glass shapes also carry the theme's background colour as a fill under their content. Tint lifts a dark theme's glass to
+    /// its own colour over a white window, but over a dark window a light theme's glass darkens however strongly it is tinted: Daylight's
+    /// read #BEBECA at the 0.8 tint and #C5C6D4 at full tint, its grey labels 2.7 to 3.0:1. The fill brings it to #EDEDF0 there and changes
+    /// nothing over a light window, where the glass already reads that colour; the glass's edges still show.
+    static let lightFill: CGFloat = 0.85
     /// The same for the macOS 15 blur, which over a white window turns lighter than glass (#B0ADAD under Liquid Dark, its labels at 1.0:1):
     /// at the glass's 0.8 they reached only 4.0:1. `--contrast-proof --no-glass` measures it.
     static let blurTint: CGFloat = 0.9
 
-    /// A glass shape for a pane or the list, tinted with `t`'s background; nil before macOS 26.
+    /// A glass shape for a pane or the list, tinted with `t`'s background and, for a light theme, filled with it; nil before macOS 26.
     static func glassShape(radius: CGFloat, theme t: Theme) -> NSView? {
         if #available(macOS 26, *) {
-            let g = NSGlassEffectView()
+            let g = ShapeGlass()
             g.cornerRadius = radius
             g.tintColor = Theme.color(t.colors.background).withAlphaComponent(glassTint)
+            if !t.isDark { g.fill = Theme.color(t.colors.background).withAlphaComponent(lightFill) }
             return g
         }
         return nil
     }
 
     /// Lets go of a glass shape's content before the shape is dropped; otherwise the content stays tied to the dropped shape and never shows again.
+    /// The content is often reused by the next theme's shape or drawn without glass, so it gives back the fill its shape painted on it.
     static func release(_ glass: NSView?) {
         if #available(macOS 26, *) {
+            if let g = glass as? ShapeGlass, g.fill != nil, let body = g.contentView {
+                body.layer?.backgroundColor = nil
+                body.layer?.cornerRadius = 0
+            }
             (glass as? NSGlassEffectView)?.contentView = nil
             (glass as? NSGlassEffectContainerView)?.contentView = nil
         }
         glass?.removeFromSuperview()
     }
 
-    /// Puts `body` inside a glass shape so its text and icons draw on the glass, not behind it.
+    /// Puts `body` inside a glass shape so its text and icons draw on the glass, not behind it, over the shape's fill when it has one.
     static func fill(_ glass: NSView, with body: NSView) {
-        if #available(macOS 26, *), let g = glass as? NSGlassEffectView { g.contentView = body }
+        if #available(macOS 26, *), let g = glass as? NSGlassEffectView {
+            g.contentView = body
+            if let c = (g as? ShapeGlass)?.fill {
+                body.wantsLayer = true
+                body.layer?.backgroundColor = c.cgColor
+                body.layer?.cornerRadius = g.cornerRadius
+            }
+        }
     }
 
     /// Clear space kept around the glass shapes inside the window: a glass shape draws a soft shadow of its own, and a window
@@ -145,4 +163,10 @@ final class Backdrop: NSView {
         a.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(a, forKey: "scaleIn")
     }
+}
+
+/// A pane's or the list's glass shape, with the fill a light theme draws under its content (see `Backdrop.lightFill`).
+@available(macOS 26, *)
+private final class ShapeGlass: NSGlassEffectView {
+    var fill: NSColor?
 }
