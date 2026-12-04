@@ -268,7 +268,8 @@ extension AppDelegate {
                         if sheet { updater.ask = { _, _ in false }; await updater.checkNow(); updater.ask = nil; reset(good2) }
                         var seen: (active: Bool, buttons: [String], texts: [String]) = (false, [], [])
                         // Waits for the dialog to be on screen, lets it settle, captures it and answers Later.
-                        var settled = 0
+                        var settled = 0, tries = 0
+                        var covered = ""
                         let timer = Timer(timeInterval: 0.3, repeats: true) { _ in
                             MainActor.assumeIsolated {
                                 let w = sheet ? settings.window?.attachedSheet : NSApp.modalWindow
@@ -285,18 +286,27 @@ extension AppDelegate {
                                     guard let b = $0[kCGWindowBounds as String] as? [String: CGFloat], let alpha = $0[kCGWindowAlpha as String] as? Double, alpha > 0, !(["Dock", "Window Server"].contains($0[kCGWindowOwnerName as String] as? String ?? "")) else { return false }
                                     return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(centre)
                                 }
-                                guard front?[kCGWindowOwnerPID as String] as? Int32 == getpid() else { settled = 2; return }
+                                guard front?[kCGWindowOwnerPID as String] as? Int32 == getpid() else {
+                                    // Bounded: another app's window over the dialog fails the check, naming its owner, instead of hanging the proof.
+                                    tries += 1; settled = 2
+                                    if tries > 100 { covered = front?[kCGWindowOwnerName as String] as? String ?? "unknown"; settled = 3 } else { return }
+                                    seen = (NSApp.isActive, buttons(in: w), texts(in: w))
+                                    if sheet { settings.window?.endSheet(w, returnCode: .alertSecondButtonReturn) } else { w.orderOut(nil); NSApp.stopModal(withCode: .alertSecondButtonReturn) }
+                                    return
+                                }
                                 let m: CGFloat = sheet ? 0 : 24
                                 let p = Process()
                                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
                                 p.arguments = ["-x", "-R", "\(Int(f.minX - m)),\(Int(top - f.maxY - m)),\(Int(f.width + 2 * m)),\(Int(f.height + 2 * m))", "\(dir)/\(name).png"]
                                 try? p.run(); p.waitUntilExit()
-                                if sheet { settings.window?.endSheet(w, returnCode: .alertSecondButtonReturn) } else { NSApp.stopModal(withCode: .alertSecondButtonReturn) }
+                                if sheet { settings.window?.endSheet(w, returnCode: .alertSecondButtonReturn) } else { w.orderOut(nil); NSApp.stopModal(withCode: .alertSecondButtonReturn) }
                             }
                         }
                         RunLoop.main.add(timer, forMode: .common)
                         await updater.checkNow()
                         timer.invalidate()
+                        await pause(0.6)
+                        check("\(name) was not covered by another app's window", covered.isEmpty, "covered by \(covered)")
                         print("\(name): \(seen.texts) \(seen.buttons)")
                         check("the real dialog (\(name)) is in front, reads \(version999) with \(ready ? "Restart to Update" : "Download and Restart") and Later", seen.active && seen.texts.contains(version999) && seen.buttons == [ready ? "Restart to Update" : "Download and Restart", "Later"], "\(seen)")
                     }
