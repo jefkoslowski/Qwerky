@@ -131,6 +131,27 @@ extension AppDelegate {
             await key("1", 18, .command)
             check("⌘1 goes back to Search", panel.debugMode == .search)
 
+            // The Subject field in every built-in theme. Retro Phosphor's Menlo once wrapped "100 usd to eur" onto a second line and sliced the
+            // first in half, and cut Clipboard's "Search copies…" to "Search": 14 characters of Menlo at 15 pt are 126.4 pt wide.
+            let original = panel.theme
+            for id in ["liquid-dark", "daylight", "quicksilver-classic", "retro-phosphor"] {
+                panel.apply(themes.load(id).theme)
+                await fresh(); await key("2", 19, .command)
+                await type("100 usd to eur"); await pause(0.4)
+                let eur = panel.debugSubjectText
+                check("\(id): “100 usd to eur” stays on one line, whole inside the Subject field", eur?.lines == 1 && eur?.whole == true, "\(String(describing: eur))")
+                shot("10-\(id)-text-currency")
+                await fresh(); await key("2", 19, .command)
+                await type("3pm london to tokyo"); await pause(0.4)
+                let long = panel.debugSubjectText
+                check("\(id): a query wider than the field stays on one line and keeps its end, where the caret is, in view", long?.lines == 1 && long?.endShown == true, "\(String(describing: long))")
+                shot("11-\(id)-text-long")
+                await fresh(); await key("4", 21, .command)
+                check("\(id): Clipboard's “Search copies…” fits the Subject field whole", panel.debugPlaceholderFits == true, "\(String(describing: panel.debugPlaceholderFits))")
+                shot("12-\(id)-clipboard-empty")
+            }
+            panel.apply(original)
+
             // Default mode.
             panel.defaultMode = .text
             await fresh()
