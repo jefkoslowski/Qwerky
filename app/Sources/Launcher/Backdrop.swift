@@ -27,6 +27,12 @@ final class Backdrop: NSView {
     /// The same for the macOS 15 blur, which over a white window turns lighter than glass (#B0ADAD under Liquid Dark, its labels at 1.0:1):
     /// at the glass's 0.8 they reached only 4.0:1. `--contrast-proof --no-glass` measures it.
     static let blurTint: CGFloat = 0.9
+    /// Clear glass, which a window that never becomes key needs (see `glassShape`), lets more of the window behind it show than regular glass.
+    /// At the 0.8 tint Liquid Dark's notice read #48484B over a white window and #19191C over a dark one, darker than the window itself,
+    /// where its panes read #38383D and #27272B. For a dark theme the clear glass takes this stronger tint and a faint white fill, which bring
+    /// the notice to #434346 and #27272B; a light theme's clear glass is already near its panes with `lightFill`.
+    static let clearTint: CGFloat = 0.9
+    static let clearLift: CGFloat = 0.06
 
     /// A glass shape for a pane, the list or the notice, tinted with `t`'s background and, for a light theme, filled with it; nil before macOS 26.
     /// `key` is false in a window that never becomes key, such as the notice after Enter. Regular glass there draws its inactive look whatever
@@ -37,8 +43,9 @@ final class Backdrop: NSView {
             let g = ShapeGlass()
             g.style = key ? .regular : .clear
             g.cornerRadius = radius
-            g.tintColor = Theme.color(t.colors.background).withAlphaComponent(glassTint)
+            g.tintColor = Theme.color(t.colors.background).withAlphaComponent(key || !t.isDark ? glassTint : clearTint)
             if !t.isDark { g.fill = Theme.color(t.colors.background).withAlphaComponent(lightFill) }
+            else if !key { g.fill = NSColor.white.withAlphaComponent(clearLift) }
             return g
         }
         return nil

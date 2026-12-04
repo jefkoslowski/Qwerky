@@ -59,8 +59,9 @@ final class Toast {
         Backdrop.release(glass)
         glass = nil
         backdrop.configure(theme, radius: radius)
-        // With Liquid Glass the capsule is a glass shape tinted and filled like the panel's panes, with its shadow in the window's clear margin.
-        // A window shadow around a clear window traces the glass's translucent edge as a dark line, so the window draws none then.
+        // With Liquid Glass the capsule is a clear glass shape that reads like the panel's panes (see `Backdrop.clearTint`), with its shadow in
+        // the window's clear margin. A window shadow around a clear window traces the glass's translucent edge as a dark line, so the window
+        // draws none then.
         panel.hasShadow = backdrop.margin == 0
         var face = backdrop.content
         if Backdrop.usesShapes(theme), let g = Backdrop.glassShape(radius: radius, theme: theme, key: false) {
