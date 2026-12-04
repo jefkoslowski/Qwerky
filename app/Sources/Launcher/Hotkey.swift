@@ -70,13 +70,16 @@ final class HotkeyCenter {
     private var clipboardRef: EventHotKeyRef?
 
     /// While paused no combination is held, so other apps get theirs back. What was asked for is kept and registered again by `resume`.
-    /// A registration made while paused is still tried and let go at once, so its answer is real and a combination another app holds
-    /// is refused as it is otherwise, leaving the old shortcut in place.
+    /// A registration made while paused is still tried and let go at once, and refused when one of the launcher's own other shortcuts
+    /// already wants the combination, as Carbon refuses a duplicate while they are held; so a combination another app or another
+    /// slot holds is refused as it is otherwise, leaving the old shortcut in place.
     private(set) var paused = false
     private var wantedItems: [Hotkey] = []
     private var wantedClipboard: Hotkey?
 
-    private func canHold(_ k: Hotkey) -> Bool {
+    /// `others` are the combinations the launcher's other slots want; one equal to `k` is a duplicate.
+    private func canHold(_ k: Hotkey, others: [Hotkey?]) -> Bool {
+        if others.contains(where: { $0 == k }) { return false }
         var probe: EventHotKeyRef?
         guard RegisterEventHotKey(k.key, k.mods, EventHotKeyID(signature: OSType(0x4C4E4348), id: 999), GetApplicationEventTarget(), 0, &probe) == noErr, let probe else { return false }
         UnregisterEventHotKey(probe)
@@ -105,7 +108,7 @@ final class HotkeyCenter {
     func registerClipboard(_ k: Hotkey) -> Bool {
         clipboardAttempts += 1
         wantedClipboard = k
-        if paused { return canHold(k) }
+        if paused { return canHold(k, others: [current] + wantedItems) }
         install()
         if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
         var ref: EventHotKeyRef?
@@ -128,7 +131,9 @@ final class HotkeyCenter {
     /// Replaces the item shortcuts; answers, for each, whether it is now active (false: another app, or the main shortcut, holds it).
     func registerItems(_ list: [Hotkey]) -> [Bool] {
         wantedItems = list
-        if paused { return list.map(canHold) }
+        if paused {
+            return list.enumerated().map { i, k in canHold(k, others: [current, wantedClipboard] + list.enumerated().filter { $0.offset != i }.map(\.element)) }
+        }
         install()
         itemRefs.forEach { UnregisterEventHotKey($0) }
         itemRefs = []
@@ -156,7 +161,7 @@ final class HotkeyCenter {
     /// True when `key` is now the shortcut.
     func register(_ key: Hotkey) -> Bool {
         if paused {
-            guard canHold(key) else { return false }
+            guard canHold(key, others: [wantedClipboard] + wantedItems) else { return false }
             current = key
             return true
         }

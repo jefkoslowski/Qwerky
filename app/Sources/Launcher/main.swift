@@ -616,6 +616,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let otherCombo = Hotkey(key: UInt32(kVK_F11), mods: UInt32(controlKey | optionKey))
                 RegisterEventHotKey(otherCombo.key, otherCombo.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 9), GetApplicationEventTarget(), 0, &other)
                 check("while paused a combination another app holds is refused and the shortcut stays", !setHotkey(otherCombo) && prefs.hotkey == Hotkey.standard)
+                // Pause released the launcher's own shortcuts, but a duplicate of one of them is refused as when they are held.
+                check("while paused the main shortcut is refused as an item shortcut, and ⇧⌘V as the main one", !setItems(ItemPrefs(pinned: [], hidden: [], hotkeys: [ItemHotkey(hotkey: Hotkey.standard, path: "/Applications")])) && !setHotkey(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))) && prefs.hotkey == Hotkey.standard && prefs.items.hotkeys.isEmpty)
                 if let other { UnregisterEventHotKey(other) }
                 // While paused the combination is free: another registration of it works.
                 var probe: EventHotKeyRef?
