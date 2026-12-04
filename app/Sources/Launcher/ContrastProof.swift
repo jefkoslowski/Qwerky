@@ -147,6 +147,19 @@ extension AppDelegate {
             }
             history.now = { Date() }
             history.togglePin("Meeting notes: ship the clipboard history on Friday")
+            // Search with every count of rows it can list, one to six. The window's size follows the count, and macOS draws all the glass
+            // lighter in some window sizes: over a white window Liquid Dark's read #45464A instead of #38383D with two rows (340 pt high).
+            // An abbreviation learned for n apps lists exactly n rows, whatever apps the Mac has.
+            let rowApps = core.search("", limit: 6)
+            var rowCounts: [String: Int] = [:]
+            var rowStates: [(name: String, setUp: @MainActor () async -> Void)] = []
+            for n in 1...6 {
+                let query = "qzj" + String(UnicodeScalar(UInt8(96 + n)))
+                for app in rowApps.prefix(n) { core.learn(query, path: app.path) }
+                let name = "search-\(n)-row" + (n == 1 ? "" : "s")
+                rowCounts[name] = n
+                rowStates.append((name, { await open(.search); await type(query) }))
+            }
 
             let states: [(name: String, setUp: @MainActor () async -> Void)] = [
                 ("search", { await open(.search); await type("saf") }),
@@ -172,8 +185,13 @@ extension AppDelegate {
                 let theme = panel.theme
                 for b in backdrops {
                     backdrop.backgroundColor = b.color
-                    for s in states {
+                    for s in states + rowStates {
                         await s.setUp()
+                        if let n = rowCounts[s.name], panel.debugRows.count != n {
+                            failed += 1
+                            print("FAIL \(id) \(b.name) \(s.name): Search listed \(panel.debugRows.count) rows, not \(n)"); fflush(stdout)
+                            continue
+                        }
                         // The glass draws what is behind it, so the backdrop covers the panel and well past its edges before the capture.
                         backdrop.setFrame(panel.panel.frame.insetBy(dx: -240, dy: -240), display: true)
                         backdrop.orderFront(nil)
