@@ -160,20 +160,42 @@ final class Backdrop: NSView {
         backing = view
     }
 
+    /// The transform that scales the panel face to `s` about its centre; a transform acts about the layer's anchor point, so the shift keeps the centre fixed wherever that is.
+    private func centredScale(_ s: CGFloat) -> CATransform3D {
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let p = layer.map { CGPoint(x: $0.anchorPoint.x * bounds.width, y: $0.anchorPoint.y * bounds.height) } ?? c
+        let t = CATransform3DMakeTranslation((1 - s) * (c.x - p.x), (1 - s) * (c.y - p.y), 0)
+        return CATransform3DScale(t, s, s, 1)
+    }
+
     /// Scales the whole panel face from `start` to full size about its centre while the window keeps its full frame.
     func scaleIn(from start: CGFloat, duration: CFTimeInterval) {
         guard let layer else { return }
-        let c = CGPoint(x: bounds.midX, y: bounds.midY)
-        let p = CGPoint(x: layer.anchorPoint.x * bounds.width, y: layer.anchorPoint.y * bounds.height)
-        // A transform acts about the layer's anchor point, so the shift keeps the centre fixed wherever that is.
-        var t = CATransform3DMakeTranslation((1 - start) * (c.x - p.x), (1 - start) * (c.y - p.y), 0)
-        t = CATransform3DScale(t, start, start, 1)
         let a = CABasicAnimation(keyPath: "transform")
-        a.fromValue = NSValue(caTransform3D: t)
+        a.fromValue = NSValue(caTransform3D: centredScale(start))
         a.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         a.duration = duration
         a.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(a, forKey: "scaleIn")
+    }
+
+    /// Shrinks the panel face from full size to `end` about its centre. The model value moves too, so the face stays shrunk until `resetScale`.
+    func scaleOut(to end: CGFloat, duration: CFTimeInterval) {
+        guard let layer else { return }
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+        a.toValue = NSValue(caTransform3D: centredScale(end))
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        layer.transform = centredScale(end)
+        layer.add(a, forKey: "scaleOut")
+    }
+
+    /// Puts the face back to full size and drops a running shrink; a panel shown again, or one just hidden, must not stay small.
+    func resetScale() {
+        guard let layer else { return }
+        layer.removeAnimation(forKey: "scaleOut")
+        layer.transform = CATransform3DIdentity
     }
 }
 

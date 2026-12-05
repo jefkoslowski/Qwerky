@@ -75,7 +75,16 @@ extension AppDelegate {
                 let settled = panel.debugSelectionDrawn, settledWin = panel.debugDrawn
                 check(early != nil && early == settled && earlyWin == settledWin, "\(name) has settled 30 ms after the key (highlight \(String(describing: early)) vs \(String(describing: settled)))")
             }
-            panel.hide(); await pause(0.4)
+            // Closing shrinks the face slightly (animated, full motion only) and leaves it full size for the next opening.
+            panel.hide()
+            var low: CGFloat = 1
+            for _ in 0..<60 { low = min(low, panel.debugScale); try? await Task.sleep(for: .milliseconds(2)) }
+            await pause(0.3)
+            let shrinks = animated && !Motion.reduced
+            check(shrinks ? low < 0.995 && low >= 0.969 : low == 1, "closing \(shrinks ? "shrinks the face to no less than 0.97" : "does not scale"): smallest scale seen \(low)")
+            check(panel.debugScale == 1 && panel.debugAlpha == 1, "after closing the face is back at full size and opacity: scale \(panel.debugScale), alpha \(panel.debugAlpha)")
+            if animated { panel.toggle(); await pause(0.1); panel.hide(); await pause(0.04); panel.toggle(); await pause(0.4)
+                check(panel.debugScale == 1 && panel.debugAlpha == 1, "a reopen during the shrink returns the face to full size: scale \(panel.debugScale), alpha \(panel.debugAlpha)"); panel.hide(); await pause(0.4) }
             print(failed ? "DRIFT PROOF FAILED" : "DRIFT PROOF PASSED")
             exit(failed ? 1 : 0)
         }
