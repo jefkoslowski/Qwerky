@@ -147,7 +147,9 @@ extension AppDelegate {
                 check("\(id): a query wider than the field stays on one line and keeps its end, where the caret is, in view", long?.lines == 1 && long?.endShown == true, "\(String(describing: long))")
                 shot("11-\(id)-text-long")
                 await fresh(); await key("4", 21, .command)
-                check("\(id): Clipboard's “Search copies…” fits the Subject field whole", panel.debugPlaceholderFits == true, "\(String(describing: panel.debugPlaceholderFits))")
+                check("\(id): Clipboard's hint “Search copies…” shows in the Subject pane", panel.debugSubjectHint == "Search copies…", "\(String(describing: panel.debugSubjectHint))")
+                let chrome = panel.debugPaneChrome
+                check("\(id): panes show no SUBJECT/ACTION/TARGET label and no text field", chrome.captions.isEmpty && !chrome.fieldDrawn, "\(chrome)")
                 shot("12-\(id)-clipboard-empty")
             }
             panel.apply(original)

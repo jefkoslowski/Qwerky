@@ -70,14 +70,10 @@ extension AppDelegate {
     /// highlight. The real panel is shown in every mode over a solid backdrop window, its region is captured from the screen at full resolution,
     /// and every secondary label, keycap letter and selected row title is measured from the capture. 4.5:1 is the least contrast Apple's Human
     /// Interface Guidelines ask of text under 18 points; `strict` themes must reach it off the highlight, and every theme must reach it on the
-    /// highlight. The empty field's placeholder is measured too, against a lower bar of its own that `strictPlaceholder` themes must reach.
+    /// highlight.
     /// After each theme's states over a window, the notice shown after Enter is captured over it the same way: its text, and the band just above
     /// and below it, where a dark outline would show.
-    func runContrastProof(dir: String, themeIds: [String], strict: Set<String>, strictPlaceholder: Set<String>, stateNames: [String]? = nil) {
-        // A placeholder is faint by design: glass draws a dark theme's system placeholder at 2.3 to 2.5:1 over dark and light windows. One the
-        // glass or the blur has swallowed falls well under 2:1, as the macOS 15 blur's did once tinted (1.1:1 over a white window). A light
-        // theme's system placeholder is fainter by design, about 1.7:1 on Daylight's own near-white, so it is printed rather than held to it.
-        let placeholderLeast = 2.0
+    func runContrastProof(dir: String, themeIds: [String], strict: Set<String>, stateNames: [String]? = nil) {
         Task { @MainActor in
             var failed = 0
             @MainActor func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -263,7 +259,6 @@ extension AppDelegate {
                         if labels.isEmpty { print("info \(id) \(b.name) \(s.name): no label in the secondary colour") }
                         for l in labels { measure(l.text, l.rect, least: 4.5, kind: "", held: strict, requireOnSelection: true) }
                         if let title = panel.debugSelectedTitle { measure(title.text, title.rect, least: 4.5, kind: "title ", held: [], requireOnSelection: true) }
-                        if let p = panel.debugPlaceholder { measure(p.text, p.rect, least: placeholderLeast, kind: "placeholder ", held: strictPlaceholder) }
                     }
                     if includeToast { await measureToast(theme: id, backdrop: b, window: backdrop) }
                 }
