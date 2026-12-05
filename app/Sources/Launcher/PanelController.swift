@@ -423,6 +423,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if let f = screen?.visibleFrame, !wasVisible {
             setDrawnTopLeft(NSPoint(x: f.midX - drawnFrame.width / 2, y: f.minY + f.height * 0.78))
         }
+        // A show during the closing shrink brings the face back to full size with the fade.
+        backdrop.resetScale()
         if takeKey {
             previewing = false
             panel.makeKeyAndOrderFront(nil)
@@ -464,6 +466,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let mine = hideToken
         guard animates else { panel.orderOut(nil); return }
         hiding = true
+        if !Motion.reduced { backdrop.scaleOut(to: 0.97, duration: 0.12) }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             panel.animator().alphaValue = 0
@@ -474,6 +477,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 self.hiding = false
                 self.panel.orderOut(nil)
                 self.panel.alphaValue = 1
+                self.backdrop.resetScale()
             }
         })
     }
@@ -1076,6 +1080,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// The panel's alpha as the window has it now.
     var debugAlpha: CGFloat { panel.alphaValue }
+    /// The panel face's scale as drawn right now, which a running shrink or grow shows and the model value would not.
+    var debugScale: CGFloat { backdrop.layer?.presentation()?.transform.m11 ?? 1 }
     var debugWindowNumber: Int { panel.windowNumber }
 
     /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
