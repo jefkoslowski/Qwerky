@@ -1052,6 +1052,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
               let t = row.titleField, !t.stringValue.isEmpty else { return nil }
         return (t.stringValue, t.convert(t.bounds, to: nil))
     }
+    /// Where the highlight is drawn right now, mid-glide included; its frame property already holds the glide's end.
+    var debugSelectionDrawn: NSRect? { highlightShown && !highlight.isHidden ? highlight.layer?.presentation().map { highlight.superview?.convert($0.frame, to: nil) ?? $0.frame } : nil }
     /// The selection highlight's box in window coordinates, while it shows.
     var debugSelectionFrame: NSRect? { highlightShown && !highlight.isHidden ? highlight.convert(highlight.bounds, to: nil) : nil }
     /// True when glass shapes float inside the window with their own shadows' room and the window adds none; `glass` says whether this theme must use shapes.
@@ -1128,7 +1130,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func setFocus(_ n: Int) {
         focus = n
-        refresh()
+        refresh(animated: false)
         panel.makeFirstResponder(n == 2 ? aliasField : field)
     }
 
@@ -1664,7 +1666,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 self.sel = (self.sel + d + results.count) % results.count
                 actionIdx = 0
             }
-            refresh()
+            // Moving the selection or choice must land in one frame; the highlight glide and window resize lag behind the keys.
+            refresh(animated: false)
         case #selector(NSResponder.moveRight(_:)):
             if mode == .emoji, textView.selectedRange.location == (textView.string as NSString).length { moveEmoji(1, 0); return true }
             // Only at the end of the typed text; elsewhere the arrow still moves the caret.

@@ -62,6 +62,17 @@ extension AppDelegate {
                 if smallSteps > 0 { gliding.append("\(c): \(smallSteps) intermediate sizes") }
             }
             check(gliding.isEmpty, "the panel changes size in whole steps, never gliding (gliding after: \(gliding))")
+            // Selection and Tab land within a frame: the highlight (and with it the panes' outline) must already sit at its final place 30 ms after the key.
+            await back(8); await pause(0.5)
+            await type("peri"); await pause(0.8)
+            for (name, chars, code) in [("Down", "\u{F701}", UInt16(125)), ("Down", "\u{F701}", 125), ("Tab", "\t", 48)] {
+                panel.debugKey(chars, code: code)
+                try? await Task.sleep(for: .milliseconds(30))
+                let early = panel.debugSelectionDrawn, earlyWin = panel.debugDrawn
+                await pause(0.6)
+                let settled = panel.debugSelectionDrawn, settledWin = panel.debugDrawn
+                check(early != nil && early == settled && earlyWin == settledWin, "\(name) has settled 30 ms after the key (highlight \(String(describing: early)) vs \(String(describing: settled)))")
+            }
             panel.hide(); await pause(0.4)
             print(failed ? "DRIFT PROOF FAILED" : "DRIFT PROOF PASSED")
             exit(failed ? 1 : 0)
