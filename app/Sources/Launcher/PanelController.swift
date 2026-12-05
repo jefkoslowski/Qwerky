@@ -50,8 +50,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Set by `reload`: the path to keep highlighted when the list is rebuilt.
     private var keeping: String?
     private static let maxRows = 8
-    /// Six rows of 28 pt with the stack's 2 pt gaps: a search returns at most six results.
-    static let fixedListHeight: CGFloat = 6 * 28 + 5 * 2
+    /// Six two-line rows of 48 pt, the count caption above them and the stack's 2 pt gaps: a search returns at most six results.
+    private static let sixRowsBelowCaption: CGFloat = 6 * 48 + 6 * 2
     /// What the Action pane offers depends on the item: apps, files and folders each get their own list (`actionList`).
     private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit, copyText, paste, useSubject, upper }
     private struct ActionRow { let act: Act; let title: String; let keys: String? }
@@ -948,7 +948,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         fillPreview(previewEntry)
         // One result or six, a result list or an action list, the list keeps the height of six rows so the window does not resize between keys.
         if previewEntry == nil && mode != .emoji && !listStack.arrangedSubviews.isEmpty {
-            listMinHeight?.constant = Self.fixedListHeight
+            let caption = NSTextField(labelWithString: " ")
+            caption.font = theme.font(-3, weight: .semibold)
+            listMinHeight?.constant = caption.fittingSize.height + Self.sixRowsBelowCaption
         }
         listGlass?.isHidden = listStack.arrangedSubviews.isEmpty
         listStack.layoutSubtreeIfNeeded()
