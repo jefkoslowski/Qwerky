@@ -39,6 +39,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let ringLine = RingLineView()
     private let sheet = ShortcutSheet()
     private var sheetToken = 0
+    /// Whether the list surface's height or the ring is mid-glide, so a key that moves them at once knows to replace the glide.
+    private var listGliding = false
+    private var ringGliding = false
     private(set) var sheetVisible = false
     /// Set by Tab and Shift-Tab: the ring glides to the next tile; every other change puts it where it belongs at once.
     private var ringGlides = false
@@ -150,7 +153,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Set by the contrast proof: the panel stays up when another app takes the keyboard, so a capture never finds it gone.
     var staysOpen = false
     private var pendingTheme: Theme?
-    /// True during the 120 ms fade-out: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
+    /// True during the 140 ms close: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
     private var hiding = false
     private let toast = Toast()
     var debugToast: String { toast.debugState }
@@ -199,7 +202,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.hidesOnDeactivate = false
 
         panel.contentView = backdrop
-        let fx = backdrop.content
         highlight.wantsLayer = true
         highlight.isHidden = true
         listStack.addSubview(highlight)
@@ -225,7 +227,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         row.spacing = Shell.gap
         row.translatesAutoresizingMaskIntoConstraints = false
         listStack.orientation = .vertical
-        listStack.alignment = .width
+        listStack.alignment = .leading
         listStack.spacing = 0
         listStack.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: Shell.listPadBottom, right: 6)
         listStack.translatesAutoresizingMaskIntoConstraints = false
@@ -236,7 +238,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         previewStack.translatesAutoresizingMaskIntoConstraints = false
         panes[0].setField(field)
         panes[2].setField(aliasField)
-        panes[0].setChip(mode.chipName, color: Shell.color(mode, theme))
+        panes[0].setChip(mode.title, color: Shell.color(mode, theme))
         panes[1].isHidden = true
         panes[2].isHidden = true
         for p in [ringFill, ringLine] { p.wantsLayer = true }
@@ -259,7 +261,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private var swapToken = 0
 
-    /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. A swap that changes the window's margin cannot crossfade, since the old theme's picture would sit off its place by the window's growth; the panel fades out, takes the new theme and size at once while it is out, and fades in. `done` runs once the theme is applied.
+    /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. Every theme has the same clear margin, so a swap crossfades in place; the fade-out path below stays for a margin that differs. `done` runs once the theme is applied.
     func apply(_ t: Theme, done: @escaping @MainActor () -> Void = {}) {
         swapToken += 1
         let token = swapToken
@@ -288,7 +290,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             backdrop.layer?.add(fade, forKey: "theme")
         }
         backdrop.configure(t)
-        // Glass shapes shadow themselves; a window shadow would outline the union of their shapes. A theme that fills the window keeps the window's.
+        // Every surface shadows itself inside the window's clear margin; a window shadow would outline the union of the surfaces.
         panel.hasShadow = backdrop.margin == 0
         buildSurfaces(t)
         highlight.layer?.backgroundColor = Shell.rowFill(mode, t).cgColor
@@ -805,7 +807,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if !actionVisible { actionIdx = 0 }
         let shown = [true, actionVisible, targetVisible]
         shownTiles = shown.filter { $0 }.count
-        panes[0].setChip(mode.chipName, color: Shell.color(mode, theme))
+        panes[0].setChip(mode.title, color: Shell.color(mode, theme))
         let animateIn = animated && moves && panel.isVisible
         for (p, on) in zip(panes, shown) where p.isHidden == on {
             p.isHidden = !on
@@ -821,7 +823,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         /// A line of small text above the rows: the count, the trail, a warning.
         func note(_ text: String, color: NSColor, wraps: Bool = false, weight: NSFont.Weight = .regular, head: Bool = false) {
-            let c = CaptionView(text, theme: theme, color: color, wraps: wraps, weight: weight, head: head)
+            let c = CaptionView(text, theme: theme, color: color, wraps: wraps, weight: weight, head: head, width: listWidth - 28)
             listStack.addArrangedSubview(c)
         }
         let warning = ([themeWarning] + pluginWarnings.suffix(3).map { Optional($0) }).compactMap { $0 }.joined(separator: "\n")
@@ -855,7 +857,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             note(quitQuestion(h), color: theme.text)
             add(title: "Quit \(h.name)", badge: "↵ confirm · esc cancel", selected: true)
         } else {
-            func caption(_ text: String) { note(text, color: theme.secondary, head: true) }
+            func caption(_ text: String, wraps: Bool = false, head: Bool = false) { note(text, color: theme.secondary, wraps: wraps, head: head) }
             func emptyState(_ title: String, _ detail: String, symbol: String = "magnifyingglass") {
                 listStack.addArrangedSubview(EmptyStateView(theme: theme, symbol: symbol, title: title, detail: detail, width: listWidth - 28))
             }
@@ -867,21 +869,21 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 case .denied: "macOS is blocking Launcher from reading the clipboard. Change it under Privacy & Security › Paste from Other Apps."
                 case .ok: nil
                 }
-                if let notice { caption(notice) }
+                if let notice { caption(notice, wraps: true) }
                 else if results.isEmpty {
                     if hasQuery { emptyState("No results", "Nothing copied matches “\(field.stringValue)”") }
-                    else { caption("Nothing copied yet. What you copy appears here.") }
+                    else { caption("Nothing copied yet. What you copy appears here.", wraps: true) }
                 }
             } else if browsing {
-                caption(trail())
+                caption(trail(), head: true)
             } else if let a = pendingAlias {
                 caption("Alias “\(a)” · choose what it opens")
             } else if !hasQuery && !results.isEmpty {
                 caption("Suggestions · by use")
-            } else if mode == .search && hasQuery && !results.isEmpty {
+            } else if mode == .search && hasQuery && !results.isEmpty && !listHeld {
                 caption("\(results.count) \(results.count == 1 ? "result" : "results") · “\(field.stringValue)”")
             } else if mode == .text && !hasQuery {
-                caption("12*3 · 5 km to mi · 100 usd to eur · time in tokyo · 3pm london to tokyo")
+                caption("12*3 · 5 km to mi · 100 usd to eur · time in tokyo · 3pm london to tokyo", wraps: true)
             }
             if mode == .text && results.isEmpty && hasQuery && pendingAnswers == 0 {
                 caption("No answer for “\(field.stringValue)”")
@@ -918,6 +920,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let previewEntry = mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
         fillPreview(previewEntry)
         let hasRows = !listStack.arrangedSubviews.isEmpty
+        // Full-width rows by constraint: an NSStackView has no width alignment for a vertical stack.
+        let inner = listStack.edgeInsets.left + listStack.edgeInsets.right
+        for v in listStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -inner).isActive = true }
+        listStack.edgeInsets.top = listStack.arrangedSubviews.first is CaptionView ? 0 : Shell.listPadBottom
         let pairW = listWidth + (previewEntry == nil ? 0 : Self.previewW + 12)
         trayWidthC?.constant = trayWidth
         trayHeightC?.constant = trayHeight
@@ -947,22 +953,29 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         backdrop.pivot = CGPoint(x: backdrop.bounds.midX, y: backdrop.bounds.maxY - backdrop.margin - trayHeight / 2)
         paintRing(animated: ringGlides && moves && panel.isVisible)
         ringGlides = false
+        for (i, p) in panes.enumerated() { p.setFocused(i == focus) }
         moveHighlight(to: chosen)
-        if backdrop.margin == 0 { panel.invalidateShadow() }
     }
 
     /// Sizes the list's surface to its rows. With `animated` it grows or shrinks over 240 ms; its first rows also fade in from slightly shorter.
     private func setListHeight(_ h: CGFloat, animated: Bool, appearing: Bool) {
         guard let c = listHeightC else { return }
-        guard animated, abs(c.constant - h) > 0.5 || appearing else { c.constant = h; return }
+        guard animated, abs(c.constant - h) > 0.5 || appearing else {
+            // A glide still running would carry on past this value, so it is replaced by a zero-length one.
+            if listGliding { NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0; c.animator().constant = h } }
+            c.constant = h
+            if !sheetVisible { listHost?.layer?.removeAllAnimations(); listHost?.alphaValue = 1 }
+            return
+        }
         if appearing { c.constant = h * 0.72 }
-        NSAnimationContext.runAnimationGroup { ctx in
+        listGliding = true
+        NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = Shell.listDuration
             ctx.timingFunction = Shell.settleCurve
             ctx.allowsImplicitAnimation = true
             c.animator().constant = h
-            if appearing { listHost?.alphaValue = 0; listHost?.animator().alphaValue = 1 }
-        }
+            if appearing && !sheetVisible { listHost?.alphaValue = 0; listHost?.animator().alphaValue = 1 }
+        }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.listGliding = false } })
     }
 
     /// The ring and its tint sit on the focused tile, in the mode's colour (a glass theme) or the theme's own accent.
@@ -973,14 +986,19 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         ringFill.layer?.backgroundColor = c.withAlphaComponent(Shell.ringFillAlpha).cgColor
         ringFill.layer?.cornerRadius = r
         ringFill.layer?.cornerCurve = .continuous
-        (ringLine as? RingLineView)?.paint(color: c, radius: r)
-        guard animated else { ringFill.frame = frame; ringLine.frame = frame; return }
+        ringLine.paint(color: c, radius: r)
+        guard animated else {
+            if ringGliding { NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0; ringFill.animator().frame = frame; ringLine.animator().frame = frame } }
+            ringFill.frame = frame; ringLine.frame = frame
+            return
+        }
+        ringGliding = true
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = Shell.ringDuration
             ctx.timingFunction = Shell.ringCurve
             ringFill.animator().frame = frame
             ringLine.animator().frame = frame
-        }
+        } completionHandler: { [weak self] in MainActor.assumeIsolated { self?.ringGliding = false } }
     }
 
     /// The second line of a result: its kind, "alias" or "learned" when that is why it ranks, and where it lives
@@ -1048,6 +1066,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugSheetLabel: String { sheet.accessibilityLabel() ?? "" }
     var debugListDrawn: Bool { listHost?.isHidden == false && listHost?.alphaValue ?? 0 > 0 }
     var debugMode: Mode { mode }
+    /// The Subject tile's edge and whether its content fits inside it, for the tile-size proof.
+    var debugTile: (edge: CGFloat, fits: Bool) { (panes[0].frame.width, panes[0].frame.height == panes[0].frame.width && panes[0].debugFits) }
     var debugDrawn: NSRect { drawnFrame }
     var debugListHidden: Bool { listHost?.isHidden == true }
     var debugEmoji: (count: Int, selected: String) { (emojiItems.count, emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].name : "") }
@@ -1139,11 +1159,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugSelectionDrawn: NSRect? { highlightShown && !highlight.isHidden ? highlight.layer?.presentation().map { highlight.superview?.convert($0.frame, to: nil) ?? $0.frame } : nil }
     /// The selection highlight's box in window coordinates, while it shows.
     var debugSelectionFrame: NSRect? { highlightShown && !highlight.isHidden ? highlight.convert(highlight.bounds, to: nil) : nil }
-    /// True when glass shapes float inside the window with their own shadows' room and the window adds none; `glass` says whether this theme must use shapes.
-    func debugShadowOnlyFromShapes(glass: Bool) -> Bool {
+    /// True when the surfaces float inside the window with room for their own shadows and the window adds none.
+    func debugNoWindowShadow() -> Bool {
         let room = backdrop.frame.width - backdrop.glassFrame.width
-        return glass ? (backdrop.margin == Backdrop.glassMargin && !panel.hasShadow && abs(room - 2 * Backdrop.glassMargin) < 0.5)
-                     : (backdrop.margin == 0 && panel.hasShadow && abs(room) < 0.5)
+        return backdrop.margin == Backdrop.glassMargin && !panel.hasShadow && abs(room - 2 * Backdrop.glassMargin) < 0.5
     }
     /// Whether the content layer is crossfading between two themes; Core Animation keys a transition by its own name.
     var debugCrossfading: Bool { backdrop.layer?.animation(forKey: kCATransition) != nil }
@@ -1206,6 +1225,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 self.update(query: self.field.stringValue, keeping: keeping)
             } }
         }
+    }
+
+    /// Esc goes back one layer at a time: the ⌘K menu, a chosen alias target, the Target tile (a confirmation or an app list), the Action tile,
+    /// a Leader group, the typed words, a folder, then any mode but Search; only then it closes the panel.
+    private func stepBack() {
+        if menu != nil { menu = nil; refresh() }
+        else if pendingAlias != nil { pendingAlias = nil; refresh() }
+        else if focus > 0 { setFocus(focus - 1) }
+        else if mode == .leader && !leaderPath.isEmpty { leaderPath.removeLast(); refresh() }
+        else if !field.stringValue.isEmpty {
+            field.stringValue = ""
+            actionIdx = 0
+            update(query: "")
+            scheduleReveal()
+        }
+        else if !levels.isEmpty { leaveFolder() }
+        else if mode != .search { setMode(.search) }
+        else { hide() }
     }
 
     private func leaveFolder() {
@@ -1399,7 +1436,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// A key in Leader mode: a group opens its keys, a leaf opens its place and closes the panel, Backspace goes up one level.
     private func leaderKey(_ e: NSEvent) -> Bool {
-        if e.keyCode == 53 { hide(); return true }
+        if e.keyCode == 53 { stepBack(); return true }
         if e.keyCode == 51 {
             if !leaderPath.isEmpty { leaderPath.removeLast(); refresh() }
             return true
@@ -1535,15 +1572,22 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         host.isHidden = false
         listHost?.alphaValue = 0
         previewHost?.alphaValue = 0
-        guard moves else { host.alphaValue = 1; announceSheet(); return }
+        guard animates else { host.alphaValue = 1; announceSheet(); return }
         host.alphaValue = 0
-        host.layer?.setAffineTransform(CGAffineTransform(scaleX: 0.97, y: 0.97))
+        // A full-motion sheet also grows from 97%; with Reduce Motion it only fades, in 100 ms.
+        if !Motion.reduced, let layer = host.layer {
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.97
+            grow.toValue = 1
+            grow.duration = Shell.sheetDuration
+            grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(grow, forKey: "sheetGrow")
+        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = Motion.reduced ? Shell.reducedDuration : Shell.sheetDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             host.animator().alphaValue = 1
         }
-        if !Motion.reduced { host.layer?.setAffineTransform(.identity) }
         announceSheet()
     }
 
@@ -1785,9 +1829,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if hiding { return true }
         switch sel {
         case #selector(NSResponder.cancelOperation(_:)):
-            if menu != nil { menu = nil; refresh() }
-            else if focus == 2 && (actionNow.act == .quit || actionNow.act == .openWith) { setFocus(1) }
-            else { hide() }
+            stepBack()
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
@@ -1931,13 +1973,14 @@ final class PaneView: NSView {
             queryLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
             queryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             queryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            queryLabel.heightAnchor.constraint(equalToConstant: 28),
+            queryHeight,
         ])
         iconTop = iconView.topAnchor.constraint(equalTo: topAnchor, constant: 30)
         iconTop?.isActive = true
     }
 
     private var iconTop: NSLayoutConstraint?
+    private lazy var queryHeight = queryLabel.heightAnchor.constraint(equalToConstant: 28)
 
     required init?(coder: NSCoder) { fatalError() }
 
@@ -1947,7 +1990,14 @@ final class PaneView: NSView {
         sizeConstraints.forEach { $0.constant = e }
         let k = e / 148
         iconSize.forEach { $0.constant = 58 * k }
-        iconTop?.constant = (hasChip ? 30 : 24) * k
+        placeIcon()
+    }
+
+    /// The icon sits under the chip, which does not scale: its bottom is at 26 pt in every tile size. The text line under the name shrinks
+    /// with a Compact tile so it ends inside the tile's bottom edge.
+    private func placeIcon() {
+        iconTop?.constant = hasChip ? 30 : 24 * edge / 148
+        queryHeight.constant = edge < 148 ? 20 : 28
     }
 
     /// Shows the mode chip (the Subject tile only) in `color`.
@@ -1956,7 +2006,15 @@ final class PaneView: NSView {
         chip.isHidden = name == nil
         chipLabel.stringValue = name ?? ""
         chipDot.layer?.backgroundColor = color.cgColor
-        iconTop?.constant = (hasChip ? 30 : 24) * edge / 148
+        placeIcon()
+    }
+
+    /// The tile under the ring reads its secondary text (the typed words, the hint, the chip) in the theme's text colour, a little softer.
+    func setFocused(_ on: Bool) {
+        guard let t = theme else { return }
+        let c = on ? t.text.withAlphaComponent(Shell.focusedSecondaryAlpha) : t.secondary
+        queryLabel.textColor = c
+        chipLabel.textColor = c
     }
 
     func apply(_ t: Theme) {
@@ -2026,6 +2084,13 @@ final class PaneView: NSView {
 
     var debugQuery: (text: String, isHint: Bool) { (queryLabel.stringValue, hintShown) }
     var debugFieldDrawn: Bool { fieldHolder.alphaValue > 0 && field?.isHidden == false }
+    /// Whether the tile's drawn parts all lie inside it and the icon clears the chip above it.
+    var debugFits: Bool {
+        layoutSubtreeIfNeeded()
+        let parts = [iconView, nameLabel, queryLabel, chip].filter { !$0.isHidden }
+        let inside = parts.allSatisfy { bounds.contains($0.frame) }
+        return inside && (chip.isHidden || iconView.frame.maxY <= chip.frame.minY)
+    }
     var debugChip: (text: String, dot: NSColor?)? { chip.isHidden ? nil : (chipLabel.stringValue, chipDot.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }) }
     var debugEdge: CGFloat { edge }
     var debugUnderlined: String {

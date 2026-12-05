@@ -319,6 +319,8 @@ final class EmojiGrid: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.columns) * Self.cell, height: CGFloat(Self.visibleRows) * Self.cell + 26) }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// The grid is centred in the list, whose width is more than its eight columns.
+    private var originX: CGFloat { max(0, (bounds.width - CGFloat(Self.columns) * Self.cell) / 2) }
 
     func set(_ items: [EmojiItem], selected: Int) {
         self.items = items
@@ -333,7 +335,7 @@ final class EmojiGrid: NSView {
         let font = NSFont(name: "Apple Color Emoji", size: 26) ?? .systemFont(ofSize: 26)
         for i in (firstRow * Self.columns)..<min(items.count, (firstRow + Self.visibleRows) * Self.columns) {
             let col = i % Self.columns, row = i / Self.columns - firstRow
-            let r = NSRect(x: CGFloat(col) * Self.cell, y: CGFloat(row) * Self.cell, width: Self.cell, height: Self.cell)
+            let r = NSRect(x: originX + CGFloat(col) * Self.cell, y: CGFloat(row) * Self.cell, width: Self.cell, height: Self.cell)
             let g = items[i].glyph as NSString
             let size = g.size(withAttributes: [.font: font])
             let at = NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2)
@@ -364,9 +366,8 @@ final class EmojiGrid: NSView {
         let name = items.indices.contains(selected) ? items[selected].name : (items.isEmpty ? "No emoji for that name" : "")
         return NSAttributedString(string: name + (items.isEmpty ? "" : "  ·  ↵ Copy  ·  ⌘↵ Paste"), attributes: [.font: theme?.font(-3, weight: .medium) ?? .systemFont(ofSize: 10), .foregroundColor: theme?.secondary ?? .secondaryLabelColor])
     }
-    private var footOrigin: NSPoint { NSPoint(x: 6, y: CGFloat(Self.visibleRows) * Self.cell + 6) }
+    private var footOrigin: NSPoint { NSPoint(x: originX + 6, y: CGFloat(Self.visibleRows) * Self.cell + 6) }
     /// The footer's text and box in this view, for the contrast proof.
     var debugFoot: (text: String, rect: NSRect) { let f = foot; return (f.string, NSRect(origin: footOrigin, size: f.size())) }
 }
 
-// MARK: tab strip

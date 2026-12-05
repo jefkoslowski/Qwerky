@@ -64,7 +64,7 @@ extension AppDelegate {
                 if smallSteps > 0 { gliding.append("\(c): \(smallSteps) intermediate sizes") }
             }
             check(gliding.isEmpty, "the panel changes size in whole steps, never gliding (gliding after: \(gliding))")
-            // Selection and Tab land within a frame: the highlight (and with it the panes' outline) must already sit at its final place 30 ms after the key.
+            // Selection and Tab land within a frame: the highlight must already sit at its final place 30 ms after the key.
             await back(8); await pause(0.5)
             await type("peri"); await pause(0.8)
             for (name, chars, code) in [("Down", "\u{F701}", UInt16(125)), ("Down", "\u{F701}", 125), ("Tab", "\t", 48)] {
@@ -94,6 +94,13 @@ extension AppDelegate {
             check(panel.debugScale == 1 && panel.debugAlpha == 1, "after closing the face is back at full size and opacity: scale \(panel.debugScale), alpha \(panel.debugAlpha)")
             if animated { panel.toggle(); await pause(0.1); panel.hide(); await pause(0.04); panel.toggle(); await pause(0.4)
                 check(panel.debugScale == 1 && panel.debugAlpha == 1, "a reopen during the shrink returns the face to full size: scale \(panel.debugScale), alpha \(panel.debugAlpha)"); panel.hide(); await pause(0.4) }
+            for size in PanelSize.allCases {
+                panel.setScale(size.scale)
+                panel.debugState(query: "saf")
+                let t = panel.debugTile
+                check(t.edge == size.tile && t.fits, "\(size.rawValue) tiles measure \(size.tile) pt and hold their content: \(t)")
+            }
+            panel.setScale(PanelSize.regular.scale)
             print(failed ? "DRIFT PROOF FAILED" : "DRIFT PROOF PASSED")
             exit(failed ? 1 : 0)
         }

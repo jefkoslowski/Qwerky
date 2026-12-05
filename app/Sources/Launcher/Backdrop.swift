@@ -11,7 +11,7 @@ final class Backdrop: NSView {
         return false
     }()
 
-    /// The panel with Liquid Glass: each pane and the list are their own glass shapes over a clear panel, merged by one container.
+    /// The panel with Liquid Glass: the tray, the list, the preview and the shortcut sheet are their own glass shapes over a clear panel, merged by one container.
     static func usesShapes(_ t: Theme) -> Bool { t.material == "glass" && glassAvailable }
 
     /// How strongly a glass shape is tinted with the theme's background colour. Untinted glass takes its brightness from the window behind
@@ -85,8 +85,9 @@ final class Backdrop: NSView {
         }
     }
 
-    /// Clear space kept around the glass shapes inside the window: a glass shape draws a soft shadow of its own, and a window
-    /// edge closer than that shadow cuts it off in a straight line. Zero for the themes that fill the whole window.
+    /// Clear space kept around the surfaces inside the window: a surface draws a soft shadow of its own, and a window
+    /// edge closer than that shadow cuts it off in a straight line. Every theme has it: separate surfaces on a clear window under a window
+    /// shadow would be traced by a dark outline, so no window draws a shadow and each solid or blur surface casts its own.
     static let glassMargin: CGFloat = 28
     private(set) var margin: CGFloat = 0
     let content = NSView()
@@ -110,12 +111,12 @@ final class Backdrop: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The clear margin around the drawn panel: the glass shapes shadow themselves inside it, and a theme that fills its window has none.
-    static func margin(for t: Theme) -> CGFloat { usesShapes(t) ? glassMargin : 0 }
+    /// The clear margin around the drawn panel, inside which each surface casts its own shadow.
+    static func margin(for t: Theme) -> CGFloat { glassMargin }
 
     /// The face draws no surface of its own: its owner puts a tray and a list into `content`, each a surface made by `surface(radius:theme:)`.
     /// A glass theme's container merges surfaces closer than 12 pt, which is how the list joins the tray; the canvas's GlassEffectContainer uses 12.
-    func configure(_ t: Theme, radius: CGFloat? = nil) {
+    func configure(_ t: Theme) {
         Self.release(backing)
         content.removeFromSuperview()
         NSLayoutConstraint.deactivate(pins)
@@ -146,14 +147,14 @@ final class Backdrop: NSView {
 
     /// A surface for the tray, the list, the preview or the shortcut sheet: Liquid Glass shape, the macOS 15 blur under the theme's tint, or the
     /// theme's own colour. Put what it shows in `body`; give `host` to `release` to take it away.
-    static func surface(radius: CGFloat, theme t: Theme) -> (host: NSView, body: NSView) {
+    static func surface(radius: CGFloat, theme t: Theme, shadow: Float = 0.35) -> (host: NSView, body: NSView) {
         let body = NSView()
         if usesShapes(t), let g = glassShape(radius: radius, theme: t) {
             g.translatesAutoresizingMaskIntoConstraints = false
             fill(g, with: body)
             return (g, body)
         }
-        let host: NSView
+        let host = SurfaceView(radius: radius, shadow: shadow)
         if t.material == "glass" {
             let v = NSVisualEffectView()
             v.material = .hudWindow
@@ -165,12 +166,9 @@ final class Backdrop: NSView {
             tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(blurTint).cgColor
             v.addSubview(tint)
             _ = pin(tint, to: v)
-            host = v
+            host.addSubview(v)
+            _ = pin(v, to: host)
         } else {
-            host = NSView()
-            host.wantsLayer = true
-            host.layer?.cornerRadius = radius
-            host.layer?.cornerCurve = .continuous
             host.layer?.backgroundColor = t.background.cgColor
         }
         host.translatesAutoresizingMaskIntoConstraints = false
@@ -247,6 +245,7 @@ final class Backdrop: NSView {
     func clearBlur() {
         layer?.removeAnimation(forKey: "closeBlur")
         layer?.filters = nil
+        layerUsesCoreImageFilters = false
     }
 
     /// Puts the face back to full size and drops a running shrink; a panel shown again, or one just hidden, must not stay small.
@@ -262,4 +261,28 @@ final class Backdrop: NSView {
 @available(macOS 26, *)
 private final class ShapeGlass: NSGlassEffectView {
     var fill: NSColor?
+}
+
+
+/// A solid or blurred surface with its rounded corners and its own soft shadow. The shadow is a path, not the layer's picture, because the
+/// blur's corners come from a mask image the layer does not know.
+final class SurfaceView: NSView {
+    private let radius: CGFloat
+    init(radius: CGFloat, shadow: Float) {
+        self.radius = radius
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = radius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = shadow
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = CGSize(width: 0, height: -4)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
 }

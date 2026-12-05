@@ -7,7 +7,7 @@ final class Toast {
     private let panel: NSPanel
     private let backdrop = Backdrop()
     private let label = NSTextField(labelWithString: "")
-    /// The capsule's glass shape with Liquid Glass; without it the backdrop draws the capsule.
+    /// The capsule: a glass shape with Liquid Glass, otherwise a solid or blurred surface.
     private var glass: NSView?
     /// The glass capsule's soft shadow, drawn in the window's clear margin and never under the capsule, where the glass would show it: glass in a
     /// window that is never key draws no shadow of its own. The view hosts its own layer: AppKit resets a backing layer's shadow to the view's
@@ -58,11 +58,11 @@ final class Toast {
         label.removeFromSuperview()
         Backdrop.release(glass)
         glass = nil
-        backdrop.configure(theme, radius: radius)
+        backdrop.configure(theme)
         // With Liquid Glass the capsule is a clear glass shape that reads like the panel's panes (see `Backdrop.clearTint`), with its shadow in
         // the window's clear margin. A window shadow around a clear window traces the glass's translucent edge as a dark line, so the window
         // draws none then.
-        panel.hasShadow = backdrop.margin == 0
+        panel.hasShadow = false
         var face = backdrop.content
         if Backdrop.usesShapes(theme), let g = Backdrop.glassShape(radius: radius, theme: theme, key: false) {
             backdrop.content.addSubview(g)
@@ -71,9 +71,16 @@ final class Toast {
             Backdrop.fill(g, with: body)
             glass = g
             face = body
+        } else {
+            // A solid or blurred capsule casts its own shadow, a faint one: a stronger one reads as a dark line under the notice over a white window.
+            let s = Backdrop.surface(radius: radius, theme: theme, shadow: 0.1)
+            backdrop.content.addSubview(s.host)
+            _ = Backdrop.pin(s.host, to: backdrop.content)
+            glass = s.host
+            face = s.body
         }
-        shadow.isHidden = glass == nil
-        if glass != nil { drawShadow(around: NSRect(x: m, y: m, width: w, height: h)) }
+        shadow.isHidden = !Backdrop.usesShapes(theme)
+        if Backdrop.usesShapes(theme) { drawShadow(around: NSRect(x: m, y: m, width: w, height: h)) }
         face.addSubview(label)
         NSLayoutConstraint.activate([
             label.centerXAnchor.constraint(equalTo: face.centerXAnchor),

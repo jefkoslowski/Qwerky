@@ -7,7 +7,8 @@ enum Shell {
     /// Concentric radii: the tray's is the tile's plus the inset around it. Glass themes use the canvas's; a solid theme keeps its own corner
     /// radius for the tile so Quicksilver Classic stays soft and Retro Phosphor stays square.
     static func tileRadius(_ t: Theme) -> CGFloat { t.material == "glass" ? 18 : min(CGFloat(t.corner_radius), 18) }
-    static func trayRadius(_ t: Theme) -> CGFloat { tileRadius(t) + inset }
+    /// Concentric with the tiles (their radius plus the inset), except that a nearly square theme such as Retro Phosphor keeps square corners all round.
+    static func trayRadius(_ t: Theme) -> CGFloat { tileRadius(t) <= 4 ? tileRadius(t) : tileRadius(t) + inset }
     static func listRadius(_ t: Theme) -> CGFloat { t.material == "glass" ? 18 : trayRadius(t) }
     static let inset: CGFloat = 8
     static let gap: CGFloat = 8
@@ -84,11 +85,9 @@ enum Shell {
 
     /// The tile under the ring is tinted with the mode's colour at the canvas's 0x30 alpha.
     static let ringFillAlpha: CGFloat = 0x30 / 255.0
-}
-
-extension Mode {
-    /// The word on the Subject tile's chip.
-    var chipName: String { title }
+    /// The theme's text colour at this strength stands in for its secondary colour on the focused tile: the tint lifts the tile, and the
+    /// secondary grey no longer reaches 4.5:1 on it over a light window.
+    static let focusedSecondaryAlpha: CGFloat = 0.8
 }
 
 extension PanelSize {
@@ -99,13 +98,16 @@ extension PanelSize {
 /// A line of small text above the list's rows: 30 pt high, indented to the rows' text.
 final class CaptionView: NSView {
     let text: String
-    init(_ text: String, theme: Theme, color: NSColor, wraps: Bool, weight: NSFont.Weight, head: Bool) {
+    init(_ text: String, theme: Theme, color: NSColor, wraps: Bool, weight: NSFont.Weight, head: Bool, width: CGFloat) {
         self.text = text
         super.init(frame: .zero)
         let l = wraps ? NSTextField(wrappingLabelWithString: text) : NSTextField(labelWithString: text)
         l.font = theme.font(-2, weight: weight)
         l.textColor = color
-        if !wraps {
+        if wraps {
+            // Without a width to wrap at, the label reports one line's height and the list's surface cuts the rest off.
+            l.preferredMaxLayoutWidth = width
+        } else {
             l.lineBreakMode = head ? .byTruncatingHead : .byTruncatingTail
             l.setContentCompressionResistancePriority(RowView.titleResistance, for: .horizontal)
         }
@@ -145,7 +147,7 @@ final class RingLineView: PassthroughView {
     }
     override func layout() {
         super.layout()
-        halo.frame = bounds.insetBy(dx: -4 - Shell.ringWidth, dy: -4 - Shell.ringWidth)
+        halo.frame = bounds.insetBy(dx: -4, dy: -4)
     }
 }
 
@@ -173,7 +175,7 @@ final class ShortcutSheet: NSView {
         setAccessibilityHelp(Self.spoken)
         let outer = NSStackView()
         outer.orientation = .vertical
-        outer.alignment = .width
+        outer.alignment = .leading
         outer.spacing = 5
         outer.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 14, right: 16)
         outer.translatesAutoresizingMaskIntoConstraints = false
@@ -195,6 +197,7 @@ final class ShortcutSheet: NSView {
                 j += 2
             }
         }
+        for v in outer.arrangedSubviews { v.widthAnchor.constraint(equalTo: outer.widthAnchor, constant: -(outer.edgeInsets.left + outer.edgeInsets.right)).isActive = true }
     }
 
     required init?(coder: NSCoder) { fatalError() }

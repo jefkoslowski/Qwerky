@@ -187,7 +187,7 @@ extension AppDelegate {
             panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("⌘4 switches to Clipboard", panel.debugMode == .clipboard)
             check("right after ⌘4 the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
-            check("no outline around the panels: on this glass theme the window adds no shadow of its own and leaves the glass room for theirs", panel.debugShadowOnlyFromShapes(glass: true))
+            check("no outline around the panels: the window adds no shadow of its own and leaves the surfaces room for theirs", panel.debugNoWindowShadow())
             check("rows show the newest first with their type and age, and no key hint above them", rows() == ["delta | text · just now", "gamma line one line two | text · just now", "alpha | text · just now", "beta | text · just now"], "\(rows())")
             shot("1-clipboard")
             await type("gam"); await pause(0.3)
@@ -215,22 +215,22 @@ extension AppDelegate {
             check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             panel.animates = true
             let glassTop = panel.debugGlassTop
-            var fadingA = true, topA = CGFloat.nan
+            var fadingA = false, topA = CGFloat.nan
             await swapRecording("swap-glass-to-solid") { panel.apply(themes.load("retro-phosphor").theme) { [panel] in fadingA = panel!.debugCrossfading; topA = panel!.debugGlassTop } }
-            check("a swap that changes the window's margin draws no crossfade, which would show the old theme off its place", !fadingA)
+            check("every theme keeps the window's margin, so a swap crossfades with the drawn panel in place", fadingA)
             check("the moment a solid theme is applied, what the panel draws has not moved", abs(topA - glassTop) < 0.5, "\(glassTop) → \(topA)")
             panel.animates = false
             await pause(0.3)
-            check("on a theme that fills its window, the window keeps its own shadow", panel.debugShadowOnlyFromShapes(glass: false))
+            check("on a theme without glass, the window also adds no shadow and keeps the room for its surfaces' own", panel.debugNoWindowShadow())
             check("swapping glass for a solid theme on the open panel keeps what it draws where it was", abs(panel.debugGlassTop - glassTop) < 0.5, "\(glassTop) → \(panel.debugGlassTop)")
             panel.debugKey("\u{F701}", code: 125); await pause(0.3)
             check("and on a theme without glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             shot("6-clipboard-plain")
             check("after the panel widens, the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             panel.animates = true
-            var fadingB = true, topB = CGFloat.nan
+            var fadingB = false, topB = CGFloat.nan
             await swapRecording("swap-solid-to-glass") { panel.apply(themes.load(themes.choice).theme) { [panel] in fadingB = panel!.debugCrossfading; topB = panel!.debugGlassTop } }
-            check("and the swap back draws none either", !fadingB)
+            check("and the swap back crossfades too", fadingB)
             check("the moment the glass theme comes back, what the panel draws has not moved", abs(topB - glassTop) < 0.5, "\(glassTop) → \(topB)")
             panel.animates = false
             await pause(0.3)
@@ -239,7 +239,7 @@ extension AppDelegate {
             panel.apply(themes.load("retro-phosphor").theme)
             panel.hide()
             await pause(0.6)
-            check("a hide that comes during a swap's fade-out still leaves the panel on the new theme and its margin", panel.debugShadowOnlyFromShapes(glass: false))
+            check("a hide that comes during a swap's fade-out still leaves the panel on the new theme and its margin", panel.debugNoWindowShadow())
             panel.animates = false
             panel.apply(themes.load(themes.choice).theme)
             await fresh()
@@ -255,7 +255,7 @@ extension AppDelegate {
             await pause(0.04)
             panel.show()
             await pause(0.8)
-            check("a show that comes during a swap's fade-out leaves the panel on the new theme, and fully drawn", panel.debugShadowOnlyFromShapes(glass: false) && panel.debugAlpha > 0.99, "alpha \(panel.debugAlpha)")
+            check("a show that comes during a swap's fade-out leaves the panel on the new theme, and fully drawn", panel.debugNoWindowShadow() && panel.debugAlpha > 0.99, "alpha \(panel.debugAlpha)")
             panel.animates = false
             panel.apply(themes.load(themes.choice).theme)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)

@@ -48,7 +48,7 @@ extension AppDelegate {
             let dup = Leader.parse("a = One | open /x\na b = Two | open /y")
             check("a leaf cannot also hold keys", dup.problems.count == 1, "\(dup.problems)")
 
-            // Panel: tabs and Text mode.
+            // Panel: the mode chip and Text mode.
             await fresh()
             check("the panel opens in Search", panel.debugMode == .search)
             shot("1-search-tabs")
