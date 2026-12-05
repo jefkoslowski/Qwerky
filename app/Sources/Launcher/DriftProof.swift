@@ -44,6 +44,24 @@ extension AppDelegate {
                 await pause(0.3)
             }
             check(hidden.isEmpty, "the list surface stays drawn after every key of a no-result query (hidden after: \(hidden))")
+            // The window changes size with the results, and results may land a moment after the key. Each change must be one whole
+            // step; a glide shows as many small steps between two sizes. Polled every 2 ms for 500 ms after each key.
+            var gliding: [String] = []
+            await back(8); await pause(0.5)
+            for c in "wha" {
+                panel.debugKey(String(c), code: 0)
+                var last = panel.debugDrawn.size, smallSteps = 0
+                let k0 = DispatchTime.now().uptimeNanoseconds
+                while Double(DispatchTime.now().uptimeNanoseconds - k0) / 1e6 < 500 {
+                    let now = panel.debugDrawn.size
+                    let d = max(abs(now.height - last.height), abs(now.width - last.width))
+                    if d > 0 && d < 8 { smallSteps += 1 }
+                    last = now
+                    try? await Task.sleep(for: .milliseconds(2))
+                }
+                if smallSteps > 0 { gliding.append("\(c): \(smallSteps) intermediate sizes") }
+            }
+            check(gliding.isEmpty, "the panel changes size in whole steps, never gliding (gliding after: \(gliding))")
             panel.hide(); await pause(0.4)
             print(failed ? "DRIFT PROOF FAILED" : "DRIFT PROOF PASSED")
             exit(failed ? 1 : 0)
