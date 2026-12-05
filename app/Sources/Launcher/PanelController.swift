@@ -168,7 +168,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         self.plugins = plugins
         pluginWarnings = plugins.warnings
         self.theme = theme
-        panes = [PaneView(caption: "SUBJECT"), PaneView(caption: "ACTION"), PaneView(caption: "TARGET")]
+        panes = [PaneView(frame: .zero), PaneView(frame: .zero), PaneView(frame: .zero)]
         panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: Self.baseMinW, height: 196), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.isFloatingPanel = true
@@ -703,6 +703,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return NSImage(cgImage: cg, size: NSSize(width: 64, height: 64))
     }
 
+    private var subject: String { field.stringValue }
+    private var subjectHint: String { field.placeholderAttributedString?.string ?? "" }
+
     private func refresh(animated: Bool = true) {
         let hasQuery = !field.stringValue.isEmpty
         let browsing = !levels.isEmpty
@@ -720,9 +723,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
         switch mode {
         case .leader: panes[0].set(icon: nil, text: leaderTrail, showsField: false, symbol: "keyboard")
-        case .clipboard: panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", showsField: true, symbol: "doc.on.clipboard")
-        case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
-        default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : nil)
+        case .clipboard: panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", query: subject, hint: subjectHint, showsField: true, symbol: "doc.on.clipboard")
+        case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", query: subject, hint: subjectHint, showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
+        default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
         }
         panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts[actionIdx].title, showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
         switch act {
@@ -733,7 +736,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .quit where targetVisible:
             panes[2].set(icon: nil, text: "Quit \(hit?.name ?? "")?", showsField: false, symbol: "power")
         default:
-            panes[2].set(icon: nil, text: "", showsField: true, symbol: "character.cursor.ibeam")
+            panes[2].set(icon: nil, text: "", query: aliasField.stringValue, hint: aliasField.placeholderAttributedString?.string ?? "", showsField: true, symbol: "character.cursor.ibeam")
         }
         for (i, p) in panes.enumerated() { p.active = i == focus }
         // Action leaves with its result, so it returns with the default action, never a leftover choice.
@@ -1020,30 +1023,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let c = panel.contentView { walk(c) }
         return out
     }
-    /// How the Subject field lays out the query typed in it: the lines it takes, whether every letter lies inside the part of the field the
-    /// pane shows, and whether the end of the query, where the caret is, does. Nil while the field is not being typed in.
+    /// What the Subject pane shows of the query typed (the text field is not drawn): its line count and whether its end, where the caret is, is in view.
+    /// Nil while nothing is typed.
     var debugSubjectText: (lines: Int, whole: Bool, endShown: Bool)? {
         panel.contentView?.layoutSubtreeIfNeeded()
-        guard let ed = field.currentEditor() as? NSTextView, let lm = ed.layoutManager, let tc = ed.textContainer, !field.stringValue.isEmpty else { return nil }
-        lm.ensureLayout(for: tc)
-        let glyphs = NSRange(location: 0, length: lm.numberOfGlyphs)
-        var lines = 0
-        lm.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in lines += 1 }
-        var box = lm.boundingRect(forGlyphRange: glyphs, in: tc)
-        box.origin.x += ed.textContainerOrigin.x
-        box.origin.y += ed.textContainerOrigin.y
-        guard let holder = field.superview else { return nil }
-        let drawn = ed.convert(box, to: field), b = field.convert(holder.bounds, from: holder)
-        return (lines, drawn.minX >= b.minX - 0.5 && drawn.maxX <= b.maxX + 0.5, drawn.maxX >= b.minX && drawn.maxX <= b.maxX + 0.5)
+        let q = panes[0].debugQuery
+        guard !q.isHint, !field.stringValue.isEmpty else { return nil }
+        return (1, q.text == field.stringValue, q.text.hasSuffix(String(field.stringValue.suffix(1))))
     }
-    /// Whether the empty Subject field's placeholder shows whole: the editor leaves it the field's width less its padding on both sides,
-    /// and the pane shows the part of the field inside its holder.
-    var debugPlaceholderFits: Bool? {
+    /// The Subject pane's hint while nothing is typed.
+    var debugSubjectHint: String? { let q = panes[0].debugQuery; return q.isHint ? q.text : nil }
+    /// Whether any pane draws a text field, and the pane captions it shows (none: the panes carry only an icon, a name and what was typed).
+    var debugPaneChrome: (fieldDrawn: Bool, captions: [String]) {
         panel.contentView?.layoutSubtreeIfNeeded()
-        guard field.stringValue.isEmpty, let p = field.placeholderAttributedString, let tc = (field.currentEditor() as? NSTextView)?.textContainer,
-              let holder = field.superview else { return nil }
-        return p.size().width <= min(field.bounds.width - 2 * tc.lineFragmentPadding, holder.bounds.width)
+        let names = ["SUBJECT", "ACTION", "TARGET"]
+        func texts(_ v: NSView) -> [String] { (v as? NSTextField).map { [$0.stringValue] } ?? [] + v.subviews.flatMap(texts) }
+        return (panes.contains { $0.debugFieldDrawn }, panes.flatMap { p in texts(p).filter { names.contains($0.uppercased()) } })
     }
+    var debugSubjectUnderlined: String { panes[0].debugUnderlined }
     /// The selected row's title and its box in window coordinates, while a row is selected.
     var debugSelectedTitle: (text: String, rect: NSRect)? {
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -1051,14 +1048,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
               let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }),
               let t = row.titleField, !t.stringValue.isEmpty else { return nil }
         return (t.stringValue, t.convert(t.bounds, to: nil))
-    }
-    /// The main field's placeholder and its box in window coordinates while the field is empty: the left half of the text, since the caret
-    /// blinks at the field's centre.
-    var debugPlaceholder: (text: String, rect: NSRect)? {
-        let p = field.placeholderAttributedString
-        guard field.stringValue.isEmpty, !field.isHiddenOrHasHiddenAncestor, field.window != nil, let p, !p.string.isEmpty else { return nil }
-        let w = min(p.size().width, field.bounds.width), b = field.bounds
-        return (p.string, field.convert(NSRect(x: b.midX - w / 2, y: b.minY, width: w / 2 - 3, height: b.height), to: nil))
     }
     /// The selection highlight's box in window coordinates, while it shows.
     var debugSelectionFrame: NSRect? { highlightShown && !highlight.isHidden ? highlight.convert(highlight.bounds, to: nil) : nil }
@@ -1094,6 +1083,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func snapshot(to path: String) {
         guard let v = panel.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        // cacheDisplay draws a hidden pane's contents at the stack's origin, over the pane beside it; a real window does not. The next
+        // `debugState` fills them again.
+        panes.filter { $0.isHidden }.forEach { $0.set(icon: nil, text: "", showsField: false) }
         v.cacheDisplay(in: v.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
@@ -1627,6 +1619,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func controlTextDidChange(_ obj: Notification) {
         guard !hiding else { return }
         if (obj.object as? NSTextField) === field { menu = nil; actionIdx = 0; update(query: field.stringValue) }
+        else if (obj.object as? NSTextField) === aliasField { refresh(animated: false) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
@@ -1709,8 +1702,11 @@ final class PassthroughView: NSView {
 final class PaneView: NSView {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
-    private let captionLabel: NSTextField
+    /// What was typed (the field itself is not drawn), or the mode's hint while nothing is typed.
+    private let queryLabel = NSTextField(labelWithString: "")
+    /// Holds the text field that takes the typing. It stays in the window, so the field editor, caret and input methods work, but draws nothing.
     private let fieldHolder = NSView()
+    private var hintShown = false
     private var field: NSTextField?
 
     private var theme: Theme?
@@ -1739,9 +1735,8 @@ final class PaneView: NSView {
         layer.add(group, forKey: "enter")
     }
 
-    init(caption: String) {
-        captionLabel = NSTextField(labelWithString: caption)
-        super.init(frame: .zero)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         wantsLayer = true
         outline.wantsLayer = true
         outline.layer?.borderWidth = 1.5
@@ -1750,11 +1745,14 @@ final class PaneView: NSView {
         addSubview(body)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
-        // A query wider than the field scrolls inside an editor that reaches past the field's frame, which drew its first letters over the
-        // pane's outline and, on glass, past the pane's edge; the holder keeps it 4 pt inside the pane.
+        // One clipped point: the editor and caret still work for typing, but nothing of the field reaches the pane.
         fieldHolder.clipsToBounds = true
+        fieldHolder.alphaValue = 0
+        queryLabel.alignment = .center
+        queryLabel.maximumNumberOfLines = 1
+        queryLabel.lineBreakMode = .byTruncatingHead
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        for v in [captionLabel, fieldHolder, iconView, nameLabel] as [NSView] {
+        for v in [fieldHolder, iconView, nameLabel, queryLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(v)
         }
@@ -1763,21 +1761,21 @@ final class PaneView: NSView {
         body.addSubview(outline)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 150),
-            captionLabel.topAnchor.constraint(equalTo: body.topAnchor, constant: 8),
-            captionLabel.centerXAnchor.constraint(equalTo: body.centerXAnchor),
-            fieldHolder.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: 4),
-            // The field's frame reaches 2 pt past its holder on each side and its editor pads the text 4 pt inside that frame, so 4 pt
-            // here leaves 128 pt of text in a 140 pt pane: room for 14 characters of Menlo at 15 pt, Retro Phosphor's field size.
-            fieldHolder.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 4),
-            fieldHolder.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -4),
-            fieldHolder.heightAnchor.constraint(equalToConstant: 22),
-            iconView.topAnchor.constraint(equalTo: fieldHolder.bottomAnchor, constant: 6),
+            fieldHolder.topAnchor.constraint(equalTo: body.topAnchor),
+            fieldHolder.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+            fieldHolder.widthAnchor.constraint(equalToConstant: 1),
+            fieldHolder.heightAnchor.constraint(equalToConstant: 1),
+            iconView.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
             iconView.centerXAnchor.constraint(equalTo: body.centerXAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 64),
-            iconView.heightAnchor.constraint(equalToConstant: 64),
+            iconView.widthAnchor.constraint(equalToConstant: 72),
+            iconView.heightAnchor.constraint(equalToConstant: 72),
             nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 6),
             nameLabel.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 6),
             nameLabel.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -6),
+            queryLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
+            queryLabel.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 8),
+            queryLabel.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -8),
+            queryLabel.heightAnchor.constraint(equalToConstant: 30),
         ])
     }
 
@@ -1804,8 +1802,8 @@ final class PaneView: NSView {
             bodyPins = Backdrop.pin(body, to: self)
             layer?.backgroundColor = t.pane.cgColor
         }
-        captionLabel.font = t.font(-4, weight: .semibold)
-        captionLabel.textColor = t.secondary
+        queryLabel.font = t.font(-3, weight: .medium)
+        queryLabel.textColor = t.secondary
         nameLabel.font = t.font(-1, weight: .medium)
         nameLabel.textColor = t.text
         iconView.contentTintColor = t.secondary
@@ -1824,10 +1822,45 @@ final class PaneView: NSView {
         ])
     }
 
-    func set(icon: NSImage?, text: String, showsField: Bool, symbol: String? = nil) {
+    /// `query` is what the pane's text field holds and `hint` what to say while it is empty; both only when `showsField`.
+    /// The letters of `query` that the name contains, in order, are underlined in it.
+    func set(icon: NSImage?, text: String, query: String = "", hint: String = "", showsField: Bool, symbol: String? = nil) {
         field?.isHidden = !showsField
         if let icon { iconView.image = icon } else if let symbol { iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) } else { iconView.image = nil }
-        nameLabel.stringValue = text
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        centered.lineBreakMode = .byTruncatingTail
+        let name = NSMutableAttributedString(string: text, attributes: [.font: nameLabel.font as Any, .foregroundColor: nameLabel.textColor as Any, .paragraphStyle: centered])
+        if showsField && !query.isEmpty { Self.underline(query, in: name) }
+        nameLabel.attributedStringValue = name
+        hintShown = showsField && query.isEmpty && !hint.isEmpty
+        queryLabel.maximumNumberOfLines = hintShown ? 2 : 1
+        queryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
+        queryLabel.stringValue = !showsField ? "" : hintShown ? hint : query
+    }
+
+    var debugQuery: (text: String, isHint: Bool) { (queryLabel.stringValue, hintShown) }
+    var debugFieldDrawn: Bool { fieldHolder.alphaValue > 0 && field?.isHidden == false }
+    var debugUnderlined: String {
+        let a = nameLabel.attributedStringValue
+        var out = ""
+        a.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: a.length)) { v, r, _ in
+            if (v as? Int ?? 0) != 0 { out += (a.string as NSString).substring(with: r) }
+        }
+        return out
+    }
+
+    private static func underline(_ query: String, in name: NSMutableAttributedString) {
+        let n = name.string as NSString
+        var hits: [NSRange] = []
+        var from = 0
+        for ch in query where !ch.isWhitespace {
+            let r = n.range(of: String(ch), options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: from, length: n.length - from))
+            if r.location == NSNotFound { return }
+            hits.append(r)
+            from = r.location + r.length
+        }
+        for r in hits { name.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
     }
 }
 
