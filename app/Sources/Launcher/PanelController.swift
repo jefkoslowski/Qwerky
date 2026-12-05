@@ -845,6 +845,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 caption("Alias “\(a)” · choose what it opens")
             } else if !hasQuery && !results.isEmpty {
                 caption("Suggestions · by use")
+            } else if mode == .search && hasQuery && !results.isEmpty {
+                caption("\(results.count) \(results.count == 1 ? "result" : "results") · “\(field.stringValue)”")
             } else if mode == .text && !hasQuery {
                 caption("12*3 · 5 km to mi · 100 usd to eur · time in tokyo · 3pm london to tokyo")
             }
@@ -875,7 +877,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     add(title: h.name, badge: h.subtitle, selected: i == sel)
                     continue
                 }
-                add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), selected: i == sel)
+                add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), twoLines: true, selected: i == sel)
             }
         }
         let previewEntry = mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
@@ -899,19 +901,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         moveHighlight(to: chosen, animated: animated && moves && panel.isVisible)
     }
 
-    /// "learned", "alias" or the type and place of a file or folder ("Folder · ~/Downloads"); apps show only the first two.
+    /// The second line of a result: its kind, "alias" or "learned" when that is why it ranks, and where it lives
+    /// ("Application · /Applications", "File · ~/Downloads", "Application · “sfi” used 3×"). Inside a folder the place is the trail above, so it is left out.
     private func badge(_ h: Hit, browsing: Bool) -> String? {
-        var parts: [String] = []
+        var parts: [String] = [h.kind == "file" ? "File" : h.isFolder ? "Folder" : "Application"]
         if h.reason == "alias" { parts.append("alias") } else if h.reason == "learned" {
             let typed = field.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
             let n = typed.isEmpty ? 0 : core.uses(typed, path: h.path)
             parts.append(n > 0 ? "“\(typed)” used \(n)×" : "learned")
         }
-        if h.kind == "file" || h.kind == "folder" {
-            parts.append(h.isFolder ? "Folder" : "File")
-            if !browsing { parts.append(Self.shortPath((h.path as NSString).deletingLastPathComponent)) }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        if !browsing && !h.path.isEmpty { parts.append(Self.shortPath((h.path as NSString).deletingLastPathComponent)) }
+        return parts.joined(separator: " · ")
     }
 
     private static func shortPath(_ p: String) -> String { (p as NSString).abbreviatingWithTildeInPath }
@@ -1919,6 +1919,9 @@ final class RowView: NSView {
             b.font = theme.font(-3, weight: .medium)
             b.textColor = style?.secondary ?? theme.secondary
             b.identifier = NSUserInterfaceItemIdentifier("row-badge")
+            // A long path gives way (its middle is cut) so the line never widens the window.
+            b.lineBreakMode = .byTruncatingMiddle
+            b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             subtitleField = b
             let col = NSStackView(views: [t, b])
             col.orientation = .vertical
