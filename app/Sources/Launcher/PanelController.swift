@@ -1797,10 +1797,16 @@ final class PaneView: NSView {
     private var glass: NSView?
     /// Everything the pane draws; it moves into the pane's glass shape when there is one.
     private let body = NSView()
-    /// The focus outline lives inside `body` so it draws above the glass shape, with the glass's own corner radius.
-    private let outline = PassthroughView()
+    /// The focused pane is shown by a tint of the theme's accent filling it, never an outline. It lives inside `body`, under the labels, so it
+    /// draws above the glass shape with the glass's own corner radius. 0.18 keeps the caption and name at 4.5:1 in every built-in theme.
+    private let focusFill = PassthroughView()
+    private static let focusAlpha: CGFloat = 0.18
     private var bodyPins: [NSLayoutConstraint] = []
-    var active = false { didSet { outline.layer?.borderColor = (active ? theme?.accent : theme?.border)?.cgColor } }
+    var active = false { didSet { paintFocus() } }
+
+    private func paintFocus() {
+        focusFill.layer?.backgroundColor = active ? theme?.accent.withAlphaComponent(Self.focusAlpha).cgColor : nil
+    }
 
     /// Enters from the left over about 200 ms while fading in.
     func slideIn() {
@@ -1822,8 +1828,7 @@ final class PaneView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        outline.wantsLayer = true
-        outline.layer?.borderWidth = 1.5
+        focusFill.wantsLayer = true
         body.frame = bounds
         body.autoresizingMask = [.width, .height]
         addSubview(body)
@@ -1836,13 +1841,13 @@ final class PaneView: NSView {
         queryLabel.maximumNumberOfLines = 1
         queryLabel.lineBreakMode = .byTruncatingHead
         iconView.imageScaling = .scaleProportionallyUpOrDown
+        focusFill.frame = body.bounds
+        focusFill.autoresizingMask = [.width, .height]
+        body.addSubview(focusFill)
         for v in [fieldHolder, iconView, nameLabel, queryLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(v)
         }
-        outline.frame = body.bounds
-        outline.autoresizingMask = [.width, .height]
-        body.addSubview(outline)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 150),
             fieldHolder.topAnchor.constraint(equalTo: body.topAnchor),
@@ -1891,8 +1896,8 @@ final class PaneView: NSView {
         nameLabel.font = t.font(-1, weight: .medium)
         nameLabel.textColor = t.text
         iconView.contentTintColor = t.secondary
-        outline.layer?.borderColor = (active ? t.accent : t.border).cgColor
-        outline.layer?.cornerRadius = Backdrop.usesShapes(t) ? min(CGFloat(t.corner_radius), 18) : min(CGFloat(t.corner_radius), 12)
+        paintFocus()
+        focusFill.layer?.cornerRadius = Backdrop.usesShapes(t) ? min(CGFloat(t.corner_radius), 18) : min(CGFloat(t.corner_radius), 12)
     }
 
     func setField(_ f: NSTextField) {
