@@ -75,6 +75,15 @@ extension AppDelegate {
                 let settled = panel.debugSelectionDrawn, settledWin = panel.debugDrawn
                 check(early != nil && early == settled && earlyWin == settledWin, "\(name) has settled 30 ms after the key (highlight \(String(describing: early)) vs \(String(describing: settled)))")
             }
+            await back(8); await pause(0.5)
+            // The window keeps one height as the number of results changes; a query with no result and the Action list included.
+            var heights: [String: CGFloat] = [:]
+            for q in ["s", "sa", "saf", "safari", "zzzzzzzz", "safari"] {
+                await back(20); await type(q); await pause(0.6); heights[q + "#\(heights.count)"] = panel.debugDrawn.height
+            }
+            panel.debugKey("\t", code: 48); await pause(0.6); heights["action list"] = panel.debugDrawn.height
+            let spread = (heights.values.max() ?? 0) - (heights.values.min() ?? 0)
+            check(spread <= 1, "the window keeps one height across result counts and the action list (\(animated ? "animations on" : "animations off")): \(heights.sorted { $0.key < $1.key })")
             // Closing shrinks the face slightly (animated, full motion only) and leaves it full size for the next opening.
             panel.hide()
             var low: CGFloat = 1
