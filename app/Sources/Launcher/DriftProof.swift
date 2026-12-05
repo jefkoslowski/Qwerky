@@ -90,7 +90,7 @@ extension AppDelegate {
             for _ in 0..<60 { low = min(low, panel.debugScale); try? await Task.sleep(for: .milliseconds(2)) }
             await pause(0.3)
             let shrinks = animated && !Motion.reduced
-            check(shrinks ? low < 0.995 && low >= 0.969 : low == 1, "closing \(shrinks ? "shrinks the face to no less than 0.97" : "does not scale"): smallest scale seen \(low)")
+            check(shrinks ? low < 0.995 && low >= 0.959 : low == 1, "closing \(shrinks ? "shrinks the face to no less than 0.96" : "does not scale"): smallest scale seen \(low)")
             check(panel.debugScale == 1 && panel.debugAlpha == 1, "after closing the face is back at full size and opacity: scale \(panel.debugScale), alpha \(panel.debugAlpha)")
             if animated { panel.toggle(); await pause(0.1); panel.hide(); await pause(0.04); panel.toggle(); await pause(0.4)
                 check(panel.debugScale == 1 && panel.debugAlpha == 1, "a reopen during the shrink returns the face to full size: scale \(panel.debugScale), alpha \(panel.debugAlpha)"); panel.hide(); await pause(0.4) }

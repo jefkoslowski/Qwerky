@@ -113,43 +113,27 @@ final class Backdrop: NSView {
     /// The clear margin around the drawn panel: the glass shapes shadow themselves inside it, and a theme that fills its window has none.
     static func margin(for t: Theme) -> CGFloat { usesShapes(t) ? glassMargin : 0 }
 
-    /// With Liquid Glass the face draws no glass of its own: its owner puts glass shapes in `content` (see `usesShapes`).
-    /// `radius` replaces the theme's corner radius on a face shorter than twice that radius, whose ends it would pinch into points.
+    /// The face draws no surface of its own: its owner puts a tray and a list into `content`, each a surface made by `surface(radius:theme:)`.
+    /// A glass theme's container merges surfaces closer than 12 pt, which is how the list joins the tray; the canvas's GlassEffectContainer uses 12.
     func configure(_ t: Theme, radius: CGFloat? = nil) {
         Self.release(backing)
         content.removeFromSuperview()
         NSLayoutConstraint.deactivate(pins)
         pins = []
         content.translatesAutoresizingMaskIntoConstraints = true
-        let radius = radius ?? CGFloat(t.corner_radius)
         margin = Self.margin(for: t)
         wantsLayer = true
-        layer?.cornerRadius = radius
-        layer?.masksToBounds = true
+        layer?.cornerRadius = 0
+        layer?.masksToBounds = false
         layer?.backgroundColor = nil
         let view: NSView
         if Self.usesShapes(t), #available(macOS 26, *) {
-            layer?.masksToBounds = false
             let c = NSGlassEffectContainerView()
-            c.spacing = 8
+            c.spacing = 12
             c.contentView = content
             view = c
-        } else if t.material == "glass" {
-            let v = NSVisualEffectView()
-            v.material = .hudWindow
-            v.blendingMode = .behindWindow
-            v.state = .active
-            let tint = NSView(frame: v.bounds)
-            tint.wantsLayer = true
-            tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(Self.blurTint).cgColor
-            tint.autoresizingMask = [.width, .height]
-            v.addSubview(tint)
-            v.addSubview(content)
-            view = v
         } else {
             view = NSView()
-            view.wantsLayer = true
-            view.layer?.backgroundColor = t.background.cgColor
             view.addSubview(content)
         }
         view.frame = bounds.insetBy(dx: margin, dy: margin)
@@ -160,41 +144,116 @@ final class Backdrop: NSView {
         backing = view
     }
 
-    /// The transform that scales the panel face to `s` about its centre; a transform acts about the layer's anchor point, so the shift keeps the centre fixed wherever that is.
-    private func centredScale(_ s: CGFloat) -> CATransform3D {
-        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+    /// A surface for the tray, the list, the preview or the shortcut sheet: Liquid Glass shape, the macOS 15 blur under the theme's tint, or the
+    /// theme's own colour. Put what it shows in `body`; give `host` to `release` to take it away.
+    static func surface(radius: CGFloat, theme t: Theme) -> (host: NSView, body: NSView) {
+        let body = NSView()
+        if usesShapes(t), let g = glassShape(radius: radius, theme: t) {
+            g.translatesAutoresizingMaskIntoConstraints = false
+            fill(g, with: body)
+            return (g, body)
+        }
+        let host: NSView
+        if t.material == "glass" {
+            let v = NSVisualEffectView()
+            v.material = .hudWindow
+            v.blendingMode = .behindWindow
+            v.state = .active
+            v.maskImage = roundedMask(radius)
+            let tint = NSView()
+            tint.wantsLayer = true
+            tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(blurTint).cgColor
+            v.addSubview(tint)
+            _ = pin(tint, to: v)
+            host = v
+        } else {
+            host = NSView()
+            host.wantsLayer = true
+            host.layer?.cornerRadius = radius
+            host.layer?.cornerCurve = .continuous
+            host.layer?.backgroundColor = t.background.cgColor
+        }
+        host.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(body)
+        _ = pin(body, to: host)
+        return (host, body)
+    }
+
+    /// A stretchable rounded rectangle for an effect view's `maskImage`: the system blur takes its shape from it.
+    private static func roundedMask(_ r: CGFloat) -> NSImage {
+        let d = r * 2 + 1
+        let img = NSImage(size: NSSize(width: d, height: d), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.resizingMode = .stretch
+        return img
+    }
+
+    /// Where the open and close scales pivot, in this view's coordinates: the tray's centre, so the tray grows where it will rest while the
+    /// window keeps its full frame. Nil pivots about the face's centre.
+    var pivot: CGPoint?
+
+    /// The transform that scales the panel face to `s` about the pivot; a transform acts about the layer's anchor point, so the shift keeps the pivot fixed wherever that is.
+    private func pivotScale(_ s: CGFloat) -> CATransform3D {
+        let c = pivot ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let p = layer.map { CGPoint(x: $0.anchorPoint.x * bounds.width, y: $0.anchorPoint.y * bounds.height) } ?? c
         let t = CATransform3DMakeTranslation((1 - s) * (c.x - p.x), (1 - s) * (c.y - p.y), 0)
         return CATransform3DScale(t, s, s, 1)
     }
 
-    /// Scales the whole panel face from `start` to full size about its centre while the window keeps its full frame.
-    func scaleIn(from start: CGFloat, duration: CFTimeInterval) {
+    /// Scales the whole panel face from `start` to full size with the canvas's spring (one overshoot, 340 ms) while the window keeps its full frame.
+    func scaleIn(from start: CGFloat, duration: CFTimeInterval, curve: CAMediaTimingFunction = Shell.springCurve) {
         guard let layer else { return }
         let a = CABasicAnimation(keyPath: "transform")
-        a.fromValue = NSValue(caTransform3D: centredScale(start))
+        a.fromValue = NSValue(caTransform3D: pivotScale(start))
         a.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         a.duration = duration
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.timingFunction = curve
         layer.add(a, forKey: "scaleIn")
     }
 
-    /// Shrinks the panel face from full size to `end` about its centre. The model value moves too, so the face stays shrunk until `resetScale`.
+    /// Shrinks the panel face from full size to `end`. The model value moves too, so the face stays shrunk until `resetScale`.
     func scaleOut(to end: CGFloat, duration: CFTimeInterval) {
         guard let layer else { return }
         let a = CABasicAnimation(keyPath: "transform")
         a.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-        a.toValue = NSValue(caTransform3D: centredScale(end))
+        a.toValue = NSValue(caTransform3D: pivotScale(end))
         a.duration = duration
         a.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        layer.transform = centredScale(end)
+        layer.transform = pivotScale(end)
         layer.add(a, forKey: "scaleOut")
+    }
+
+    /// A light blur that grows over the close. The face's layer takes a Core Image blur; it is dropped again by `clearBlur`.
+    func blurOut(radius: Double, duration: CFTimeInterval) {
+        guard let layer, let f = CIFilter(name: "CIGaussianBlur") else { return }
+        layerUsesCoreImageFilters = true
+        f.name = "closeBlur"
+        f.setValue(0, forKey: kCIInputRadiusKey)
+        layer.filters = [f]
+        let a = CABasicAnimation(keyPath: "filters.closeBlur.inputRadius")
+        a.fromValue = 0
+        a.toValue = radius
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        a.fillMode = .forwards
+        a.isRemovedOnCompletion = false
+        layer.add(a, forKey: "closeBlur")
+    }
+
+    func clearBlur() {
+        layer?.removeAnimation(forKey: "closeBlur")
+        layer?.filters = nil
     }
 
     /// Puts the face back to full size and drops a running shrink; a panel shown again, or one just hidden, must not stay small.
     func resetScale() {
         guard let layer else { return }
         layer.removeAnimation(forKey: "scaleOut")
+        layer.removeAnimation(forKey: "scaleIn")
         layer.transform = CATransform3DIdentity
     }
 }

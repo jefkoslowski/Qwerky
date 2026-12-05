@@ -2,7 +2,8 @@ import Carbon
 import Foundation
 
 enum PanelSize: String, CaseIterable { case compact = "Compact", regular = "Regular", large = "Large"
-    var scale: CGFloat { self == .compact ? 0.9 : self == .large ? 1.25 : 1 }
+    /// Tile edge relative to the Regular tile of 148 pt, so Compact, Regular and Large draw 128, 148 and 172 pt tiles.
+    var scale: CGFloat { tile / 148 }
 }
 enum AppearOn: String, CaseIterable { case cursor = "Screen with cursor", main = "Main display" }
 

@@ -723,6 +723,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runModesProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--sheet-proof"), args.count > i + 1 {
+            // Holding ⌘ shows the shortcut sheet; over a scratch data folder, through the panel window's event dispatch.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The sheet proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            runSheetProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--pause-proof"), args.count > i + 1 {
             // Search holds its list until a pause after the last key; over a scratch data folder, through the panel window's key dispatch.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The pause proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
