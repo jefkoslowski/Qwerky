@@ -1798,9 +1798,9 @@ final class PaneView: NSView {
     /// Everything the pane draws; it moves into the pane's glass shape when there is one.
     private let body = NSView()
     /// The focused pane is shown by a tint of the theme's accent filling it, never an outline. It lives inside `body`, under the labels, so it
-    /// draws above the glass shape with the glass's own corner radius. At 0.12 the name and the saved-text line keep their contrast in every built-in theme.
+    /// draws above the glass shape with the glass's own corner radius. At 0.08 the name and the saved-text line keep their contrast in every built-in theme.
     private let focusFill = PassthroughView()
-    private static let focusAlpha: CGFloat = 0.12
+    private static let focusAlpha: CGFloat = 0.08
     private var bodyPins: [NSLayoutConstraint] = []
     var active = false { didSet { paintFocus() } }
 
