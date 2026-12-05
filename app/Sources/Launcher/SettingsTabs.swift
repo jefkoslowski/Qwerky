@@ -34,6 +34,7 @@ extension SettingsController {
                 row("Appear on", control: segmented(places.map(\.rawValue), selected: places.firstIndex(of: p.appearOn) ?? 0) { [unowned self] i in host.change { $0.appearOn = places[i] } }),
                 row("Default mode", "The mode the panel opens in.", control: popup(modes.map(\.title), selected: modes.firstIndex(of: p.defaultMode) ?? 0) { [unowned self] i in host.change { $0.defaultMode = modes[i] } }),
                 row("Reopen with the last command", "Search opens with what you last ran typed and chosen, ready for Return. Typing replaces it.", control: toggle(p.reopenLastCommand) { [unowned self] on in host.change { $0.reopenLastCommand = on } }),
+                row("Show results after a pause", "Search lists results half a second after you stop typing, or at once with ↓ or Tab.", control: toggle(p.resultsAfterPause) { [unowned self] on in host.change { $0.resultsAfterPause = on } }),
             ]),
         ]
     }

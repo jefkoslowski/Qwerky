@@ -67,6 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     var clipboardAccess: ClipboardAccess { history.access }
     var readsIndex = false
+    /// Only the real app and `--pause-proof` hold the list back; the other proofs and snapshots read it at once.
+    var pausesResults = false
+    static let resultsPause: TimeInterval = 0.5
     let args = CommandLine.arguments
     let dataDir: String
     var prefs: Prefs
@@ -140,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.opensOnMainDisplay = prefs.appearOn == .main
         panel.defaultMode = prefs.defaultMode
         panel.reopensLastCommand = prefs.reopenLastCommand
+        pausesResults = !args.contains { $0.hasPrefix("--") } || args.contains("--pause-proof")
+        panel.listPause = pausesResults && prefs.resultsAfterPause ? Self.resultsPause : 0
         panel.leaderDir = dataDir
         panel.history = history
         hotkeys.setAction { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
@@ -718,6 +723,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runModesProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--pause-proof"), args.count > i + 1 {
+            // Search holds its list until a pause after the last key; over a scratch data folder, through the panel window's key dispatch.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The pause proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            runPauseProof(dir: args[i + 1])
         } else if args.contains("--enter-proof") {
             // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
             Task { @MainActor in
@@ -938,6 +947,7 @@ extension AppDelegate: SettingsHost {
         panel.opensOnMainDisplay = next.appearOn == .main
         panel.defaultMode = next.defaultMode
         panel.reopensLastCommand = next.reopenLastCommand
+        panel.listPause = pausesResults && next.resultsAfterPause ? Self.resultsPause : 0
         if old.items != next.items {
             panel.items = next.items
             if old.items.hotkeys != next.items.hotkeys { _ = hotkeys.registerItems(next.items.hotkeys.map(\.hotkey)) }

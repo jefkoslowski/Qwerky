@@ -148,6 +148,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// False for snapshots, which capture a settled panel.
     var animates = true
     private var moves: Bool { animates && !Motion.reduced }
+    /// Seconds after the last key before Search draws its result list; 0 draws it with every key. Only the real app and `--pause-proof` set it,
+    /// so every other proof and snapshot sees the list at once.
+    var listPause: TimeInterval = 0 { didSet { if listPause == 0 { revealList() } } }
+    /// Once the list has appeared it follows every key, until the field is emptied or the panel closes (Quicksilver's behaviour).
+    private var listRevealed = false
+    private var revealToken = 0
     private(set) var theme: Theme
     /// Shown under the panes when the chosen theme was unusable.
     var themeWarning: String? { didSet { refresh() } }
@@ -392,6 +398,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let fading = hiding
         hiding = false
         field.stringValue = ""
+        resetReveal()
         mode = openMode ?? defaultMode
         modeBar.select(mode)
         setPlaceholder(field, mode.placeholder)
@@ -456,6 +463,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         coreHits = hits
         results = hits
         sel = i
+        // The query was not typed just now, so there is nothing to pause for.
+        listRevealed = true
     }
 
     func hide() {
@@ -569,6 +578,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pendingAnswers = 0
         scroll = 0
         pluginHits = []
+        if query.isEmpty { resetReveal() }
         switch mode {
         case .text: updateText(query, generation: gen, waitForPlugins: waitForPlugins); return
         case .emoji: emojiItems = EmojiCatalog.search(query); emojiSel = 0; refresh(); return
@@ -721,6 +731,44 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private var subject: String { field.stringValue }
     private var subjectHint: String { field.placeholderAttributedString?.string ?? "" }
+    /// Search with a query typed and the pause not over: the panes show, the list waits. Folders, aliases and the empty-result rows are never held.
+    private var listHeld: Bool { mode == .search && listPause > 0 && !listRevealed && !field.stringValue.isEmpty && levels.isEmpty && pendingAlias == nil }
+
+    /// Draws the list now (↓, ↑, Tab, or the pause ending) and keeps it drawn for the rest of this query session.
+    private func revealList() {
+        revealToken += 1
+        guard !listRevealed else { return }
+        listRevealed = true
+        refresh(animated: false)
+        if panel.isVisible && listPause > 0 { fadeListIn() }
+    }
+
+    /// Restarts the wait after a key; the list appears `listPause` after the last one.
+    private func scheduleReveal() {
+        revealToken += 1
+        guard listHeld else { return }
+        let mine = revealToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + listPause) { [weak self] in
+            MainActor.assumeIsolated { if let self, self.revealToken == mine { self.revealList() } }
+        }
+    }
+
+    private func resetReveal() { revealToken += 1; listRevealed = false }
+
+    /// The list settles in over 90 ms; Reduce Motion and snapshots draw it at once.
+    private func fadeListIn() {
+        guard moves else { return }
+        for v in [listStack as NSView] + (listGlass.map { [$0] } ?? []) {
+            v.wantsLayer = true
+            guard let layer = v.layer else { continue }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.09
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "reveal")
+        }
+    }
 
     private func refresh(animated: Bool = true) {
         let hasQuery = !field.stringValue.isEmpty
@@ -873,7 +921,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // A long list (a folder's children) shows a window of rows that follows the selection.
             if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
             scroll = max(0, min(scroll, results.count - Self.maxRows))
-            for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows {
+            for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows && !listHeld {
                 if h.isClip {
                     let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
                     // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
@@ -1149,6 +1197,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Switches the panel to another mode with an empty field; each mode keeps nothing of the one before.
     func setMode(_ m: Mode) {
         mode = m
+        resetReveal()
         modeBar.select(m)
         field.stringValue = ""
         setPlaceholder(field, m.placeholder)
@@ -1627,6 +1676,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if levels.isEmpty { lastCommand = (typed, hit.path) }
     }
 
+    /// Stands in for running a command, which would open the app; used by --pause-proof.
+    func debugRemember(_ typed: String, path: String) { lastCommand = (typed, path) }
+
     /// "Opened Safari · “sfi” learned (3 uses)"; the learned part appears only when something was typed.
     func notify(_ text: String, typed: String, path: String) {
         var line = text
@@ -1641,7 +1693,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func controlTextDidChange(_ obj: Notification) {
         guard !hiding else { return }
-        if (obj.object as? NSTextField) === field { menu = nil; actionIdx = 0; update(query: field.stringValue) }
+        if (obj.object as? NSTextField) === field { menu = nil; actionIdx = 0; update(query: field.stringValue); scheduleReveal() }
         else if (obj.object as? NSTextField) === aliasField { refresh(animated: false) }
     }
 
@@ -1659,12 +1711,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let hasQuery = (!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty
             if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
             if menu != nil { return true }
-            if focus == 0 && hasQuery && pendingAlias == nil { setFocus(1) } else if focus == 1 && Self.needsTarget(actionNow.act) { setFocus(2) }
+            if focus == 0 && hasQuery && pendingAlias == nil { revealList(); setFocus(1) } else if focus == 1 && Self.needsTarget(actionNow.act) { setFocus(2) }
         case #selector(NSResponder.insertBacktab(_:)):
             if focus > 0 { setFocus(focus - 1) }
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             let d = sel == #selector(NSResponder.moveDown(_:)) ? 1 : -1
             if mode == .emoji { moveEmoji(0, d); return true }
+            // The first arrow only shows the list; it does not also move the highlight.
+            if listHeld && focus == 0 && menu == nil && !results.isEmpty { revealList(); return true }
             if let m = menu {
                 menuIdx = (menuIdx + d + m.count) % m.count
             } else if focus == 1 {
