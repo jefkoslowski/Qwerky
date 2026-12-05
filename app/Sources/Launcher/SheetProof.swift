@@ -1,7 +1,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-92: holding ⌘ alone shows the shortcut sheet after 350 ms with a 150 ms fade and hides it at once on release; a quick ⌘ with a digit never shows it.
+    /// LAUN-92: holding ⌘ alone shows the shortcut sheet after 350 ms with a 150 ms fade (100 ms under Reduce Motion) and hides it at once on release; a quick ⌘ with a digit never shows it.
     func runSheetProof(dir: String) {
         Task { @MainActor in
             var failed = 0
@@ -49,6 +49,23 @@ extension AppDelegate {
             panel.debugKey("2", code: 19, modifiers: .command)
             check("a mode key pressed during the hold hides the sheet", !panel.debugSheetShown)
             panel.debugFlags([])
+
+            // Under Reduce Motion the fade is 100 ms; the normal one is 150 ms, so the time from first visible to fully drawn tells them apart.
+            Motion.forced = true
+            await fresh()
+            panel.debugFlags(.command)
+            var firstSeen: Date?, full: Date?
+            for _ in 0..<200 {
+                let a = panel.debugSheetAlpha
+                if firstSeen == nil && a > 0 { firstSeen = Date() }
+                if full == nil && a > 0.99 { full = Date(); break }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            let took = (firstSeen != nil && full != nil) ? full!.timeIntervalSince(firstSeen!) : -1
+            check("Reduce Motion: the sheet fades in over 100 ms, not 150", took >= 0 && took <= 0.13, "took \(took) s")
+            panel.debugFlags([])
+            check("Reduce Motion: letting go hides it at once", !panel.debugSheetShown && panel.debugSheetAlpha == 0, "alpha \(panel.debugSheetAlpha)")
+            Motion.forced = false
 
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
