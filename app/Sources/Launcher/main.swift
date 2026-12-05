@@ -864,6 +864,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let safari = core.search("saf").first { core.learn("sfi", path: safari.path) }
             panel.debugState(query: "sfi")
             panel.snapshot(to: "\(dir)/5-learned.png")
+            // An alias is shown in the row's own column.
+            if let safari = core.search("saf").first { core.setAlias("sf", path: safari.path) }
+            panel.debugState(query: "sf")
+            panel.snapshot(to: "\(dir)/9-alias.png")
             // Plugin results, and the copy action on a private pasteboard so the real clipboard is left alone.
             for (name, q) in [("6-calculator", "12*3"), ("7-emoji", ":heart")] {
                 panel.debugState(query: q)
