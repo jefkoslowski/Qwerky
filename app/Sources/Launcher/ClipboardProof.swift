@@ -196,7 +196,7 @@ extension AppDelegate {
             await key("\t", 48)
             check("Tab opens no Action pane in Clipboard mode", panel.debugSummary.hasPrefix("panes=subject action="), panel.debugSummary)
             await type("zzzz"); await pause(0.3)
-            check("a search with no match says so and offers no alias", rows() == ["Nothing found for “zzzz”"], "\(rows())")
+            check("a search with no match says so and offers no alias", rows() == ["No results | Nothing copied matches “zzzz”"], "\(rows())")
             for _ in 0..<4 { await key("\u{7f}", 51) }
 
             let longCopy = String(repeating: "a very long copied sentence ", count: 8)

@@ -30,7 +30,9 @@ extension AppDelegate {
             let drift = (mids.last ?? opened) - opened
             check(abs(drift) <= 1, "the empty panel stays where it opened after 3 cycles (\(animated ? "animations on" : "animations off")): opened midX=\(opened), moved \(drift) pt")
             // A query with no result: the list's surface must read shown after every key, polled every 2 ms for 40 ms.
-            await type("zzzzzzzz"); await pause(0.5); await back(8); await pause(0.5)
+            await type("zzzzzzzz"); await pause(0.5)
+            check(panel.debugListWithBadges == ["No results | Nothing matches “zzzzzzzz”", "Create alias “zzzzzzzz”…"], "a query with no result shows the empty state, then the alias row: \(panel.debugListWithBadges)")
+            await back(8); await pause(0.5)
             var hidden: [String] = []
             for c in "zqx" {
                 panel.debugKey(String(c), code: 0)

@@ -838,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let size = panel.debugContentSize
             print("content size after applying the theme: \(size)")
             if size.height < 100 { print("FAIL: panel content collapsed"); exit(1) }
-            let shots: [(String, String, Int, Int, String)] = [("0-open", "", 0, 0, ""), ("1-typed", "saf", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
+            let shots: [(String, String, Int, Int, String)] = [("0-open", "", 0, 0, ""), ("1-typed", "saf", 0, 0, ""), ("8-empty", "zzzz", 0, 0, ""), ("2-actions", "saf", 1, 0, ""), ("3-alias", "saf", 2, 2, "nav"), ("4-multi", "chr", 0, 0, "")]
             for (name, q, f, a, al) in shots {
                 panel.debugState(query: q, focus: f, action: a, alias: al)
                 panel.snapshot(to: "\(dir)/\(name).png")

@@ -829,6 +829,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 c.setContentCompressionResistancePriority(RowView.titleResistance, for: .horizontal)
                 listStack.addArrangedSubview(c)
             }
+            func emptyState(_ title: String, _ detail: String, symbol: String = "magnifyingglass") {
+                let v = EmptyStateView(theme: theme, symbol: symbol, title: title, detail: detail, width: minW - 40)
+                listStack.addArrangedSubview(v)
+                v.leadingAnchor.constraint(equalTo: listStack.leadingAnchor).isActive = true
+                v.trailingAnchor.constraint(equalTo: listStack.trailingAnchor).isActive = true
+            }
             if mode == .clipboard {
                 let status = history?.access ?? .off
                 let notice: String? = switch status {
@@ -838,7 +844,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 case .ok: nil
                 }
                 if let notice { caption(notice) }
-                else if results.isEmpty { caption(hasQuery ? "Nothing found for “\(field.stringValue)”" : "Nothing copied yet. What you copy appears here.") }
+                else if results.isEmpty {
+                    if hasQuery { emptyState("No results", "Nothing copied matches “\(field.stringValue)”") }
+                    else { caption("Nothing copied yet. What you copy appears here.") }
+                }
             } else if browsing {
                 caption(trail())
             } else if let a = pendingAlias {
@@ -855,7 +864,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 // instead of hiding it for the frame or two before "Nothing found" appears.
                 caption(" ")
             } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
-                caption(browsing ? "Nothing here" : "Nothing found for “\(field.stringValue)”")
+                if browsing { emptyState("Empty folder", "Nothing inside to show", symbol: "folder") }
+                else { emptyState("No results", "Nothing matches “\(field.stringValue)”") }
                 if !browsing && pendingAlias == nil {
                     add(title: "Create alias “\(field.stringValue)”…", selected: true)
                 }
@@ -978,7 +988,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func debugSetCaret(_ n: Int) { fieldEditor?.setSelectedRange(NSRange(location: n, length: 0)) }
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
-    var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
+    var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? EmptyStateView).map { $0.title + " | " + $0.detail } ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
     /// The preview pane's copy (its text, or "[picture WxH]" as drawn) and the line saying where and when it was copied.
     var debugPreview: String {
         guard previewHost?.isHidden == false else { return "" }
@@ -1072,7 +1082,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let t = listStack.arrangedSubviews.compactMap({ ($0 as? RowView)?.titleField }).first else { return false }
         return t.frame.width < t.fittingSize.width - 0.5
     }
-    var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? RowView)?.title } }
+    var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? EmptyStateView)?.title ?? (v as? RowView)?.title } }
 
     /// The panel's alpha as the window has it now.
     var debugAlpha: CGFloat { panel.alphaValue }
@@ -1879,6 +1889,49 @@ final class PaneView: NSView {
 }
 
 @MainActor
+/// A search or folder with nothing to show: a symbol over a title and one line saying what was looked for, centred in the list.
+/// Its height is fixed so the list does not jump between the first keys and the empty answer.
+final class EmptyStateView: NSView {
+    static let height: CGFloat = 96
+    let title: String
+    let detail: String
+    init(theme: Theme, symbol: String, title: String, detail: String, width: CGFloat) {
+        self.title = title
+        self.detail = detail
+        super.init(frame: .zero)
+        let img = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 26, weight: .light)) ?? NSImage())
+        img.contentTintColor = theme.secondary
+        let t = NSTextField(labelWithString: title)
+        t.font = theme.font(1, weight: .semibold)
+        t.textColor = theme.text
+        let d = NSTextField(labelWithString: detail)
+        d.font = theme.font(-2)
+        d.textColor = theme.secondary
+        // A long query is cut in its middle, and gives way before the window widens (same rule as a row title).
+        d.lineBreakMode = .byTruncatingMiddle
+        d.preferredMaxLayoutWidth = width
+        d.setContentCompressionResistancePriority(RowView.titleResistance, for: .horizontal)
+        let s = NSStackView(views: [img, t, d])
+        s.orientation = .vertical
+        s.alignment = .centerX
+        s.spacing = 4
+        s.setCustomSpacing(8, after: img)
+        s.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(s)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: RowView.minWidth),
+            s.centerXAnchor.constraint(equalTo: centerXAnchor),
+            s.centerYAnchor.constraint(equalTo: centerYAnchor),
+            s.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
+            s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 final class RowView: NSView {
     /// Below the window's own size priority (500) and above a badge's (.defaultLow, 250), so a badge is cut before a title.
     static let titleResistance = NSLayoutConstraint.Priority(490)
