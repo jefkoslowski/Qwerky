@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.setScale(prefs.panelSize.scale)
         panel.opensOnMainDisplay = prefs.appearOn == .main
         panel.defaultMode = prefs.defaultMode
+        panel.reopensLastCommand = prefs.reopenLastCommand
         panel.leaderDir = dataDir
         panel.history = history
         hotkeys.setAction { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
@@ -936,6 +937,7 @@ extension AppDelegate: SettingsHost {
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }
         panel.opensOnMainDisplay = next.appearOn == .main
         panel.defaultMode = next.defaultMode
+        panel.reopensLastCommand = next.reopenLastCommand
         if old.items != next.items {
             panel.items = next.items
             if old.items.hotkeys != next.items.hotkeys { _ = hotkeys.registerItems(next.items.hotkeys.map(\.hotkey)) }

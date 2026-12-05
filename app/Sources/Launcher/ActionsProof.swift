@@ -149,6 +149,27 @@ extension AppDelegate {
             await down(); await enter()
             check("Remove drops it from the list and the file", prefs.items.hotkeys.isEmpty && !((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("item_hotkeys"))
 
+            // LAUN-45 lesson 9: the next opening shows the last command run, ready for Enter.
+            await fresh("foto.png")
+            await key("\r", 36, .command); await pause(0.5)
+            panel.hide(); await pause(0.3); panel.toggle(); await pause(0.5)
+            check("reopening shows the last command: its text typed and its row chosen", panel.debugSubject == "foto.png" && panel.debugSelected == "foto.png", "\(panel.debugSubject) \(panel.debugSelected)")
+            check("the Action pane is open on it, ready to run", panel.debugSummary.contains("subject+action"), panel.debugSummary)
+            check("the restored text is selected, so a key replaces it", panel.debugCaretSelection == NSRange(location: 0, length: 8), "\(panel.debugCaretSelection)")
+            shot("7-reopen-last-command")
+            await type("v"); await pause(0.4)
+            check("typing replaces the restored text", panel.debugSubject == "v", panel.debugSubject)
+            panel.reopensLastCommand = false
+            panel.hide(); await pause(0.3); panel.toggle(); await pause(0.5)
+            check("with the setting off the panel opens empty", panel.debugSubject.isEmpty, panel.debugSubject)
+            panel.reopensLastCommand = true
+            var off = Prefs(); off.reopenLastCommand = false
+            check("reopen_last_command is saved in config.toml and read back", { if case .success(let q) = Prefs.parse(off.toml()) { return q.reopenLastCommand == false && off.toml().contains("reopen_last_command = false") }; return false }())
+            try? fm.removeItem(atPath: root + "/foto.png")
+            _ = await waitFor(10) { !core.searchAll("foto.png").contains { $0.path == root + "/foto.png" } }
+            panel.hide(); await pause(0.3); panel.toggle(); await pause(0.5)
+            check("a command whose item is gone leaves the empty opening", panel.debugSubject.isEmpty, panel.debugSubject)
+
             edit()?.terminate()
             for n in ["foto.png", "foto-extra.png"] { try? fm.removeItem(atPath: root + "/" + n) }
             try? fm.removeItem(atPath: root + "/Viagem")

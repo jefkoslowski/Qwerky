@@ -74,6 +74,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The mode the panel is in; each open starts in `defaultMode`.
     private(set) var mode = Mode.search
     var defaultMode = Mode.search
+    /// Whether a Search opening shows the last command run again; kept in memory only, so a restart starts clean.
+    var reopensLastCommand = true
+    private var lastCommand: (typed: String, path: String)?
     private let modeBar = ModeBar()
     /// Leader mode: the keys pressed so far and the tree they walk (read again at each open, so an edit to leader.txt shows at once).
     private var leaderPath: [Character] = []
@@ -412,6 +415,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pluginHits = []
         results = coreHits
         if mode == .clipboard { loadClipboard(query: "") }
+        if mode == .search, reopensLastCommand, let last = lastCommand { restore(last) }
         let wasVisible = panel.isVisible
         refresh(animated: false)
         if let f = screen?.visibleFrame, !wasVisible, let r = beside {
@@ -436,6 +440,22 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else {
             panel.alphaValue = 1
         }
+    }
+
+    /// Shows `last` ready to run: its text typed and selected in the field (the next key replaces it), its row chosen. A row that is gone
+    /// (an app uninstalled, a file deleted) leaves the usual empty opening rather than a different result under the old text.
+    private func restore(_ last: (typed: String, path: String)) {
+        if last.typed.isEmpty {
+            guard let i = results.firstIndex(where: { $0.path == last.path }) else { return }
+            sel = i
+            return
+        }
+        let hits = shape(core.searchAll(last.typed))
+        guard let i = hits.firstIndex(where: { $0.path == last.path }) else { return }
+        field.stringValue = last.typed
+        coreHits = hits
+        results = hits
+        sel = i
     }
 
     func hide() {
@@ -961,6 +981,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugEmoji: (count: Int, selected: String) { (emojiItems.count, emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].name : "") }
     var debugTrail: String { leaderTrail }
     var debugSubject: String { field.stringValue }
+    var debugCaretSelection: NSRange { fieldEditor?.selectedRange ?? NSRange(location: -1, length: 0) }
     var debugContentSize: CGSize { backdrop.content.frame.size }
     var debugRows: [String] { results.map { ($0.isPlugin ? "plugin: " : "core: ") + $0.name + ($0.kind.map { " [\($0)]" } ?? "") } }
     private var fieldEditor: NSTextView? { panel.fieldEditor(false, for: field) as? NSTextView }
@@ -1572,11 +1593,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         switch act {
         case .open:
             core.learn(typed, path: hit.path)
+            remember(typed, hit)
             Self.openItem(hit.path)
             notify("Opened \(hit.name)", typed: typed, path: hit.path)
         case .openWith:
             guard openWithApps.indices.contains(owIdx) else { return }
             core.learn(typed, path: hit.path)
+            remember(typed, hit)
             NSWorkspace.shared.open([url], withApplicationAt: openWithApps[owIdx], configuration: NSWorkspace.OpenConfiguration())
             notify("Opened \(hit.name) with \(Self.appName(openWithApps[owIdx]))", typed: typed, path: hit.path)
         case .browse:
@@ -1585,6 +1608,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         case .show:
             core.learn(typed, path: hit.path)
+            remember(typed, hit)
             NSWorkspace.shared.activateFileViewerSelecting([url])
             notify("Showed \(hit.name) in Finder", typed: typed, path: hit.path)
         case .copyPath:
@@ -1606,6 +1630,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         hide()
+    }
+
+    /// Only a command run from the main list is repeated at the next opening; one run inside a folder would reopen without that folder.
+    private func remember(_ typed: String, _ hit: Hit) {
+        if levels.isEmpty { lastCommand = (typed, hit.path) }
     }
 
     /// "Opened Safari · “sfi” learned (3 uses)"; the learned part appears only when something was typed.
