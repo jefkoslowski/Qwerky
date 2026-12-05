@@ -724,7 +724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.animates = false
             runModesProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--motion-proof"), args.count > i + 1 {
-            // The panel's motion, read from the layers while it runs; over a scratch data folder.
+            // The panel's motion, measured from the layers while it runs over a scratch data folder.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The motion proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             runMotionProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--esc-proof"), args.count > i + 1 {
@@ -832,21 +832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.debugKey("\u{1b}", code: 53); await pause(0.8); log("Esc")
                 exit(0)
             }
-        } else if args.contains("--motion-proof") {
-            // Opens, types, clears and closes with real animations so a screen recording can show them; used by validation.
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1))
-                panel.show()
-                try? await Task.sleep(for: .seconds(1))
-                panel.debugTypeAsync("saf")
-                try? await Task.sleep(for: .seconds(1))
-                panel.debugTypeAsync("")
-                try? await Task.sleep(for: .seconds(1))
-                panel.hide()
-                try? await Task.sleep(for: .seconds(1))
-                exit(0)
-            }
-        } else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
+} else if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             let dir = args[i + 1]
             panel.animates = false
             if let i = args.firstIndex(of: "--theme"), args.count > i + 1 {

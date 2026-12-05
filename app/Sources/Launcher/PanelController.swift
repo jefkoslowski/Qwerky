@@ -1169,6 +1169,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugRingX: CGFloat { ringLine.layer?.presentation()?.frame.minX ?? ringLine.frame.minX }
     var debugListHeight: CGFloat { listHost?.frame.height ?? 0 }
     var debugChip: (text: String, dot: NSColor?)? { panes[0].debugChip }
+    /// What is drawn for the mode now, read from the views' layers: the chip's dot, the ring's outline and the selected row's fill.
+    var debugRendered: (dot: NSColor?, ring: NSColor?, row: NSColor?) {
+        (panes[0].debugChip?.dot, ringLine.layer?.borderColor.flatMap { NSColor(cgColor: $0) }, highlight.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) })
+    }
+    var debugExpectedRowFill: NSColor { Shell.rowFill(mode, theme) }
     var debugModeColor: NSColor { Shell.color(mode, theme) }
     /// The panel face's scale as drawn right now, which a running shrink or grow shows and the model value would not.
     var debugScale: CGFloat { backdrop.layer?.presentation()?.transform.m11 ?? 1 }
