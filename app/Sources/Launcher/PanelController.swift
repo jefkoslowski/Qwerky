@@ -1165,6 +1165,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// The panel's alpha as the window has it now.
     var debugAlpha: CGFloat { panel.alphaValue }
+    /// Where the focus ring is drawn right now (its x in the tray), and the list surface's current height, for the motion proof.
+    var debugRingX: CGFloat { ringLine.layer?.presentation()?.frame.minX ?? ringLine.frame.minX }
+    var debugListHeight: CGFloat { listHost?.frame.height ?? 0 }
+    var debugChip: (text: String, dot: NSColor?)? { panes[0].debugChip }
+    var debugModeColor: NSColor { Shell.color(mode, theme) }
     /// The panel face's scale as drawn right now, which a running shrink or grow shows and the model value would not.
     var debugScale: CGFloat { backdrop.layer?.presentation()?.transform.m11 ?? 1 }
     var debugWindowNumber: Int { panel.windowNumber }

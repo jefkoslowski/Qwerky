@@ -723,6 +723,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runModesProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--motion-proof"), args.count > i + 1 {
+            // The panel's motion, read from the layers while it runs; over a scratch data folder.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The motion proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            runMotionProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--esc-proof"), args.count > i + 1 {
             // Esc steps back one layer at a time; over a scratch data folder, through the panel window's key dispatch.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The Esc proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
