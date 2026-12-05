@@ -890,24 +890,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         f.size.width = max(panesW, minW + (previewEntry == nil ? 0 : Self.previewW + 12)) + m2
         f.origin = NSPoint(x: mid - f.width / 2, y: top + windowMargin - f.height)
         let chosen = selectedRow
-        if animated && moves && panel.isVisible {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.2
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                // Implicit animation lets the centred pane row glide to its new place instead of jumping.
-                ctx.allowsImplicitAnimation = true
-                panel.animator().setFrame(f, display: true)
-                panel.contentView?.layoutSubtreeIfNeeded()
-            } completionHandler: { [weak self] in
-                // The rows only reach their final size and place once the panel has its new frame.
-                MainActor.assumeIsolated { if let row = chosen, row.superview != nil { self?.highlight.frame = row.frame } }
-            }
-            moveHighlight(to: chosen, animated: true)
-        } else {
-            panel.setFrame(f, display: false)
-            panel.contentView?.layoutSubtreeIfNeeded()
-            moveHighlight(to: chosen, animated: false)
-        }
+        // The window takes its new size at once: gliding it for 200 ms drew overlapping panes and cut labels at every keystroke.
+        panel.setFrame(f, display: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        moveHighlight(to: chosen, animated: animated && moves && panel.isVisible)
     }
 
     /// "learned", "alias" or the type and place of a file or folder ("Folder · ~/Downloads"); apps show only the first two.
