@@ -40,7 +40,7 @@ final class Backdrop: NSView {
     static let clearTint: CGFloat = 0.9
     static let clearLift: CGFloat = 0.06
 
-    /// A glass shape for a pane, the list or the notice, tinted with `t`'s background and filled with it (thinly for a dark theme, and for a dark
+    /// A glass shape for the tray, the list or the notice, tinted with `t`'s background and filled with it (thinly for a dark theme, and for a dark
     /// theme's notice with a faint white instead); nil before macOS 26.
     /// `key` is false in a window that never becomes key, such as the notice after Enter. Regular glass there draws its inactive look whatever
     /// its tint: pale grey over a light window (Liquid Dark's white text on it at 1.6:1), with no shadow, and rimmed by a dark line over a dark
@@ -163,6 +163,8 @@ final class Backdrop: NSView {
             v.maskImage = roundedMask(radius)
             let tint = NSView()
             tint.wantsLayer = true
+            tint.layer?.cornerRadius = radius
+            tint.layer?.cornerCurve = .continuous
             tint.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(blurTint).cgColor
             v.addSubview(tint)
             _ = pin(tint, to: v)
@@ -172,6 +174,11 @@ final class Backdrop: NSView {
             host.layer?.backgroundColor = t.background.cgColor
         }
         host.translatesAutoresizingMaskIntoConstraints = false
+        // The corners are cut on the content too: the surface itself does not clip, because it casts a shadow.
+        body.wantsLayer = true
+        body.layer?.cornerRadius = radius
+        body.layer?.cornerCurve = .continuous
+        body.layer?.masksToBounds = true
         host.addSubview(body)
         _ = pin(body, to: host)
         return (host, body)
@@ -257,7 +264,7 @@ final class Backdrop: NSView {
     }
 }
 
-/// A pane's or the list's glass shape, with the fill a light theme draws under its content (see `Backdrop.lightFill`).
+/// A tray's, list's or notice's glass shape, with the fill a light theme draws under its content (see `Backdrop.lightFill`).
 @available(macOS 26, *)
 private final class ShapeGlass: NSGlassEffectView {
     var fill: NSColor?
@@ -283,6 +290,9 @@ final class SurfaceView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        // CoreGraphics rejects a rounded rectangle smaller than its corners, as a list is while it grows from nothing.
+        guard bounds.width > 0, bounds.height > 0 else { layer?.shadowPath = nil; return }
+        let r = min(radius, bounds.width / 2, bounds.height / 2)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
     }
 }

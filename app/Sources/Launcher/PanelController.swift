@@ -259,31 +259,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         refresh(animated: false)
     }
 
-    private var swapToken = 0
-
-    /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. Every theme has the same clear margin, so a swap crossfades in place; the fade-out path below stays for a margin that differs. `done` runs once the theme is applied.
+    /// Restyles the open or hidden panel; rows are rebuilt by `refresh`. Every theme has the same clear margin, so the swap crossfades in place.
+    /// `done` runs once the theme is applied.
     func apply(_ t: Theme, done: @escaping @MainActor () -> Void = {}) {
-        swapToken += 1
-        let token = swapToken
-        guard isVisible && animates && Backdrop.margin(for: t) != backdrop.margin else {
-            // A fade-out left unfinished by an earlier swap would leave the panel clear.
-            if panel.alphaValue < 1 && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.08; panel.animator().alphaValue = 1 } }
-            applyNow(t); done(); return
-        }
-        NSAnimationContext.runAnimationGroup({ c in c.duration = 0.1; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                // Only a newer swap drops this one, so a hide or show that came meanwhile never leaves the old theme. The fade-out still running would end at 0, so the panel fades back in unless it is being hidden.
-                guard let self, token == self.swapToken else { return }
-                self.applyNow(t); done()
-                if self.isVisible && !self.hiding { NSAnimationContext.runAnimationGroup { c in c.duration = 0.1; self.panel.animator().alphaValue = 1 } }
-            }
-        })
+        // A fade-out left unfinished by an earlier swap or a hide would leave the panel clear.
+        if panel.alphaValue < 1 && !hiding && isVisible { NSAnimationContext.runAnimationGroup { c in c.duration = 0.08; panel.animator().alphaValue = 1 } }
+        applyNow(t); done()
     }
 
     private func applyNow(_ t: Theme) {
         theme = t
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        if isVisible && animates && Backdrop.margin(for: t) == backdrop.margin {
+        if isVisible && animates {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.2
@@ -1001,7 +988,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } completionHandler: { [weak self] in MainActor.assumeIsolated { self?.ringGliding = false } }
     }
 
-    /// The second line of a result: its kind, "alias" or "learned" when that is why it ranks, and where it lives
+    /// The second line of a result: its kind, "learned" when that is why it ranks, and where it lives
     /// ("Application · /Applications", "File · ~/Downloads", "Application · “sfi” used 3×"). Inside a folder the place is the trail above, so it is left out.
     private func badge(_ h: Hit, browsing: Bool) -> String? {
         var parts: [String] = [h.kind == "file" ? "File" : h.isFolder ? "Folder" : "Application"]
@@ -1122,7 +1109,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         func walk(_ v: NSView) {
             guard !v.isHidden, v.alphaValue > 0 else { return }
             if let f = v as? NSTextField, !f.stringValue.isEmpty,
-               same(f.textColor, t.secondary) || f.identifier?.rawValue == "row-badge" || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
+               same(f.textColor, t.secondary) || same(f.textColor, t.text.withAlphaComponent(Shell.focusedSecondaryAlpha)) || f.identifier?.rawValue == "row-badge" || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
             if let g = v as? EmojiGrid { let f = g.debugFoot; if !f.text.isEmpty { out.append((f.text, g.convert(f.rect, to: nil))) } }
             v.subviews.forEach(walk)
         }
@@ -1231,7 +1218,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// a Leader group, the typed words, a folder, then any mode but Search; only then it closes the panel.
     private func stepBack() {
         if menu != nil { menu = nil; refresh() }
-        else if pendingAlias != nil { pendingAlias = nil; refresh() }
+        else if pendingAlias != nil { pendingAlias = nil; setPlaceholder(field, mode.placeholder); refresh() }
         else if focus > 0 { setFocus(focus - 1) }
         else if mode == .leader && !leaderPath.isEmpty { leaderPath.removeLast(); refresh() }
         else if !field.stringValue.isEmpty {
