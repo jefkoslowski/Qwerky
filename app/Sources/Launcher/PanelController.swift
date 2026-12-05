@@ -419,7 +419,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if let f = screen?.visibleFrame, !wasVisible {
             setDrawnTopLeft(NSPoint(x: f.midX - drawnFrame.width / 2, y: f.minY + f.height * 0.78))
         }
-        if !wasVisible && animates { panel.alphaValue = 0 }
         if takeKey {
             previewing = false
             panel.makeKeyAndOrderFront(nil)
@@ -431,12 +430,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // A direct alphaValue set would not stop the running fade-out; an animator group replaces it.
             NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.08; panel.animator().alphaValue = 1 }
         } else if !wasVisible && animates {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
-            if !Motion.reduced { backdrop.scaleIn(from: 0.96, duration: 0.18) }
+            // Readable from the first frame: only the face's size moves, so no fade from transparent delays the text.
+            panel.alphaValue = 1
+            if !Motion.reduced { backdrop.scaleIn(from: 0.97, duration: 0.1) }
         } else {
             panel.alphaValue = 1
         }

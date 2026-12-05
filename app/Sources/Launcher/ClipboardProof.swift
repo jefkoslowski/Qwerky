@@ -244,6 +244,13 @@ extension AppDelegate {
             panel.apply(themes.load(themes.choice).theme)
             await fresh()
             panel.animates = true
+            panel.hide()
+            await pause(0.4)
+            panel.show()
+            check("a panel that opens from hidden is fully opaque on its first frame, not fading in", panel.debugAlpha == 1, "alpha \(panel.debugAlpha)")
+            panel.animates = false
+            await fresh()
+            panel.animates = true
             panel.apply(themes.load("retro-phosphor").theme)
             await pause(0.04)
             panel.show()
