@@ -85,7 +85,7 @@ extension AppDelegate {
             let menuClip = item.menu?.items.first { $0.title == "Clipboard History" }
             check("while the history is off Launcher holds no ⇧⌘V: no registration attempt, none held, no shortcut on the menu item", hotkeys.clipboardAttempts == 0 && !clipboardHotkeyOK && menuClip?.keyEquivalent == "", "\(hotkeys.clipboardAttempts) \(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
             settings.show(.keyboard); await pause(0.6)
-            check("Settings › Keyboard says ⇧⌘V is held only while the history is on", settings.debugPageText.contains("only while the clipboard history is on"), settings.debugPageText)
+            check("Settings › Keyboard says ⇧⌘V is held only while the history is on", settings.debugPageText.contains("Only while the clipboard history is on"), settings.debugPageText)
             settings.debugClose()
             check("the history starts switched off and the setting says so", !prefs.clipboardOn && !history.enabled && history.access == .off)
             await copy("while-off")
