@@ -321,15 +321,17 @@ enum Leader {
             let kStr = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
             let target = rawTarget?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let forbidden = CharacterSet(charactersIn: "=|\r\n")
-            guard kStr.count == 1, let ch = kStr.first, !ch.isWhitespace, kStr.rangeOfCharacter(from: forbidden) == nil else {
+            let keyForbidden = CharacterSet(charactersIn: "=|\r\n")
+            let labelForbidden = CharacterSet(charactersIn: "|\r\n")
+            let targetForbidden = CharacterSet(charactersIn: "\r\n")
+            guard kStr.count == 1, let ch = kStr.first, !ch.isWhitespace, kStr.rangeOfCharacter(from: keyForbidden) == nil else {
                 return "Enter a single key (not = or |)."
             }
             guard !label.isEmpty else { return "Enter a label." }
-            guard label.rangeOfCharacter(from: forbidden) == nil else { return "Labels cannot contain =, |, or line breaks." }
+            guard label.rangeOfCharacter(from: labelForbidden) == nil else { return "Labels cannot contain | or line breaks." }
             if let t = target {
                 if t.isEmpty { return "Enter an app, folder or URL to open." }
-                if t.rangeOfCharacter(from: forbidden) != nil { return "Targets cannot contain =, |, or line breaks." }
+                if t.rangeOfCharacter(from: targetForbidden) != nil { return "Targets cannot contain line breaks." }
             }
             let full = parentKeys + [ch]
             for line in lines {
