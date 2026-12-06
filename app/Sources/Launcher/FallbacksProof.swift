@@ -71,10 +71,10 @@ extension AppDelegate {
             // The saved-search file on disk: named after the words, trimmed, old searches kept while recent, stale ones pruned.
             let scratch = URL(fileURLWithPath: dir).appendingPathComponent("saved-searches")
             try? FileManager.default.removeItem(at: scratch)
-            let first = InsideFilesSearch.write(words: "tax\\2024 \"q\"!", folder: scratch)
+            let first = InsideFilesSearch.write(words: "tax\\2024 \"q\" !", folder: scratch)
             check("the saved search is written under a trimmed name", first?.lastPathComponent == "tax2024 q.savedSearch", "\(String(describing: first))")
             let onDisk = first.flatMap { try? Data(contentsOf: $0) }.flatMap { try? PropertyListSerialization.propertyList(from: $0, options: [], format: nil) as? [String: Any] }
-            check("backslashes and quotes are escaped in the file's query", onDisk?["RawQuery"] as? String == "(kMDItemTextContent = \"tax\\\\2024 \\\"q\\\"!*\"cd)", "\(String(describing: onDisk?["RawQuery"]))")
+            check("backslashes and quotes are escaped in the file's query", onDisk?["RawQuery"] as? String == "(kMDItemTextContent = \"tax\\\\2024 \\\"q\\\" !*\"cd)", "\(String(describing: onDisk?["RawQuery"]))")
             if let first { try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: first.path) }
             let older = InsideFilesSearch.write(words: "old", folder: scratch)
             if let older { try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: older.path) }
