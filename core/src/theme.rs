@@ -4,17 +4,17 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-pub const DEFAULT_ID: &str = "liquid-dark";
+pub const DEFAULT_ID: &str = "liquid";
 
 const BUILTIN: [(&str, &str); 4] = [
-    ("liquid-dark", include_str!("../themes/liquid-dark.toml")),
-    ("quicksilver-classic", include_str!("../themes/quicksilver-classic.toml")),
+    ("liquid", include_str!("../themes/liquid-dark.toml")),
     ("daylight", include_str!("../themes/daylight.toml")),
+    ("quicksilver-classic", include_str!("../themes/quicksilver-classic.toml")),
     ("retro-phosphor", include_str!("../themes/retro-phosphor.toml")),
 ];
 
-/// Ids saved before the four prototype themes replaced the three originals.
-const LEGACY: [(&str, &str); 3] = [("dark", "liquid-dark"), ("light", "daylight"), ("retro", "retro-phosphor")];
+/// Ids saved before the prototype themes and Liquid rename replaced earlier names.
+const LEGACY: [(&str, &str); 4] = [("dark", "liquid"), ("liquid-dark", "liquid"), ("light", "daylight"), ("retro", "retro-phosphor")];
 
 /// Colours are "#RRGGBB" or "#RRGGBBAA".
 #[derive(Clone, Debug, Serialize, Deserialize)]

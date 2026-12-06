@@ -161,11 +161,11 @@ extension AppDelegate {
                 Motion.forced = false
             }
 
-            // Settings' Index page: a switch hides a fallback, the arrows reorder them, a pop-up picks the engine; each reaches the panel and config.toml.
+            // Settings' Search page: a switch hides a fallback, the arrows reorder them, a pop-up picks the engine; each reaches the panel and config.toml.
             panel.hide(); await wait(0.3)
-            settings.show(.index); await wait(0.8)
+            settings.show(.search); await wait(0.8)
             settings.captureScreen(to: "\(dir)/settings-fallbacks.png")
-            check("the Index page lists the three fallbacks and the engine", ["Create alias", "Search inside files", "Search the web", "Web search engine"].allSatisfy { settings.debugRow($0) != nil })
+            check("the Search page lists the three fallbacks and the engine", ["Create alias", "Search inside files", "Search the web", "Web search engine"].allSatisfy { settings.debugRow($0) != nil })
             settings.debugUse(row: "Search inside files"); await wait(0.4)
             check("switching Search inside files off hides it in the panel and in config.toml", prefs.fallbacks == [.alias, .web] && panel.fallbacks == [.alias, .web] && (try? String(contentsOfFile: Prefs.path(in: dataDir), encoding: .utf8))?.contains("fallbacks = [\"alias\", \"web\"]") == true, "\(prefs.fallbacks)")
             settings.debugPress(row: "Search the web", label: "Move up Search the web"); await wait(0.4)

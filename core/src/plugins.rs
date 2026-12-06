@@ -4,6 +4,7 @@
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -66,6 +67,7 @@ pub struct PluginHost {
     limit: Duration,
     warnings: Vec<String>,
     user_dir: Option<PathBuf>,
+    disabled: HashSet<String>,
 }
 
 #[derive(Serialize)]
@@ -107,7 +109,7 @@ impl PluginHost {
     }
 
     pub fn with_limit(user_dir: Option<&Path>, limit: Duration) -> Self {
-        let mut host = PluginHost { plugins: Vec::new(), limit, warnings: Vec::new(), user_dir: user_dir.map(Path::to_path_buf) };
+        let mut host = PluginHost { plugins: Vec::new(), limit, warnings: Vec::new(), user_dir: user_dir.map(Path::to_path_buf), disabled: HashSet::new() };
         for (origin, manifest, script) in BUILTIN {
             host.add(origin, manifest, script);
         }
@@ -139,13 +141,20 @@ impl PluginHost {
         }
     }
 
-    /// Loads every plugin again from the same folder; plugins that were turned off start fresh.
+    /// Loads every plugin again from the same folder; plugins that were turned off start fresh, while user-disabled switches stay.
     pub fn reload(&mut self) {
+        let disabled = std::mem::take(&mut self.disabled);
         *self = PluginHost::with_limit(self.user_dir.clone().as_deref(), self.limit);
+        self.disabled = disabled;
+    }
+
+    /// Sets the plugin names switched off by the user in Settings.
+    pub fn set_disabled(&mut self, names: HashSet<String>) {
+        self.disabled = names;
     }
 
     pub fn plugin_names(&self) -> Vec<&str> {
-        self.plugins.iter().filter(|p| !p.off).map(|p| p.name.as_str()).collect()
+        self.plugins.iter().filter(|p| !p.off && !self.disabled.contains(&p.name)).map(|p| p.name.as_str()).collect()
     }
 
     fn add(&mut self, origin: &str, manifest: &str, script: &str) {
@@ -198,7 +207,7 @@ impl PluginHost {
     pub fn search(&mut self, query: &str) -> PluginResults {
         let mut out = PluginResults::default();
         let limit = self.limit;
-        for p in self.plugins.iter_mut().filter(|p| !p.off) {
+        for p in self.plugins.iter_mut().filter(|p| !p.off && !self.disabled.contains(&p.name)) {
             p.deadline.set(Some(Instant::now() + limit));
             let answer = p.query.call::<Value>(query);
             let parsed = answer.and_then(|v| collect(&p.name, p.clipboard, v));

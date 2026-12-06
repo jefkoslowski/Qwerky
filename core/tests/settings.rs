@@ -111,6 +111,30 @@ fn keep_history_drops_nothing_recent_and_everything_with_a_zero_window() {
 }
 
 #[test]
+fn keep_history_drops_pairs_older_than_window_and_keeps_recent_ones() {
+    // Intent: LAUN-91 piece 5 - Keep learned data (30 days, 1 year, Forever) drops older pairs.
+    use launcher_core::store::{today, Learned, Pair};
+    let d = dir("prune-age");
+    let store_path = d.join("learned.bin");
+    let mut l = Learned::default();
+    let now_day = today();
+    l.abbrev.entry("old".into()).or_default().insert("/Applications/Safari.app".into(), Pair { count: 5, day: now_day.saturating_sub(45) });
+    l.abbrev.entry("new".into()).or_default().insert("/System/Applications/Calculator.app".into(), Pair { count: 2, day: now_day.saturating_sub(5) });
+    fs::write(&store_path, l.encode()).unwrap();
+
+    let mut e = Engine::new(Some(store_path));
+    e.set_apps(vec![
+        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into() },
+        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into() },
+    ]);
+    assert_eq!(e.learning_stats(8).abbreviations, 2);
+    e.prune(Some(30));
+    assert_eq!(e.uses("old", "/Applications/Safari.app"), 0);
+    assert_eq!(e.uses("new", "/System/Applications/Calculator.app"), 2);
+    assert_eq!(e.learning_stats(8).abbreviations, 1);
+}
+
+#[test]
 fn plugin_list_names_version_permissions_and_limits() {
     let h = PluginHost::new(None);
     let l = h.list();

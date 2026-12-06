@@ -226,15 +226,17 @@ extension AppDelegate {
             // MARK: menu and About
             check("the menu has Check for Updates… after Settings…", item.menu!.items.map(\.title).contains("Check for Updates…") && item.menu!.items.map(\.title).firstIndex(of: "Check for Updates…") == item.menu!.items.map(\.title).firstIndex(of: "Settings…")! + 1, "\(item.menu!.items.map(\.title))")
             answer = false
-            settings.show(.about); await pause(0.6)
-            print("About page:\n\(settings.debugPageText)")
-            check("About has the update controls", ["Check for updates", "Check automatically", "Automatically download updates", "Channel", "Check now"].allSatisfy { settings.debugPageText.contains($0) }, settings.debugPageText)
-            settings.debugUse(row: "Check automatically"); await pause(0.2)
-            check("switching Check automatically off is saved and says so under downloading", !prefs.checkForUpdates && settings.debugPageText.contains("Turn on Check automatically first."))
+            settings.show(.general); await pause(0.6)
+            check("General has the update controls", ["Check for updates automatically", "Channel"].allSatisfy { settings.debugPageText.contains($0) }, settings.debugPageText)
+            settings.debugUse(row: "Check for updates automatically"); await pause(0.2)
+            check("switching Check for updates automatically off is saved", !prefs.checkForUpdates)
             asked = []
-            settings.debugUse(row: "Check automatically")
+            settings.debugUse(row: "Check for updates automatically")
             for _ in 0..<60 where !updater.state.isReady { await pause(0.25) }
             check("switching it back on looks for an update at once and finds it ready", asked.count == 1 && updater.state.release?.version == "9.9.9", "\(asked) \(updater.state)")
+            settings.show(.about); await pause(0.6)
+            print("About page:\n\(settings.debugPageText)")
+            check("About has Check for Updates and Licenses", ["Check for Updates", "Licenses"].allSatisfy { settings.debugPageText.contains($0) }, settings.debugPageText)
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 settings.window?.appearance = NSAppearance(named: appearance)
                 settings.show(.about); await pause(0.6)

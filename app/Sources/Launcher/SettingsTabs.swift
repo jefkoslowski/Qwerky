@@ -2,39 +2,40 @@ import AppKit
 import Carbon
 import ServiceManagement
 
-// The nine tabs. A control appears only when what it does exists, so none is left without an effect.
+// The nine canvas Settings sections.
 extension SettingsController {
-    // MARK: General
+    // MARK: 1. General
 
     func generalPage() -> [NSView] {
         let p = host.prefs
-        var first: [NSView] = [
-            row("Global hotkey", "Opens the launcher from any app.", control: buttons([keycaps(p.hotkey.modifierSymbols + [p.hotkey.keyName]), button("Record…") { [unowned self] in recordShortcut { self.useShortcut($0) } }])),
-        ]
-        if !host.hotkeyOK {
-            first.append(row("\(p.hotkey.text) is in use by another app", Widgets.spotlightHelp, control: button("Open Keyboard Settings…") {
-                Widgets.openKeyboardSettings()
-            }))
-        }
-        first.append(row("Open at login", "Start the launcher when you sign in to your Mac.", control: toggle(SMAppService.mainApp.status == .enabled) { [unowned self] on in setLogin(on) }))
-        first.append(row("Show icon in the menu bar", control: toggle(p.showMenuIcon) { [unowned self] on in
-            if !on && !host.prefs.showDockIcon { tell("Keep the menu bar or the Dock icon on, or Settings could not be opened."); rebuildPage(); return }
-            host.change { $0.showMenuIcon = on }
-        }))
-        first.append(row("Show icon in the Dock", control: toggle(p.showDockIcon) { [unowned self] on in
-            if !on && !host.prefs.showMenuIcon { tell("Keep the menu bar or the Dock icon on, or Settings could not be opened."); rebuildPage(); return }
-            host.change { $0.showDockIcon = on }
-        }))
+        let showInIdx: Int = p.showMenuIcon && p.showDockIcon ? 2 : p.showDockIcon ? 1 : p.showMenuIcon ? 0 : 3
         let sizes = PanelSize.allCases, places = AppearOn.allCases, modes = Mode.allCases
+        let channels = UpdateChannel.allCases
+        let updatesSub: String? = host.updatesAvailable ? nil : "This build has no update address, so it never uses the network."
         return [
-            group(first),
-            header("Behavior"),
+            header("Startup"),
             group([
-                row("Panel size", control: segmented(sizes.map(\.rawValue), selected: sizes.firstIndex(of: p.panelSize) ?? 1) { [unowned self] i in host.change { $0.panelSize = sizes[i] } }),
-                row("Appear on", control: segmented(places.map(\.rawValue), selected: places.firstIndex(of: p.appearOn) ?? 0) { [unowned self] i in host.change { $0.appearOn = places[i] } }),
-                row("Default mode", "The mode the panel opens in.", control: popup(modes.map(\.title), selected: modes.firstIndex(of: p.defaultMode) ?? 0) { [unowned self] i in host.change { $0.defaultMode = modes[i] } }),
-                row("Reopen with the last command", "Search opens with what you last ran typed and chosen, ready for Return. Typing replaces it.", control: toggle(p.reopenLastCommand) { [unowned self] on in host.change { $0.reopenLastCommand = on } }),
-                row("Show results after a pause", "Search lists results half a second after you stop typing, or at once with ↓ or Tab.", control: toggle(p.resultsAfterPause) { [unowned self] on in host.change { $0.resultsAfterPause = on } }),
+                row("Open at login", "Start Launcher when you sign in.", control: toggle(SMAppService.mainApp.status == .enabled, accessibility: "Open at login") { [unowned self] on in setLogin(on) }),
+                row("Show Launcher in", control: segmented(["Menu bar", "Dock", "Both", "Neither"], selected: showInIdx, accessibility: "Show Launcher in") { [unowned self] i in
+                    host.change {
+                        $0.showMenuIcon = (i == 0 || i == 2)
+                        $0.showDockIcon = (i == 1 || i == 2)
+                    }
+                    if i == 3 { tell("Press ⌘, in the panel or reopen Launcher to open Settings.") } else { tell("") }
+                }),
+            ]),
+            header("Panel"),
+            group([
+                row("Panel size", control: segmented(sizes.map(\.rawValue), selected: sizes.firstIndex(of: p.panelSize) ?? 1, accessibility: "Panel size") { [unowned self] i in host.change { $0.panelSize = sizes[i] } }),
+                row("Appear on", control: segmented(places.map(\.rawValue), selected: places.firstIndex(of: p.appearOn) ?? 0, accessibility: "Appear on") { [unowned self] i in host.change { $0.appearOn = places[i] } }),
+                row("Default mode", control: popup(modes.map(\.title), selected: modes.firstIndex(of: p.defaultMode) ?? 0, accessibility: "Default mode") { [unowned self] i in host.change { $0.defaultMode = modes[i] } }),
+                row("Reopen with the last command", "Search opens with what you last ran, ready for Return.", control: toggle(p.reopenLastCommand, accessibility: "Reopen with the last command") { [unowned self] on in host.change { $0.reopenLastCommand = on } }),
+                row("Show results", control: segmented(["As you type", "After a pause"], selected: p.resultsAfterPause ? 1 : 0, accessibility: "Show results") { [unowned self] i in host.change { $0.resultsAfterPause = (i == 1) } }),
+            ]),
+            header("Updates"),
+            group([
+                row("Check for updates automatically", updatesSub, control: toggle(p.checkForUpdates, accessibility: "Check for updates automatically") { [unowned self] on in host.change { $0.checkForUpdates = on } }),
+                row("Channel", control: segmented(channels.map(\.rawValue), selected: channels.firstIndex(of: p.updateChannel) ?? 0, accessibility: "Update channel") { [unowned self] i in host.change { $0.updateChannel = channels[i] } }),
             ]),
         ]
     }
@@ -48,6 +49,407 @@ extension SettingsController {
             tell("Could not change it: run the app installed in Applications.")
             rebuildPage()
         }
+    }
+
+    // MARK: 2. Appearance
+
+    func appearancePage() -> [NSView] {
+        let p = host.prefs
+        let list = themes.list()
+        themeIDs = list.map(\.id)
+        let current = host.effectiveTheme(nil)
+
+        let preview = previewView ?? AppearancePreviewView()
+        preview.apply(theme: current.theme, ringFollowsMode: p.ringFollowsMode, animate: false)
+        previewView = preview
+
+        let cards: [NSView] = list.map { info in
+            let resolved = host.effectiveTheme(info.id)
+            let kindText: String
+            switch info.id {
+            case "liquid": kindText = "Glass · default"
+            case "daylight": kindText = "Glass · light"
+            case "quicksilver-classic": kindText = "Bezel · solid"
+            case "retro-phosphor": kindText = "CRT · solid"
+            default: kindText = resolved.theme.material == "glass" ? "Glass · custom" : "Solid · custom"
+            }
+            let h = Handler { [unowned self] _ in pickTheme(info.id) }
+            handlers.append(h)
+            return ThemeCardView(theme: resolved.theme, kindText: kindText, selected: info.id == current.id, target: h, action: #selector(Handler.fire(_:)))
+        }
+        var rows: [NSView] = []
+        for i in stride(from: 0, to: cards.count, by: 4) {
+            var slice = Array(cards[i..<min(i + 4, cards.count)])
+            while slice.count < 4 { slice.append(NSView()) }
+            let s = NSStackView(views: slice)
+            s.distribution = .fillEqually
+            s.spacing = 10
+            rows.append(s)
+        }
+        let grid = NSStackView(views: rows)
+        grid.orientation = .vertical
+        grid.alignment = .leading
+        grid.spacing = 10
+        for r in rows { r.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true }
+
+        let appearances = AppearanceChoice.allCases
+        let materials = MaterialChoice.allCases
+        let anims = AnimationsChoice.allCases
+        return [
+            preview,
+            grid,
+            group([
+                row("Appearance", control: segmented(appearances.map(\.rawValue), selected: appearances.firstIndex(of: p.appearance) ?? 0, accessibility: "Appearance") { [unowned self] i in
+                    host.change { $0.appearance = appearances[i] }
+                    refreshAppearancePreview()
+                }),
+                row("Material", "Solid is easier to read on busy wallpapers.", control: segmented(materials.map(\.rawValue), selected: materials.firstIndex(of: p.material) ?? 0, accessibility: "Material") { [unowned self] i in
+                    host.change { $0.material = materials[i] }
+                    refreshAppearancePreview()
+                }),
+                row("Ring follows the mode's color", control: toggle(p.ringFollowsMode, accessibility: "Ring follows the mode's color") { [unowned self] on in
+                    host.change { $0.ringFollowsMode = on }
+                    refreshAppearancePreview()
+                }),
+                row("Animations", "Reduced uses short fades only. Follows Reduce Motion in System Settings.", control: segmented(anims.map(\.rawValue), selected: anims.firstIndex(of: p.animations) ?? 0, accessibility: "Animations") { [unowned self] i in
+                    host.change { $0.animations = anims[i] }
+                }),
+            ]),
+            group([
+                row("Your themes", "Add a theme as a .toml file.", control: buttons([
+                    button("Show in Finder") { [unowned self] in
+                        try? FileManager.default.createDirectory(atPath: themes.themesDir, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(URL(fileURLWithPath: themes.themesDir))
+                    },
+                    button("Reload") { [unowned self] in
+                        let r = host.effectiveTheme(nil)
+                        panel.apply(r.theme)
+                        panel.themeWarning = core.warningLine(theme: r.warning)
+                        rebuildPage()
+                        tell(r.warning ?? "Themes reloaded.")
+                    },
+                ])),
+            ]),
+        ]
+    }
+
+    private func refreshAppearancePreview() {
+        let r = host.effectiveTheme(nil)
+        previewView?.apply(theme: r.theme, ringFollowsMode: host.prefs.ringFollowsMode, animate: true)
+    }
+
+    /// Picks a theme: saves it, applies it to the panel, and animates the Appearance live preview over 250 ms.
+    func pickTheme(_ id: String) {
+        themes.setChoice(id)
+        let r = host.effectiveTheme(id)
+        host.change { _ in }
+        panel.apply(r.theme)
+        panel.themeWarning = core.warningLine(theme: r.warning)
+        if tab == .appearance {
+            previewView?.apply(theme: r.theme, ringFollowsMode: host.prefs.ringFollowsMode, animate: true)
+            rebuildPage()
+            previewView?.apply(theme: r.theme, ringFollowsMode: host.prefs.ringFollowsMode, animate: true)
+        }
+        tell(r.warning ?? "")
+    }
+
+    /// Picks a theme through its card's own action, for proofs.
+    func debugPick(_ id: String) { pickTheme(id) }
+
+    // MARK: 3. Keyboard
+
+    func keyboardPage() -> [NSView] {
+        let p = host.prefs
+        var globalRows: [NSView] = [
+            row("Open Launcher", control: buttons([
+                keycaps(p.hotkey.modifierSymbols + [p.hotkey.keyName]),
+                button("Record", accessibility: "Record Open Launcher shortcut") { [unowned self] in recordShortcut { self.useShortcut($0) } },
+            ])),
+        ]
+        if !host.hotkeyOK {
+            globalRows.append(row("\(p.hotkey.text) is in use by another app", Widgets.spotlightHelp, control: button("Open Keyboard Settings…") {
+                Widgets.openKeyboardSettings()
+            }))
+        }
+        let clipSub: String = p.clipboardOn
+            ? (host.clipboardHotkeyOK ? "Only while the clipboard history is on." : "Another app holds \(p.clipboardHotkey.text), so Launcher cannot use it.")
+            : "Only while the clipboard history is on."
+        globalRows.append(row("Clipboard history", clipSub, control: buttons([
+            keycaps(p.clipboardHotkey.modifierSymbols + [p.clipboardHotkey.keyName]),
+            button("Record", accessibility: "Record Clipboard history shortcut") { [unowned self] in recordShortcut { self.useClipboardShortcut($0) } },
+        ])))
+
+        var out: [NSView] = [
+            header("Global"),
+            group(globalRows),
+            header("Leader keys"),
+            leaderEditorCard(),
+            header("Aliases"),
+            aliasesCard(),
+        ]
+
+        let items = p.items
+        func edit(_ mutate: @escaping (inout ItemPrefs) -> Void) { var n = host.prefs.items; mutate(&n); _ = host.setItems(n); panel.reload(); rebuildPage() }
+        if !items.hotkeys.isEmpty {
+            out.append(header("Item shortcuts"))
+            out.append(group(items.hotkeys.map { h in
+                row(itemName(h.path), tilde(h.path), control: buttons([
+                    keycaps(h.hotkey.modifierSymbols + [h.hotkey.keyName]),
+                    button("Remove", accessibility: "Remove shortcut for \(itemName(h.path))") { edit { $0.hotkeys.removeAll { x in x.path == h.path } } },
+                ]))
+            }))
+        }
+        let marked = items.pinned.map { ($0, "Pinned to the top of results", "Unpin") } + items.hidden.map { ($0, "Hidden from results", "Show again") }
+        if !marked.isEmpty {
+            out.append(header("Pinned and hidden"))
+            out.append(group(marked.map { m in
+                row(itemName(m.0), m.1 + " · " + tilde(m.0), control: button(m.2, accessibility: "\(m.2) \(itemName(m.0))") {
+                    edit { $0.pinned.removeAll { $0 == m.0 }; $0.hidden.removeAll { $0 == m.0 } }
+                })
+            }))
+        }
+        return out
+    }
+
+    private func leaderEditorCard() -> NSView {
+        let doc = Leader.Document.load(dir: host.dataDir)
+        let roots = doc.roots
+        var rows: [NSView] = []
+
+        func kindDescription(_ node: LeaderNode) -> String {
+            if node.isGroup { return "\(node.children.count) \(node.children.count == 1 ? "key" : "keys")" }
+            guard let t = node.target else { return "" }
+            if t.hasPrefix("http://") || t.hasPrefix("https://") { return "Open link" }
+            if t.hasSuffix(".app") { return "Open app" }
+            var isDir: ObjCBool = false
+            let expanded = (t as NSString).expandingTildeInPath
+            if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue { return "Open folder" }
+            return "Open file"
+        }
+
+        func appendNodes(_ nodes: [LeaderNode], parentKeys: [Character], depth: Int) {
+            for (idx, node) in nodes.enumerated() {
+                let path = parentKeys + [node.key]
+                let pathKey = String(path)
+                let isSelected = leaderSelected == path
+                let cap = keycaps([String(node.key)])
+                let titleText = node.isGroup ? "\(node.label)…" : node.label
+                let title = label(titleText, size: 13, weight: node.isGroup ? .semibold : .regular)
+                let spacer = NSView()
+                spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+                let kind = label(kindDescription(node), size: 11.5, color: .secondaryLabelColor)
+
+                let inner = NSStackView(views: [cap, title, spacer, kind])
+                inner.orientation = .horizontal
+                inner.alignment = .centerY
+                inner.spacing = 10
+                inner.edgeInsets = NSEdgeInsets(top: 8, left: CGFloat(14 + depth * 26), bottom: 8, right: 14)
+
+                let rowView = LeaderRowView(
+                    path: path,
+                    parentKeys: parentKeys,
+                    siblingIndex: idx,
+                    isGroup: node.isGroup,
+                    selected: isSelected,
+                    content: inner,
+                    onSelect: { [unowned self] in
+                        self.leaderSelected = path
+                        if node.isGroup {
+                            if self.leaderExpanded.contains(pathKey) { self.leaderExpanded.remove(pathKey) } else { self.leaderExpanded.insert(pathKey) }
+                        }
+                        self.rebuildPage()
+                    },
+                    onRemove: { [unowned self] in
+                        self.removeLeaderEntry(path: path)
+                    },
+                    onReorder: { [unowned self] parent, from, to in
+                        self.reorderLeaderEntry(parentKeys: parent, from: from, to: to)
+                    }
+                )
+                rowView.setAccessibilityElement(true)
+                rowView.setAccessibilityRole(.row)
+                rowView.setAccessibilityLabel("Leader key \(node.key), \(node.label), \(kindDescription(node))")
+                rows.append(rowView)
+
+                if node.isGroup && leaderExpanded.contains(pathKey) {
+                    appendNodes(node.children, parentKeys: path, depth: depth + 1)
+                }
+            }
+        }
+
+        appendNodes(roots, parentKeys: [], depth: 0)
+        if rows.isEmpty {
+            rows.append(row("No Leader keys yet", "Add a key below to start your Leader tree."))
+        }
+
+        if leaderAdding {
+            rows.append(leaderAddForm(roots: roots))
+        }
+
+        // Footer row: "+ Add key" on the left, "Drag to reorder · ⌫ removes" on the right.
+        let addBtn = button("+ Add key", accessibility: "Add Leader key") { [unowned self] in
+            self.leaderAdding.toggle()
+            self.leaderInlineError = nil
+            self.rebuildPage()
+        }
+        addBtn.isBordered = false
+        addBtn.contentTintColor = .controlAccentColor
+        addBtn.font = .systemFont(ofSize: 12.5, weight: .medium)
+        let hint = label("Drag to reorder · ⌫ removes", size: 11, color: .secondaryLabelColor)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let footer = NSStackView(views: [addBtn, spacer, hint])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        rows.append(footer)
+
+        return group(rows)
+    }
+
+    private func leaderAddForm(roots: [LeaderNode]) -> NSView {
+        let keyField = NSTextField(string: leaderDraftKey)
+        keyField.placeholderString = "Key"
+        keyField.setAccessibilityLabel("Leader key character")
+        keyField.widthAnchor.constraint(equalToConstant: 44).isActive = true
+
+        var groupChoices: [(title: String, keys: [Character])] = [("Top level", [])]
+        func collectGroups(_ nodes: [LeaderNode], prefix: [Character]) {
+            for n in nodes where n.isGroup {
+                let p = prefix + [n.key]
+                groupChoices.append(("\(String(p)) · \(n.label)", p))
+                collectGroups(n.children, prefix: p)
+            }
+        }
+        collectGroups(roots, prefix: [])
+        let parentIdx = groupChoices.firstIndex { String($0.keys) == leaderDraftParent } ?? 0
+        let parentPop = popup(groupChoices.map(\.title), selected: parentIdx, accessibility: "Leader group") { [unowned self] i in
+            self.leaderDraftParent = String(groupChoices[i].keys)
+        }
+
+        let labelField = NSTextField(string: leaderDraftLabel)
+        labelField.placeholderString = "Label (e.g. Safari)"
+        labelField.setAccessibilityLabel("Leader key label")
+
+        let targetField = NSTextField(string: leaderDraftTarget)
+        targetField.placeholderString = "App, folder or URL (leave blank for a group)"
+        targetField.setAccessibilityLabel("Leader key target")
+
+        let saveBtn = button("Add", accessibility: "Save Leader key") { [unowned self] in
+            let parent = Array(self.leaderDraftParent)
+            let targetText = targetField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.leaderDraftKey = keyField.stringValue
+            self.leaderDraftLabel = labelField.stringValue
+            self.leaderDraftTarget = targetField.stringValue
+            _ = self.addLeaderEntry(parentKeys: parent, key: keyField.stringValue, label: labelField.stringValue, target: targetText.isEmpty ? nil : targetText)
+        }
+        let cancelBtn = button("Cancel", accessibility: "Cancel adding Leader key") { [unowned self] in
+            self.leaderAdding = false
+            self.leaderInlineError = nil
+            self.rebuildPage()
+        }
+
+        let topRow = NSStackView(views: [keyField, parentPop, labelField])
+        topRow.orientation = .horizontal
+        topRow.spacing = 8
+        let botRow = NSStackView(views: [targetField, saveBtn, cancelBtn])
+        botRow.orientation = .horizontal
+        botRow.spacing = 8
+
+        var formRows: [NSView] = [topRow, botRow]
+        if let err = leaderInlineError {
+            formRows.append(label(err, size: 11.5, weight: .medium, color: .systemRed, wrap: true))
+        }
+        let form = NSStackView(views: formRows)
+        form.orientation = .vertical
+        form.alignment = .leading
+        form.spacing = 8
+        form.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        for v in formRows { v.widthAnchor.constraint(equalTo: form.widthAnchor, constant: -28).isActive = true }
+        return form
+    }
+
+    @discardableResult
+    func addLeaderEntry(parentKeys: [Character], key: String, label: String, target: String?) -> String? {
+        var doc = Leader.Document.load(dir: host.dataDir)
+        if let err = doc.add(parentKeys: parentKeys, key: key, label: label, target: target) {
+            leaderInlineError = err
+            leaderAdding = true
+            rebuildPage()
+            return err
+        }
+        doc.save(dir: host.dataDir)
+        if !parentKeys.isEmpty { leaderExpanded.insert(String(parentKeys)) }
+        leaderAdding = false
+        leaderDraftKey = ""
+        leaderDraftLabel = ""
+        leaderDraftTarget = ""
+        leaderInlineError = nil
+        panel.reload()
+        rebuildPage()
+        tell("Saved to leader.txt.")
+        return nil
+    }
+
+    func removeLeaderEntry(path: [Character]) {
+        var doc = Leader.Document.load(dir: host.dataDir)
+        doc.remove(path: path)
+        doc.save(dir: host.dataDir)
+        if leaderSelected == path { leaderSelected = nil }
+        panel.reload()
+        rebuildPage()
+    }
+
+    func reorderLeaderEntry(parentKeys: [Character], from: Int, to: Int) {
+        var doc = Leader.Document.load(dir: host.dataDir)
+        doc.move(parentKeys: parentKeys, from: from, to: to)
+        doc.save(dir: host.dataDir)
+        panel.reload()
+        rebuildPage()
+    }
+
+    private func aliasesCard() -> NSView {
+        let list = core.aliases
+        var rows: [NSView] = list.map { a in
+            let cap = keycaps([a.alias])
+            let name = label(itemName(a.path), weight: .medium)
+            let path = label(tilde(a.path), size: 11, color: .secondaryLabelColor)
+            let texts = NSStackView(views: [name, path])
+            texts.orientation = .vertical
+            texts.alignment = .leading
+            texts.spacing = 1
+            let left = NSStackView(views: [cap, texts])
+            left.orientation = .horizontal
+            left.alignment = .centerY
+            left.spacing = 10
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            let rem = button("Remove", accessibility: "Remove alias \(a.alias)") { [unowned self] in
+                core.removeAlias(a.alias); panel.reload(); rebuildPage()
+            }
+            let r = NSStackView(views: [left, spacer, rem])
+            r.orientation = .horizontal
+            r.alignment = .centerY
+            r.spacing = 12
+            r.edgeInsets = NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14)
+            return r
+        }
+        if rows.isEmpty {
+            rows.append(row("No aliases yet", "Add one here, or type something that finds nothing and choose what it should open."))
+        }
+        let addBtn = button("+ Add alias…", accessibility: "Add alias") { [unowned self] in addAlias() }
+        addBtn.isBordered = false
+        addBtn.contentTintColor = .controlAccentColor
+        addBtn.font = .systemFont(ofSize: 12.5, weight: .medium)
+        let addKeyBtn = button("Add item hotkey…", accessibility: "Add item hotkey") { [unowned self] in addItemHotkey() }
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let footer = NSStackView(views: [addBtn, spacer, addKeyBtn])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        rows.append(footer)
+        return group(rows)
     }
 
     /// Alert 1: Record shortcut. The window listens for the next key combination with ⌘, ⌃ or ⌥ in it.
@@ -74,7 +476,6 @@ extension SettingsController {
         present(alert) { _ in
             if let m = monitor { NSEvent.removeMonitor(m) }
             guard let k = captured else { return }
-            // The next sheet can only start once this one has closed.
             DispatchQueue.main.async { MainActor.assumeIsolated { done(k) } }
         }
     }
@@ -95,45 +496,12 @@ extension SettingsController {
         }
     }
 
-    // MARK: Shortcuts & aliases
-
-    func shortcutsPage() -> [NSView] {
-        let list = core.aliases
-        var rows: [NSView] = []
-        for a in list {
-            rows.append(row(itemName(a.path), tilde(a.path), control: buttons([keycaps([a.alias]), button("Remove") { [unowned self] in
-                core.removeAlias(a.alias); panel.reload(); rebuildPage()
-            }])))
-        }
-        if rows.isEmpty { rows.append(row("No aliases yet", "Add one here, or type something that finds nothing and choose what it should open.")) }
-        var out: [NSView] = [group(rows)]
-        out.append(header("Modes"))
-        out.append(group(Mode.allCases.map { m in row(m.title + " mode", control: keycaps(["⌘", m.digit])) }
-            + [row("Clipboard history, from anywhere", host.prefs.clipboardOn ? (host.clipboardHotkeyOK ? nil : "Another app holds ⇧⌘V, so Launcher cannot use it.") : "Launcher holds ⇧⌘V only while the clipboard history is on (Privacy).", control: keycaps(["⇧", "⌘", "V"]))]
-            + [row("Leader keys", "One key, then another. They are set in leader.txt in the data folder.", control: button("Open leader.txt") { [unowned self] in openLeaderFile() })]))
-        let items = host.prefs.items
-        func edit(_ mutate: @escaping (inout ItemPrefs) -> Void) { var n = host.prefs.items; mutate(&n); _ = host.setItems(n); panel.reload(); rebuildPage() }
-        if !items.hotkeys.isEmpty {
-            out.append(group(items.hotkeys.map { h in
-                row(itemName(h.path), tilde(h.path), control: buttons([keycaps(h.hotkey.modifierSymbols + [h.hotkey.keyName]), button("Remove") { edit { $0.hotkeys.removeAll { x in x.path == h.path } } }]))
-            }))
-        }
-        let marked = items.pinned.map { ($0, "Pinned to the top of results", "Unpin") } + items.hidden.map { ($0, "Hidden from results", "Show again") }
-        if !marked.isEmpty {
-            out.append(group(marked.map { m in
-                row(itemName(m.0), m.1 + " · " + tilde(m.0), control: button(m.2) { edit { $0.pinned.removeAll { $0 == m.0 }; $0.hidden.removeAll { $0 == m.0 } } })
-            }))
-        }
-        out.append(buttons([button("Add alias…") { [unowned self] in addAlias() }, button("Add hotkey…") { [unowned self] in addItemHotkey() }]))
-        return out
+    func useClipboardShortcut(_ k: Hotkey) {
+        if k == host.prefs.hotkey { tell("\(k.text) already opens Launcher."); return }
+        if host.setClipboardHotkey(k) { tell("Clipboard shortcut set to \(k.text)."); rebuildPage() }
+        else { tell("\(k.text) is taken by another app.") }
     }
 
-    func openLeaderFile() {
-        _ = Leader.load(dir: host.dataDir)
-        NSWorkspace.shared.open(URL(fileURLWithPath: host.dataDir + "/" + Leader.fileName))
-    }
-
-    /// Chooses an app, file or folder, then records the shortcut that opens it from anywhere.
     func addItemHotkey() {
         guard let w = window else { return }
         let open = NSOpenPanel()
@@ -174,6 +542,7 @@ extension SettingsController {
     private func askAlias(for path: String) {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.placeholderString = "alias"
+        field.setAccessibilityLabel("Alias text")
         let alert = NSAlert()
         alert.messageText = "Alias for “\(itemName(path))”"
         alert.informativeText = "Typing the alias will find it first."
@@ -191,42 +560,149 @@ extension SettingsController {
         }
     }
 
-    // MARK: Learning
+    // MARK: 4. Search (Folders + Learning + When nothing matches)
 
-    func learningPage() -> [NSView] {
+    func searchPage() -> [NSView] {
         let p = host.prefs
-        let l = core.learning()
-        let keeps = Prefs.keepChoices
-        var top: [NSView] = l.top.map { r in
-            row(r.abbreviation, "\(itemName(r.path)) · chosen \(r.times) \(r.times == 1 ? "time" : "times")", control: button("Forget") { [unowned self] in
-                core.forgetAbbreviation(r.abbreviation); panel.reload(); rebuildPage()
+        let idxStatus = Dictionary(core.indexStatus.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let roots = core.indexRoots
+        var anyDenied = false
+        var folderRows: [NSView] = roots.map { r in
+            let detail: String
+            switch idxStatus[r]?.access {
+            case "denied":
+                anyDenied = true
+                detail = "No access. Allow it in System Settings › Privacy & Security › Files & Folders."
+            case "missing": detail = "This folder is not there."
+            case .some: detail = spacedCount(idxStatus[r]!.files, "item", "items")
+            case .none: detail = "Reading…"
+            }
+            let displayName = (r as NSString).lastPathComponent.isEmpty ? tilde(r) : (r as NSString).lastPathComponent
+            return row(displayName, detail, control: button("Remove", accessibility: "Remove folder \(displayName)") { [unowned self] in
+                host.change { $0.indexFolders = (($0.indexFolders ?? roots).filter { $0 != r }) }
+                rebuildPage()
             })
         }
-        if top.isEmpty { top = [row("Nothing learned yet", "Abbreviations you type and the item you then open appear here.")] }
+        if folderRows.isEmpty { folderRows = [row("No folders", "Add a folder to search its files and folders by name.")] }
+
+        let total = idxStatus.values.reduce(0) { $0 + $1.files }
+        var leftBtns: [NSView] = [
+            button("Add Folder…") { [unowned self] in addFolder() },
+            button("Rebuild Index") { [unowned self] in host.rebuildIndex(); rebuildPage(); tell("Reading the folders again…") },
+        ]
+        if anyDenied {
+            leftBtns.append(button("Open System Settings…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!) })
+        }
+        let rightSummary: NSView
+        if host.isRebuildingIndex {
+            let spin = NSProgressIndicator()
+            spin.style = .spinning
+            spin.controlSize = .small
+            spin.startAnimation(nil)
+            rightSummary = buttons([spin, label("Rebuilding…", size: 11.5, color: .secondaryLabelColor)])
+        } else {
+            rightSummary = label("\(spacedCount(total, "item", "items")) · names only", size: 11.5, color: .secondaryLabelColor)
+        }
+        let fSpacer = NSView()
+        fSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let folderFooter = NSStackView(views: [buttons(leftBtns), fSpacer, rightSummary])
+        folderFooter.orientation = .horizontal
+        folderFooter.alignment = .centerY
+        folderFooter.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        folderRows.append(folderFooter)
+
+        // Learning section
+        let l = core.learning()
+        let keeps = Prefs.keepChoices
+        let keepIdx = keeps.firstIndex { $0.days == p.keepDays } ?? (keeps.count - 1)
+        var learningRows: [NSView] = [
+            row("Learn from what I open", "Abbreviations you type rank first next time.", control: toggle(p.learn, accessibility: "Learn from what I open") { [unowned self] on in host.change { $0.learn = on } }),
+            row("Keep learned data", control: segmented(keeps.map(\.label), selected: keepIdx, accessibility: "Keep learned data") { [unowned self] i in host.change { $0.keepDays = keeps[i].days }; rebuildPage() }),
+        ]
+        for r in l.top {
+            learningRows.append(row("\(r.abbreviation) → \(itemName(r.path))", "chosen \(r.times) \(r.times == 1 ? "time" : "times")", control: button("Forget", accessibility: "Forget \(r.abbreviation)") { [unowned self] in
+                core.forgetAbbreviation(r.abbreviation); panel.reload(); rebuildPage()
+            }))
+        }
+        if l.top.isEmpty {
+            learningRows.append(row("Nothing learned yet", "Abbreviations you type and the item you then open appear here."))
+        }
+        learningRows.append(row("Forget all learned data", "Erases abbreviations and counts. Aliases and settings stay.", control: button("Forget All…", danger: true, accessibility: "Forget all learned data") { [unowned self] in confirmForget() }))
+
         return [
+            header("Folders"),
+            group(folderRows),
             group([
-                row("Learn from use", "Remember what you type and open, so it ranks first next time.", control: toggle(p.learn) { [unowned self] on in host.change { $0.learn = on } }),
-                row("Keep history for", "Older abbreviations and counts are dropped.", control: popup(keeps.map(\.label), selected: keeps.firstIndex { $0.days == p.keepDays } ?? 3) { [unowned self] i in host.change { $0.keepDays = keeps[i].days } }),
+                row("Ignore hidden files and folders", control: toggle(p.ignoreHidden, accessibility: "Ignore hidden files and folders") { [unowned self] on in host.change { $0.ignoreHidden = on } }),
             ]),
-            header("What it knows"),
-            group([
-                row("Abbreviations remembered", control: label(l.abbreviations.formatted(), color: .secondaryLabelColor)),
-                row("Items opened", control: label(l.launches.formatted(), color: .secondaryLabelColor)),
-            ]),
-            header("Most used abbreviations"),
-            group(top),
-            group([row("Forget everything…", "Erases abbreviations and counts. Aliases and settings stay.", control: button("Forget everything…", danger: true) { [unowned self] in confirmForget() })]),
+            header("Learning"),
+            group(learningRows),
+            header("When nothing matches"),
+            group(fallbackRows(p)),
         ]
     }
 
-    /// Alert 3: Forget everything, with the real counts and the file it erases from.
+    /// One row per fallback the list can offer: shown ones first in their order, with a switch and arrows to move them, then hidden ones;
+    /// and the engine "Search the web" uses.
+    func fallbackRows(_ p: Prefs) -> [NSView] {
+        let hidden = Fallback.allCases.filter { !p.fallbacks.contains($0) }
+        var rows: [NSView] = (p.fallbacks + hidden).map { f in
+            let shown = p.fallbacks.firstIndex(of: f)
+            @MainActor func move(_ symbol: String, _ label: String, by d: Int) -> NSButton {
+                let b = button("", accessibility: "\(label) \(f.label)") { [unowned self] in
+                    host.change { n in
+                        guard let i = n.fallbacks.firstIndex(of: f), n.fallbacks.indices.contains(i + d) else { return }
+                        n.fallbacks.swapAt(i, i + d)
+                    }
+                    rebuildPage()
+                }
+                b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+                b.imagePosition = .imageOnly
+                b.bezelStyle = .texturedRounded
+                b.isEnabled = shown.map { $0 + d >= 0 && $0 + d < p.fallbacks.count } ?? false
+                return b
+            }
+            let sw = toggle(shown != nil, accessibility: "Show \(f.label) when nothing matches") { [unowned self] on in
+                host.change { n in
+                    if on { n.fallbacks.append(f) } else { n.fallbacks.removeAll { $0 == f } }
+                }
+                rebuildPage()
+            }
+            return row(f.label, nil, control: buttons([move("chevron.up", "Move up", by: -1), move("chevron.down", "Move down", by: 1), sw]))
+        }
+        let engines = WebEngine.allCases
+        let pick = popup(engines.map(\.label), selected: engines.firstIndex(of: p.webEngine) ?? 0, accessibility: "Web search engine") { [unowned self] i in host.change { $0.webEngine = engines[i] } }
+        rows.append(row("Web search engine", "Search the web opens your default browser on this site.", control: pick))
+        return rows
+    }
+
+    private func addFolder() {
+        guard let w = window else { return }
+        let open = NSOpenPanel()
+        open.canChooseFiles = false
+        open.canChooseDirectories = true
+        open.allowsMultipleSelection = true
+        open.message = "Choose folders whose file and folder names Launcher should search"
+        open.beginSheetModal(for: w) { [unowned self] r in
+            guard r == .OK else { return }
+            let chosen = open.urls.map(\.path)
+            host.change { p in
+                var list = p.indexFolders ?? core.indexRoots
+                for c in chosen where !list.contains(c) { list.append(c) }
+                p.indexFolders = list
+            }
+            rebuildPage()
+        }
+    }
+
+    /// Alert 3: Forget All, with the real counts and the file it erases from.
     func confirmForget() {
         let l = core.learning()
         let alert = NSAlert()
-        alert.messageText = "Forget everything?"
+        alert.messageText = "Forget all learned data?"
         alert.informativeText = "This deletes all learned abbreviations and usage counts (\(count(l.abbreviations, "abbreviation", "abbreviations")), \(count(l.launches, "launch", "launches"))) kept in \(tilde(host.dataDir + "/learned.bin")). Aliases and settings stay."
         alert.alertStyle = .warning
-        let go = alert.addButton(withTitle: "Forget everything"); go.hasDestructiveAction = true
+        let go = alert.addButton(withTitle: "Forget All"); go.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         present(alert) { [unowned self] r in
             guard r == .alertFirstButtonReturn else { return }
@@ -234,113 +710,125 @@ extension SettingsController {
         }
     }
 
-    // MARK: Themes
+    // MARK: 5. Clipboard
 
-    func themesPage() -> [NSView] {
-        let list = themes.list()
-        themeIDs = list.map(\.id)
-        let current = themes.load(themes.choice)
-        let cards = list.map { themeCard($0, selected: $0.id == current.id) }
-        var lines: [NSView] = []
-        for i in stride(from: 0, to: cards.count, by: 3) {
-            let s = NSStackView(views: Array(cards[i..<min(i + 3, cards.count)]))
-            s.spacing = 10
-            lines.append(s)
-        }
-        let grid = NSStackView(views: lines)
-        grid.orientation = .vertical
-        grid.alignment = .leading
-        grid.spacing = 10
-        let material = current.theme.material == "glass" ? "Liquid Glass" : "solid colours"
+    func clipboardPage() -> [NSView] {
+        let p = host.prefs
         return [
-            grid,
             group([
-                row("Current theme", "\(current.theme.name), drawn with \(material). Picking a theme shows it on the panel beside this window."),
-                row("Open themes folder", tilde(themes.themesDir) + ". Add a theme as a .toml file.", control: button("Open themes folder") { [unowned self] in
-                    try? FileManager.default.createDirectory(atPath: themes.themesDir, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(URL(fileURLWithPath: themes.themesDir))
-                }),
-                row("Reload themes", "Picks up files added to or changed in the folder.", control: button("Reload themes") { [unowned self] in
-                    let r = themes.load(themes.choice)
-                    panel.apply(r.theme)
-                    panel.themeWarning = core.warningLine(theme: r.warning)
+                row("Keep a clipboard history", control: toggle(p.clipboardOn, accessibility: "Keep a clipboard history") { [unowned self] on in
+                    host.change { $0.clipboardOn = on }
                     rebuildPage()
-                    tell(r.warning ?? "Themes reloaded.")
-                })
+                }),
+                row("Keep copies for", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: p.clipboardDays) ?? 1, accessibility: "Keep copies for") { [unowned self] i in
+                    host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] }
+                }),
+                row("Ignore password managers", "1Password, Bitwarden, Keychain Access and Passwords.", control: toggle(p.ignorePasswordManagers, accessibility: "Ignore password managers") { [unowned self] on in
+                    host.change { $0.ignorePasswordManagers = on }
+                }),
+                row("Clear the history", control: button("Clear…", danger: true, accessibility: "Clear clipboard history") { [unowned self] in confirmClearClipboard() }),
             ]),
         ]
     }
 
-    private func themeCard(_ info: ThemeInfo, selected: Bool) -> NSView {
-        let t = themes.load(info.id).theme
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 10
-        card.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(1).cgColor
-        card.layer?.borderWidth = selected ? 2.5 : 1
-        card.layer?.borderColor = (selected ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
-        let name = label(t.name, size: 12, weight: .semibold, color: t.text)
-        let kind = label(t.material == "glass" ? "Liquid Glass" : "Solid", size: 11, color: t.secondary)
-        let pane = NSView()
-        pane.wantsLayer = true
-        pane.layer?.cornerRadius = 5
-        pane.layer?.backgroundColor = Theme.color(t.colors.pane).cgColor
-        let accent = NSView()
-        accent.wantsLayer = true
-        accent.layer?.cornerRadius = 4
-        accent.layer?.backgroundColor = t.accent.cgColor
-        for v in [pane, accent, name, kind] { v.translatesAutoresizingMaskIntoConstraints = false; card.addSubview(v) }
-        NSLayoutConstraint.activate([
-            card.widthAnchor.constraint(equalToConstant: 168), card.heightAnchor.constraint(equalToConstant: 92),
-            pane.topAnchor.constraint(equalTo: card.topAnchor, constant: 10), pane.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            pane.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10), pane.heightAnchor.constraint(equalToConstant: 30),
-            accent.centerYAnchor.constraint(equalTo: pane.centerYAnchor), accent.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 8),
-            accent.widthAnchor.constraint(equalToConstant: 40), accent.heightAnchor.constraint(equalToConstant: 8),
-            name.topAnchor.constraint(equalTo: pane.bottomAnchor, constant: 8), name.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            name.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -10),
-            kind.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 1), kind.leadingAnchor.constraint(equalTo: name.leadingAnchor),
-        ])
-        let h = Handler { [unowned self] _ in pickTheme(info.id) }
-        handlers.append(h)
-        let click = NSClickGestureRecognizer(target: h, action: #selector(Handler.fire(_:)))
-        card.addGestureRecognizer(click)
-        return card
+    private func confirmClearClipboard() {
+        let alert = NSAlert()
+        alert.messageText = "Clear clipboard history?"
+        alert.informativeText = "This erases every saved copy and image from Launcher's clipboard history. Your current system clipboard stays."
+        alert.alertStyle = .warning
+        let go = alert.addButton(withTitle: "Clear History"); go.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [unowned self] r in
+            guard r == .alertFirstButtonReturn else { return }
+            host.clearClipboardHistory()
+            panel.reload()
+            rebuildPage()
+            tell("Clipboard history cleared.")
+        }
     }
 
-    /// Picks a theme: it is saved, and the panel opens beside this window to show it.
-    func pickTheme(_ id: String) {
-        let r = themes.load(id)
-        themes.setChoice(id)
-        host.change { _ in }
-        panel.preview(r.theme, beside: window?.frame)
-        panel.themeWarning = core.warningLine(theme: r.warning)
-        if tab == .themes { rebuildPage() }
-        tell(r.warning ?? "")
-    }
-
-    /// Picks a theme through its card's own action, for --settings-live.
-    func debugPick(_ id: String) { pickTheme(id) }
-
-    // MARK: Plugins
+    // MARK: 6. Plugins
 
     func pluginsPage() -> [NSView] {
         let l = plugins.list
-        let rows: [NSView] = l.plugins.map { p in
-            var perms = p.permissions.isEmpty ? "No permissions" : "Can: " + p.permissions.map { $0 == "clipboard" ? "copy to the clipboard" : $0 }.joined(separator: ", ")
-            if p.off { perms += " · turned off for this session" }
-            return row("\(p.name)  \(p.version)", "\(p.origin == "built-in" ? "Built in" : "From the plugins folder: \(p.origin)") · \(perms)")
+        let disabled = Set(host.prefs.disabledPlugins)
+        let pluginRows: [NSView] = l.plugins.map { p in
+            let (sym, badgeColor, desc): (String, NSColor, String) = {
+                switch p.name {
+                case "Calculator": return ("plus.forwardslash.minus", .systemOrange, "Built in · results in Text mode")
+                case "Emoji": return ("face.smiling", .systemPink, "Built in · Emoji mode")
+                case "Unit converter": return ("number", .systemTeal, "Built in · units and currencies")
+                default:
+                    let perms = p.permissions.isEmpty ? "No permissions" : "Can: " + p.permissions.map { $0 == "clipboard" ? "copy to clipboard" : $0 }.joined(separator: ", ")
+                    return ("puzzlepiece.extension", .systemPurple, "v\(p.version) · \(perms)")
+                }
+            }()
+            let subtitle = p.off ? desc + " · turned off for this session" : desc
+            let badge = NSView()
+            badge.wantsLayer = true
+            badge.layer?.cornerRadius = 7
+            badge.layer?.cornerCurve = .continuous
+            badge.layer?.backgroundColor = badgeColor.cgColor
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            let img = NSImageView(image: NSImage(systemSymbolName: sym, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) ?? NSImage())
+            img.contentTintColor = .white
+            img.setAccessibilityElement(false)
+            img.translatesAutoresizingMaskIntoConstraints = false
+            badge.addSubview(img)
+            NSLayoutConstraint.activate([
+                badge.widthAnchor.constraint(equalToConstant: 28), badge.heightAnchor.constraint(equalToConstant: 28),
+                img.centerXAnchor.constraint(equalTo: badge.centerXAnchor), img.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+            ])
+
+            let texts = NSStackView(views: [label(p.name, weight: .medium), label(subtitle, size: 11, color: .secondaryLabelColor, wrap: true)])
+            texts.orientation = .vertical
+            texts.alignment = .leading
+            texts.spacing = 2
+            let left = NSStackView(views: [badge, texts])
+            left.orientation = .horizontal
+            left.alignment = .centerY
+            left.spacing = 12
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            let sw = toggle(!disabled.contains(p.name), accessibility: "Enable \(p.name) plugin") { [unowned self] on in
+                host.change { prefs in
+                    var set = Set(prefs.disabledPlugins)
+                    if on { set.remove(p.name) } else { set.insert(p.name) }
+                    prefs.disabledPlugins = set.sorted()
+                }
+            }
+            let r = NSStackView(views: [left, spacer, sw])
+            r.orientation = .horizontal
+            r.alignment = .centerY
+            r.spacing = 12
+            r.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+            return r
         }
+
+        // Green pill badge "On" for Sandbox, matching s-plugins.png.
+        let onLabel = label("On", size: 11.5, weight: .semibold, color: .systemGreen)
+        let onPill = FillView(fill: NSColor.systemGreen.withAlphaComponent(0.18), radius: 10)
+        onLabel.translatesAutoresizingMaskIntoConstraints = false
+        onPill.addSubview(onLabel)
+        NSLayoutConstraint.activate([
+            onLabel.leadingAnchor.constraint(equalTo: onPill.leadingAnchor, constant: 10),
+            onLabel.trailingAnchor.constraint(equalTo: onPill.trailingAnchor, constant: -10),
+            onLabel.topAnchor.constraint(equalTo: onPill.topAnchor, constant: 3),
+            onLabel.bottomAnchor.constraint(equalTo: onPill.bottomAnchor, constant: -3),
+        ])
+
         return [
-            group(rows),
-            header("Limits for every plugin"),
+            group(pluginRows),
+            header("Limits"),
             group([
-                row("Time per keystroke", "A plugin that takes longer is turned off for the session.", control: label("\(l.call_ms) ms", color: .secondaryLabelColor)),
-                row("Memory per plugin", "A plugin that needs more is turned off for the session.", control: label("\(l.memory_mb) MB", color: .secondaryLabelColor)),
-                row("Sandbox", "Plugins cannot read files, use the network or run programs."),
+                row("Time per keystroke", "A slower plugin is turned off for the session.", control: label("\(l.call_ms) ms", size: 12.5, color: .secondaryLabelColor)),
+                row("Memory per plugin", control: label("\(l.memory_mb) MB", size: 12.5, color: .secondaryLabelColor)),
+                row("Sandbox", "Plugins cannot read files, use the network or run programs.", control: onPill),
             ]),
             buttons([
-                button("Install from file…") { [unowned self] in chooseHtmlPlugin() },
-                button("Open plugins folder") { [unowned self] in
+                button("Install from File…") { [unowned self] in choosePluginFolder() },
+                button("Open Plugins Folder") { [unowned self] in
                     let dir = host.dataDir + "/plugins"
                     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: dir))
@@ -349,7 +837,7 @@ extension SettingsController {
         ]
     }
 
-    private func chooseHtmlPlugin() {
+    private func choosePluginFolder() {
         guard let w = window else { return }
         let open = NSOpenPanel()
         open.canChooseFiles = false
@@ -410,139 +898,62 @@ extension SettingsController {
         tell("Installed “\(name)”.")
     }
 
-    // MARK: Index
-
-    func indexPage() -> [NSView] {
-        let p = host.prefs
-        let status = Dictionary(core.indexStatus.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-        let roots = core.indexRoots
-        var rows: [NSView] = roots.map { r in
-            let detail: String
-            switch status[r]?.access {
-            case "denied": detail = "No access. Allow it in System Settings › Privacy & Security › Files & Folders."
-            case "missing": detail = "This folder is not there."
-            case .some: detail = count(status[r]!.files, "item", "items")
-            case .none: detail = "Reading…"
-            }
-            return row(tilde(r), detail, control: button("Remove") { [unowned self] in
-                host.change { $0.indexFolders = (($0.indexFolders ?? roots).filter { $0 != r }) }
-                rebuildPage()
-            })
-        }
-        if rows.isEmpty { rows = [row("No folders", "Add a folder to search its files and folders by name.")] }
-        let total = status.values.reduce(0) { $0 + $1.files }
-        return [
-            group(rows),
-            buttons([
-                button("Add folder…") { [unowned self] in addFolder() },
-                button("Rebuild index") { [unowned self] in host.rebuildIndex(); rebuildPage(); tell("Reading the folders again…") },
-                button("Open System Settings…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!) },
-            ]),
-            group([
-                row("Ignore hidden files and folders", "Names that start with a dot are left out.", control: toggle(p.ignoreHidden) { [unowned self] on in host.change { $0.ignoreHidden = on } }),
-                row("Index", "Only names are read, never what is inside a file.", control: label("\(count(total, "item", "items")) in \(count(roots.count, "folder", "folders"))", color: .secondaryLabelColor)),
-            ]),
-            header("When nothing matches"),
-            group(fallbackRows(p)),
-        ]
-    }
-
-    /// One row per fallback the list can offer: shown ones first in their order, with a switch and arrows to move them, then hidden ones;
-    /// and the engine "Search the web" uses.
-    func fallbackRows(_ p: Prefs) -> [NSView] {
-        let hidden = Fallback.allCases.filter { !p.fallbacks.contains($0) }
-        var rows: [NSView] = (p.fallbacks + hidden).map { f in
-            let shown = p.fallbacks.firstIndex(of: f)
-            @MainActor func move(_ symbol: String, _ label: String, by d: Int) -> NSButton {
-                let b = button("") { [unowned self] in
-                    host.change { n in
-                        guard let i = n.fallbacks.firstIndex(of: f), n.fallbacks.indices.contains(i + d) else { return }
-                        n.fallbacks.swapAt(i, i + d)
-                    }
-                    rebuildPage()
-                }
-                b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-                b.imagePosition = .imageOnly
-                b.bezelStyle = .texturedRounded
-                b.setAccessibilityLabel("\(label) \(f.label)")
-                b.isEnabled = shown.map { $0 + d >= 0 && $0 + d < p.fallbacks.count } ?? false
-                return b
-            }
-            let sw = toggle(shown != nil) { [unowned self] on in
-                host.change { n in
-                    if on { n.fallbacks.append(f) } else { n.fallbacks.removeAll { $0 == f } }
-                }
-                rebuildPage()
-            }
-            sw.setAccessibilityLabel("Show \(f.label) when nothing matches")
-            return row(f.label, nil, control: buttons([move("chevron.up", "Move up", by: -1), move("chevron.down", "Move down", by: 1), sw]))
-        }
-        let engines = WebEngine.allCases
-        let pick = popup(engines.map(\.label), selected: engines.firstIndex(of: p.webEngine) ?? 0) { [unowned self] i in host.change { $0.webEngine = engines[i] } }
-        pick.setAccessibilityLabel("Web search engine")
-        rows.append(row("Web search engine", "Search the web opens your default browser on this site.", control: pick))
-        return rows
-    }
-
-    private func addFolder() {
-        guard let w = window else { return }
-        let open = NSOpenPanel()
-        open.canChooseFiles = false
-        open.canChooseDirectories = true
-        open.allowsMultipleSelection = true
-        open.message = "Choose folders whose file and folder names Launcher should search"
-        open.beginSheetModal(for: w) { [unowned self] r in
-            guard r == .OK else { return }
-            let chosen = open.urls.map(\.path)
-            host.change { p in
-                var list = p.indexFolders ?? core.indexRoots
-                for c in chosen where !list.contains(c) { list.append(c) }
-                p.indexFolders = list
-            }
-            rebuildPage()
-        }
-    }
-
-    // MARK: Privacy
-
-    func clipboardAccessLabel(_ a: ClipboardAccess) -> String {
-        switch a { case .off: return "Off"; case .ok: return "Allowed"; case .waiting: return "Waiting for you"; case .denied: return "Blocked" }
-    }
-
-    func clipboardAccessNote(_ a: ClipboardAccess) -> String {
-        switch a {
-        case .off: return "Asked of macOS only when the history is on. Under Paste from Other Apps, choose Allow for Launcher."
-        case .ok: return "macOS lets Launcher read what other apps copy."
-        case .waiting: return "Nothing is kept yet. Under Paste from Other Apps, choose Allow for Launcher; “Ask Every Time” would interrupt each copy."
-        case .denied: return "macOS is blocking Launcher, so nothing is kept. Under Paste from Other Apps, choose Allow for Launcher."
-        }
-    }
+    // MARK: 7. Privacy
 
     func privacyPage() -> [NSView] {
-        let settings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
+        let openSettings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
+
+        // Top callout note matching s-privacy.png.
+        let note = NSTextField(wrappingLabelWithString: "")
+        let attr = NSMutableAttributedString(string: "Everything stays on this Mac. ", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        attr.append(NSAttributedString(string: "Launcher reads only names of files and folders you chose, and what you copy while the clipboard history is on. It contacts the network only to check for updates.", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))
+        note.attributedStringValue = attr
+        let noteRow = NSStackView(views: [note])
+        noteRow.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+
+        func allowedBadge() -> NSView {
+            let dot = NSView()
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 4
+            dot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8)])
+            let s = NSStackView(views: [dot, label("Allowed", size: 12.5, weight: .medium, color: .systemGreen)])
+            s.spacing = 6
+            s.alignment = .centerY
+            return s
+        }
+
+        let axControl: NSView = AXIsProcessTrusted()
+            ? allowedBadge()
+            : button("Allow…", accessibility: "Allow Accessibility") { openSettings("Privacy_Accessibility") }
+        let fdaControl: NSView = FullDiskAccess.state == "Allowed"
+            ? allowedBadge()
+            : button("Allow…", accessibility: "Allow Full Disk Access") { openSettings("Privacy_AllFiles") }
+        let clipControl: NSView = {
+            switch host.clipboardAccess {
+            case .ok: return allowedBadge()
+            case .off: return label("Asked when history is on", size: 12, color: .secondaryLabelColor)
+            case .waiting: return buttons([label("Waiting for you", size: 12, color: .secondaryLabelColor), button("Allow…", accessibility: "Allow Clipboard access") { openSettings("Privacy_Pasteboard") }])
+            case .denied: return buttons([label("Blocked", size: 12, color: .systemRed), button("Allow…", accessibility: "Allow Clipboard access") { openSettings("Privacy_Pasteboard") }])
+            }
+        }()
+
         return [
-            group([
-                row("Everything stays on this Mac", "Launcher reads the names of files and folders under the folders you chose, never their contents, and, while the clipboard history is on, the text and pictures you copy. The only thing it uses the network for is looking for and downloading new versions of itself (About & updates, which you can turn off); nothing about you, your files or your use is sent."),
-            ]),
-            header("Clipboard history"),
-            group([
-                row("Keep a clipboard history", "Off until you turn it on. macOS then asks whether Launcher may read what other apps copy, and what you answer there leaves Launcher on Ask; nothing is kept until you set it to Allow under Paste from Other Apps (the button below opens it). Turning it off stops keeping new copies; what is kept stays until its time is up or you delete it.", control: toggle(host.prefs.clipboardOn) { [unowned self] on in host.change { $0.clipboardOn = on }; rebuildPage() }),
-                row("Clipboard access", clipboardAccessNote(host.clipboardAccess), control: buttons([label(clipboardAccessLabel(host.clipboardAccess), color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Pasteboard") }])),
-                row("Keep history for", "Text and pictures you copy, from any app, are kept on this Mac only. Pinned items stay. Copies marked secret or temporary are never kept.", control: segmented(ClipboardHistory.retentionChoices.map { $0 == 1 ? "1 day" : "\($0) days" }, selected: ClipboardHistory.retentionChoices.firstIndex(of: host.prefs.clipboardDays) ?? 1) { [unowned self] i in host.change { $0.clipboardDays = ClipboardHistory.retentionChoices[i] } }),
-                row("Ignore password managers", "Leave out copies made while 1Password, Bitwarden, Keychain Access or Passwords is in front. A password manager in a browser is left out only when it marks its copies as secret.", control: toggle(host.prefs.ignorePasswordManagers) { [unowned self] on in host.change { $0.ignorePasswordManagers = on } }),
-            ]),
+            group([noteRow]),
             header("Permissions"),
             group([
-                row("Accessibility", "Not needed for searching or opening. Only Paste uses it, to send ⌘V to the app in front; without it Paste only copies.", control: buttons([label(AXIsProcessTrusted() ? "Allowed" : "Not allowed", color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_Accessibility") }])),
-                row("Full Disk Access", "Needed only to search folders macOS protects, such as Mail.", control: buttons([label(FullDiskAccess.state, color: .secondaryLabelColor), button("Open System Settings…") { settings("Privacy_AllFiles") }])),
+                row("Accessibility", "Needed only to paste into the app in front.", control: axControl),
+                row("Full Disk Access", "Optional. To search folders macOS protects, such as Mail.", control: fdaControl),
+                row("Clipboard", control: clipControl),
             ]),
             header("Your data"),
             group([
-                row("What is stored", "Learned abbreviations and counts, your aliases, your clipboard history, these settings and your theme choice, in \(tilde(host.dataDir)). Nothing else.", control: button("Show what is stored") { [unowned self] in
+                row("Show what is stored", control: button("Show in Finder") { [unowned self] in
                     try? FileManager.default.createDirectory(atPath: host.dataDir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: host.dataDir))
                 }),
-                row("Delete all data…", "Erases learned data, aliases, clipboard history, settings and the theme choice. Your plugins and theme files stay.", control: button("Delete all data…", danger: true) { [unowned self] in confirmDeleteAll() }),
+                row("Delete all data", "Learned data, aliases, history and settings. Plugins and themes stay.", control: button("Delete…", danger: true, accessibility: "Delete all data") { [unowned self] in confirmDeleteAll() }),
             ]),
         ]
     }
@@ -560,45 +971,75 @@ extension SettingsController {
         }
     }
 
-    // MARK: Advanced & diagnostics
+    // MARK: 8. Advanced
 
     func advancedPage() -> [NSView] {
         let p = host.prefs
         let levels = LogLevel.allCases
         let configPath = Prefs.path(in: host.dataDir)
-        func tile(_ caption: String) -> (NSView, NSTextField) {
-            let v = label("—", size: 22, weight: .semibold)
-            let s = NSStackView(views: [v, label(caption, size: 11, color: .secondaryLabelColor, wrap: true, width: 120)])
+
+        func metricCard(_ caption: String) -> (NSView, NSTextField) {
+            let v = label("Not measured yet", size: 13, weight: .semibold, color: .secondaryLabelColor)
+            let c = label(caption, size: 11, color: .secondaryLabelColor)
+            let s = NSStackView(views: [v, c])
             s.orientation = .vertical
             s.alignment = .leading
-            s.spacing = 2
-            return (s, v)
+            s.spacing = 4
+            s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+            let card = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 10, border: .separatorColor)
+            s.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(s)
+            NSLayoutConstraint.activate([
+                s.topAnchor.constraint(equalTo: card.topAnchor), s.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+                s.leadingAnchor.constraint(equalTo: card.leadingAnchor), s.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            ])
+            return (card, v)
         }
-        let (t1, v1) = tile("hotkey → panel visible (p50)"), (t2, v2) = tile("same, slowest 1% (p99)"), (t3, v3) = tile("keystroke → results (p50)"), (t4, v4) = tile("memory in use")
-        let tiles = NSStackView(views: [t1, t2, t3, t4])
-        tiles.distribution = .fillEqually
-        tiles.alignment = .top
-        tiles.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        func ms(_ x: Double?) -> String { x.map { $0 < 10 ? String(format: "%.1f ms", $0) : String(format: "%.0f ms", $0) } ?? "—" }
+
+        let (c1, v1) = metricCard("hotkey → panel")
+        let (c2, v2) = metricCard("keystroke → results")
+        let (c3, v3) = metricCard("memory")
+        let cards = NSStackView(views: [c1, c2, c3])
+        cards.distribution = .fillEqually
+        cards.alignment = .top
+        cards.spacing = 10
+        NSLayoutConstraint.activate([
+            c3.heightAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            c1.heightAnchor.constraint(equalTo: c3.heightAnchor),
+            c2.heightAnchor.constraint(equalTo: c3.heightAnchor),
+        ])
+
+        func setMetric(_ field: NSTextField, _ value: Double?) {
+            if let x = value {
+                field.stringValue = x < 10 ? String(format: "%.1f ms", x) : String(format: "%.0f ms", x)
+                field.font = .systemFont(ofSize: 22, weight: .semibold)
+                field.textColor = .labelColor
+            } else {
+                field.stringValue = "Not measured yet"
+                field.font = .systemFont(ofSize: 13, weight: .semibold)
+                field.textColor = .secondaryLabelColor
+            }
+        }
         let refresh = { @MainActor () -> Void in
-            let show = Metrics.shared.stats(.show), key = Metrics.shared.stats(.key)
-            v1.stringValue = ms(show?.p50); v2.stringValue = ms(show?.p99); v3.stringValue = ms(key?.p50)
-            v4.stringValue = String(format: "%.0f MB", Metrics.footprintMB)
+            setMetric(v1, Metrics.shared.stats(.show)?.p50)
+            setMetric(v2, Metrics.shared.stats(.key)?.p50)
+            v3.stringValue = String(format: "%.0f MB", Metrics.footprintMB)
+            v3.font = .systemFont(ofSize: 22, weight: .semibold)
+            v3.textColor = .labelColor
         }
         refresh()
         liveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in MainActor.assumeIsolated { refresh() } }
+
         return [
-            group([tiles]),
-            header("Logs and configuration"),
+            cards,
             group([
-                row("Log level", "Logs stay in \(tilde(Log.directory)).", control: segmented(levels.map(\.rawValue), selected: levels.firstIndex(of: p.logLevel) ?? 1) { [unowned self] i in host.change { $0.logLevel = levels[i] } }),
-                row("Configuration file", tilde(configPath)),
-                row("Back up or share your settings", "Export writes a copy; Import reads one and applies it.", control: buttons([
+                row("Log level", "Logs stay in \(tilde(Log.directory)).", control: segmented(levels.map(\.rawValue), selected: levels.firstIndex(of: p.logLevel) ?? 1, accessibility: "Log level") { [unowned self] i in host.change { $0.logLevel = levels[i] } }),
+                row("Configuration file", "config.toml", control: buttons([
                     button("Reveal") { [unowned self] in host.change { _ in }; NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: configPath)]) },
                     button("Export…") { [unowned self] in exportConfig() },
                     button("Import…") { [unowned self] in importConfig() },
                 ])),
-                row("Reset to defaults", "Keeps learned data and plugins.", control: button("Reset settings…", danger: true) { [unowned self] in confirmReset() }),
+                row("Reset to defaults", "Keeps learned data and plugins.", control: button("Reset…", accessibility: "Reset settings to defaults") { [unowned self] in confirmReset() }),
             ]),
         ]
     }
@@ -661,7 +1102,7 @@ extension SettingsController {
         }
     }
 
-    // MARK: About
+    // MARK: 9. About
 
     /// Whether the app's own signature is an Apple Developer ID one, read from the signature on disk.
     static func appleVerification() -> (verified: Bool, detail: String) {
@@ -669,36 +1110,59 @@ extension SettingsController {
         guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess, let code else { return (false, "The app's signature could not be read.") }
         var devID: SecRequirement?
         SecRequirementCreateWithString("anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]" as CFString, [], &devID)
-        if let devID, SecStaticCodeCheckValidity(code, [], devID) == errSecSuccess { return (true, "Signed with an Apple Developer ID certificate.") }
-        if SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess { return (false, "Signed on this Mac only, not by an Apple Developer ID.") }
-        return (false, "This copy is not signed.")
+        if let devID, SecStaticCodeCheckValidity(code, [], devID) == errSecSuccess { return (true, "Signed with an Apple Developer ID certificate") }
+        if SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess { return (false, "Signed on this Mac (not yet notarized by Apple)") }
+        return (false, "This copy is not signed")
     }
 
     func aboutPage() -> [NSView] {
         let info = Bundle.main.infoDictionary
-        let version = (info?["CFBundleShortVersionString"] as? String).map { "Version \($0)" + ((info?["CFBundleVersion"] as? String).map { " (\($0))" } ?? "") } ?? "Development build"
+        let ver = (info?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
         let v = Self.appleVerification()
-        return [
-            group([
-                row("Launcher", version + ". Free and open source."),
-                row("Verified by Apple", v.detail, control: label(v.verified ? "Yes" : "No", weight: .medium, color: v.verified ? .systemGreen : .secondaryLabelColor)),
-                row("Licenses", "The libraries built into Launcher.", control: button("Licenses") { [unowned self] in showLicenses() }),
-            ]),
-        ] + updatesGroup()
-    }
 
-    /// Update controls, shown only in a build that knows where its updates come from, so no control is left without an effect.
-    private func updatesGroup() -> [NSView] {
-        guard host.updatesAvailable else {
-            return [group([row("Updates", "This build has no update address, so it never uses the network. Install new versions from the website.")])]
+        let iconBox = NSView()
+        iconBox.wantsLayer = true
+        iconBox.layer?.cornerRadius = 16
+        iconBox.layer?.cornerCurve = .continuous
+        iconBox.layer?.backgroundColor = NSColor.systemBlue.cgColor
+        iconBox.layer?.shadowColor = NSColor.systemBlue.cgColor
+        iconBox.layer?.shadowOpacity = 0.35
+        iconBox.layer?.shadowRadius = 16
+        iconBox.layer?.shadowOffset = .zero
+        iconBox.translatesAutoresizingMaskIntoConstraints = false
+        let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
+        let glyph = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Launcher icon")?.withSymbolConfiguration(cfg) ?? NSImage())
+        glyph.contentTintColor = .white
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        iconBox.addSubview(glyph)
+        NSLayoutConstraint.activate([
+            iconBox.widthAnchor.constraint(equalToConstant: 64), iconBox.heightAnchor.constraint(equalToConstant: 64),
+            glyph.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
+        ])
+
+        let appName = label("Launcher", size: 18, weight: .bold)
+        let versionLine = label("Version \(ver) · free and open source", size: 12, color: .secondaryLabelColor)
+        let signLine = label(v.detail, size: 12, color: .secondaryLabelColor)
+
+        let checkBtn = button("Check for Updates") { [unowned self] in
+            if host.updatesAvailable { host.checkForUpdatesNow() }
+            else { tell("This build has no update address, so it never uses the network.") }
         }
-        let channels = UpdateChannel.allCases
-        return [group([
-            row("Check for updates", host.updateStatus, control: button("Check now") { [unowned self] in host.checkForUpdatesNow() }),
-            row("Check automatically", "Looks once a day. Only the update list is requested; nothing about you or your files is sent.", control: toggle(host.prefs.checkForUpdates) { [unowned self] on in host.change { $0.checkForUpdates = on }; rebuildPage() }),
-            row("Automatically download updates", host.prefs.checkForUpdates ? "A new version is downloaded, checked against Launcher's signature and kept ready; you choose when to restart." : "Turn on Check automatically first.", control: toggle(host.prefs.autoDownloadUpdates) { [unowned self] on in host.change { $0.autoDownloadUpdates = on } }),
-            row("Channel", "Beta also offers versions still being tried.", control: popup(channels.map(\.rawValue), selected: channels.firstIndex(of: host.prefs.updateChannel) ?? 0) { [unowned self] i in host.change { $0.updateChannel = channels[i] } }),
-        ])]
+        let licBtn = button("Licenses") { [unowned self] in showLicenses() }
+        let btns = buttons([checkBtn, licBtn])
+
+        var centerItems: [NSView] = [iconBox, appName, versionLine, signLine, btns]
+        if host.updatesAvailable && !host.updateStatus.isEmpty {
+            centerItems.append(label(host.updateStatus, size: 11.5, color: .secondaryLabelColor))
+        }
+        let centerStack = NSStackView(views: centerItems)
+        centerStack.orientation = .vertical
+        centerStack.alignment = .centerX
+        centerStack.spacing = 6
+        centerStack.setCustomSpacing(14, after: iconBox)
+        centerStack.setCustomSpacing(14, after: signLine)
+        centerStack.edgeInsets = NSEdgeInsets(top: 32, left: 0, bottom: 24, right: 0)
+        return [centerStack]
     }
 
     private func showLicenses() {

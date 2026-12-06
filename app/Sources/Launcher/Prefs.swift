@@ -6,6 +6,9 @@ enum PanelSize: String, CaseIterable { case compact = "Compact", regular = "Regu
     var scale: CGFloat { tile / 148 }
 }
 enum AppearOn: String, CaseIterable { case cursor = "Screen with cursor", main = "Main display" }
+enum AppearanceChoice: String, CaseIterable { case auto = "Auto", light = "Light", dark = "Dark"; var configName: String { rawValue.lowercased() } }
+enum MaterialChoice: String, CaseIterable { case glass = "Glass", solid = "Solid"; var configName: String { rawValue.lowercased() } }
+enum AnimationsChoice: String, CaseIterable { case full = "Full", reduced = "Reduced", off = "Off"; var configName: String { rawValue.lowercased() } }
 
 /// A global shortcut that opens one item.
 struct ItemHotkey: Equatable, Sendable {
@@ -23,6 +26,8 @@ struct ItemPrefs: Equatable, Sendable {
 /// Every setting, kept in `config.toml` in the data folder. The file is written after each change and can be revealed, exported and imported.
 struct Prefs: Equatable {
     var hotkey = Hotkey.standard
+    /// Global shortcut that opens Clipboard History from anywhere; ⇧⌘V by default.
+    var clipboardHotkey = Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))
     var showMenuIcon = true
     var showDockIcon = false
     var panelSize = PanelSize.regular
@@ -32,6 +37,11 @@ struct Prefs: Equatable {
     var reopenLastCommand = true
     /// Search draws its result list a moment after the last key instead of with every key.
     var resultsAfterPause = true
+    var appearance = AppearanceChoice.auto
+    var material = MaterialChoice.glass
+    /// Glass themes tint the focus ring and selected row in the mode's colour when on; off keeps the theme's accent.
+    var ringFollowsMode = true
+    var animations = AnimationsChoice.full
     var learn = true
     /// Days of learned history kept; 0 keeps it forever.
     var keepDays = 0
@@ -42,6 +52,8 @@ struct Prefs: Equatable {
     var clipboardDays = 7
     /// Leave out what is copied from 1Password, Bitwarden, Keychain Access and Passwords.
     var ignorePasswordManagers = true
+    /// Plugin names switched off by the user in Settings > Plugins.
+    var disabledPlugins: [String] = []
     var logLevel = LogLevel.errors
     /// Look for new versions now and then, and download them when found. Both on by default; they only act in a build that has an update address.
     var checkForUpdates = true
@@ -55,8 +67,11 @@ struct Prefs: Equatable {
     var fallbacks: [Fallback] = Fallback.allCases
     var webEngine = WebEngine.duckDuckGo
 
+    static let defaultClipboardHotkey = Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))
     static let clipboardChoices = ClipboardHistory.retentionChoices
-    static let keepChoices: [(label: String, days: Int)] = [("30 days", 30), ("90 days", 90), ("1 year", 365), ("Forever", 0)]
+    static let keepChoices: [(label: String, days: Int)] = [("30 days", 30), ("1 year", 365), ("Forever", 0)]
+    /// Legacy retention values still accepted when reading an older config.toml.
+    static let legacyKeepDays: Set<Int> = [90]
 
     private static let modifierNames: [(String, Int)] = [("command", cmdKey), ("option", optionKey), ("control", controlKey), ("shift", shiftKey)]
 
@@ -66,6 +81,10 @@ struct Prefs: Equatable {
         var out = ["# Launcher settings. Edit and use Import in Settings > Advanced, or change them in Settings."]
         out.append("hotkey_key_code = \(hotkey.key)")
         out.append("hotkey_modifiers = [" + Prefs.modifierNames.filter { hotkey.mods & UInt32($0.1) != 0 }.map { str($0.0) }.joined(separator: ", ") + "]")
+        if clipboardHotkey != Prefs.defaultClipboardHotkey {
+            out.append("clipboard_hotkey_key_code = \(clipboardHotkey.key)")
+            out.append("clipboard_hotkey_modifiers = [" + Prefs.modifierNames.filter { clipboardHotkey.mods & UInt32($0.1) != 0 }.map { str($0.0) }.joined(separator: ", ") + "]")
+        }
         out.append("show_menu_icon = \(showMenuIcon)")
         out.append("show_dock_icon = \(showDockIcon)")
         out.append("panel_size = " + str(panelSize.rawValue.lowercased()))
@@ -73,12 +92,17 @@ struct Prefs: Equatable {
         out.append("default_mode = " + str(defaultMode.configName))
         out.append("reopen_last_command = \(reopenLastCommand)")
         out.append("results_after_pause = \(resultsAfterPause)")
+        out.append("appearance = " + str(appearance.configName))
+        out.append("material = " + str(material.configName))
+        out.append("ring_follows_mode = \(ringFollowsMode)")
+        out.append("animations = " + str(animations.configName))
         out.append("learn_from_use = \(learn)")
         out.append("keep_history_days = \(keepDays)")
         out.append("ignore_hidden = \(ignoreHidden)")
         out.append("clipboard_history = \(clipboardOn)")
         out.append("clipboard_days = \(clipboardDays)")
         out.append("ignore_password_managers = \(ignorePasswordManagers)")
+        if !disabledPlugins.isEmpty { out.append("disabled_plugins = [" + disabledPlugins.sorted().map(str).joined(separator: ", ") + "]") }
         out.append("log_level = " + str(logLevel.rawValue.lowercased()))
         out.append("check_for_updates = \(checkForUpdates)")
         out.append("auto_download_updates = \(autoDownloadUpdates)")
@@ -115,6 +139,13 @@ struct Prefs: Equatable {
                 for name in a { guard let f = modifierNames.first(where: { $0.0 == name }) else { return bad() }; m |= UInt32(f.1) }
                 guard m != 0 else { return bad() }
                 p.hotkey.mods = m
+            case "clipboard_hotkey_key_code": guard let i = v as? Int, i >= 0, i < 128 else { return bad() }; p.clipboardHotkey.key = UInt32(i)
+            case "clipboard_hotkey_modifiers":
+                guard let a = v as? [String] else { return bad() }
+                var m: UInt32 = 0
+                for name in a { guard let f = modifierNames.first(where: { $0.0 == name }) else { return bad() }; m |= UInt32(f.1) }
+                guard m != 0 else { return bad() }
+                p.clipboardHotkey.mods = m
             case "show_menu_icon": guard let b = v as? Bool else { return bad() }; p.showMenuIcon = b
             case "show_dock_icon": guard let b = v as? Bool else { return bad() }; p.showDockIcon = b
             case "panel_size": guard let s = v as? String, let c = PanelSize.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.panelSize = c
@@ -122,12 +153,17 @@ struct Prefs: Equatable {
             case "default_mode": guard let s = v as? String, let m = Mode(configName: s) else { return bad() }; p.defaultMode = m
             case "reopen_last_command": guard let b = v as? Bool else { return bad() }; p.reopenLastCommand = b
             case "results_after_pause": guard let b = v as? Bool else { return bad() }; p.resultsAfterPause = b
+            case "appearance": guard let s = v as? String, let a = AppearanceChoice.allCases.first(where: { $0.configName == s }) else { return bad() }; p.appearance = a
+            case "material": guard let s = v as? String, let m = MaterialChoice.allCases.first(where: { $0.configName == s }) else { return bad() }; p.material = m
+            case "ring_follows_mode": guard let b = v as? Bool else { return bad() }; p.ringFollowsMode = b
+            case "animations": guard let s = v as? String, let a = AnimationsChoice.allCases.first(where: { $0.configName == s }) else { return bad() }; p.animations = a
             case "learn_from_use": guard let b = v as? Bool else { return bad() }; p.learn = b
-            case "keep_history_days": guard let i = v as? Int, keepChoices.contains(where: { $0.days == i }) else { return bad() }; p.keepDays = i
+            case "keep_history_days": guard let i = v as? Int, keepChoices.contains(where: { $0.days == i }) || legacyKeepDays.contains(i) else { return bad() }; p.keepDays = i
             case "ignore_hidden": guard let b = v as? Bool else { return bad() }; p.ignoreHidden = b
             case "clipboard_history": guard let b = v as? Bool else { return bad() }; p.clipboardOn = b
             case "clipboard_days": guard let i = v as? Int, clipboardChoices.contains(i) else { return bad() }; p.clipboardDays = i
             case "ignore_password_managers": guard let b = v as? Bool else { return bad() }; p.ignorePasswordManagers = b
+            case "disabled_plugins": guard let a = v as? [String] else { return bad() }; p.disabledPlugins = a
             case "log_level": guard let s = v as? String, let l = LogLevel.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.logLevel = l
             case "check_for_updates": guard let b = v as? Bool else { return bad() }; p.checkForUpdates = b
             case "auto_download_updates": guard let b = v as? Bool else { return bad() }; p.autoDownloadUpdates = b
@@ -157,8 +193,6 @@ struct Prefs: Equatable {
             default: continue
             }
         }
-        // Both icons off would leave no way to open Settings.
-        if !p.showMenuIcon && !p.showDockIcon { return .failure(Failure(message: "show_menu_icon and show_dock_icon cannot both be false, or Settings could not be opened.")) }
         return .success(p)
     }
 

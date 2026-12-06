@@ -346,3 +346,12 @@ pub extern "C" fn lp_reload(h: *mut PluginHandle) {
         h.0.lock().unwrap().reload();
     }
 }
+
+/// Sets the plugin names switched off by the user in Settings (JSON array of strings).
+#[no_mangle]
+pub extern "C" fn lp_set_disabled(h: *mut PluginHandle, names_json: *const c_char) {
+    if let Some(h) = unsafe { h.as_ref() } {
+        let names: std::collections::HashSet<String> = serde_json::from_str(&s(names_json)).unwrap_or_default();
+        h.0.lock().unwrap().set_disabled(names);
+    }
+}

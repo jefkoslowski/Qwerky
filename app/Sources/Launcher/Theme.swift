@@ -143,7 +143,7 @@ final class ThemeStore: @unchecked Sendable {
     init(dataDir: String) { dir = dataDir }
 
     var choice: String {
-        (try? String(contentsOfFile: choiceFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "dark"
+        (try? String(contentsOfFile: choiceFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "liquid"
     }
 
     func setChoice(_ id: String) {
@@ -163,5 +163,28 @@ final class ThemeStore: @unchecked Sendable {
         defer { lc_free(p) }
         let r = try! JSONDecoder().decode(Resolved.self, from: Data(String(cString: p).utf8))
         return (r.id, r.theme, r.warning)
+    }
+
+    /// Resolves `id` with the Appearance (Auto/Light/Dark for Liquid) and Material (Glass/Solid for glass themes) settings applied.
+    @MainActor
+    func effective(_ id: String, appearance: AppearanceChoice, material: MaterialChoice) -> (id: String, theme: Theme, warning: String?) {
+        let r = load(id)
+        var t = r.theme
+        if r.id == "liquid" {
+            let useLight: Bool
+            switch appearance {
+            case .light: useLight = true
+            case .dark: useLight = false
+            case .auto: useLight = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+            }
+            if useLight {
+                let day = load("daylight").theme
+                t = Theme(name: t.name, font_family: t.font_family, font_size: t.font_size, corner_radius: t.corner_radius, opacity: day.opacity, material: t.material, colors: day.colors)
+            }
+        }
+        if material == .solid && t.material == "glass" {
+            t = Theme(name: t.name, font_family: t.font_family, font_size: t.font_size, corner_radius: t.corner_radius, opacity: 0.96, material: "solid", colors: t.colors)
+        }
+        return (r.id, t, r.warning)
     }
 }

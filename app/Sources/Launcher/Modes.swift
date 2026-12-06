@@ -248,6 +248,137 @@ enum Leader {
         PanelController.openItem(path)
         return true
     }
+
+    /// Format-preserving editor for `leader.txt`: keeps `#` comments, blank lines and the order of untouched entries.
+    struct Document {
+        enum Line: Equatable {
+            case raw(String)
+            case entry(keys: [Character], label: String, target: String?)
+
+            var rendered: String {
+                switch self {
+                case .raw(let s): return s
+                case .entry(let keys, let label, let target):
+                    let k = keys.map(String.init).joined(separator: " ")
+                    if let target { return "\(k) = \(label) | open \(target)" }
+                    return "\(k) = \(label)"
+                }
+            }
+        }
+
+        var lines: [Line]
+
+        init(text: String) {
+            var out: [Line] = []
+            for rawSub in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                let raw = String(rawSub)
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty || trimmed.hasPrefix("#") {
+                    out.append(.raw(raw))
+                    continue
+                }
+                guard let eq = trimmed.firstIndex(of: "=") else { out.append(.raw(raw)); continue }
+                let keys = trimmed[..<eq].split(separator: " ").map(String.init)
+                var rest = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                var target: String?
+                if let bar = rest.range(of: " | open ") {
+                    target = rest[bar.upperBound...].trimmingCharacters(in: .whitespaces)
+                    rest = String(rest[..<bar.lowerBound]).trimmingCharacters(in: .whitespaces)
+                } else if rest.contains("|") {
+                    out.append(.raw(raw)); continue
+                }
+                guard !keys.isEmpty, keys.allSatisfy({ $0.count == 1 }), !rest.isEmpty, target?.isEmpty != true else {
+                    out.append(.raw(raw)); continue
+                }
+                out.append(.entry(keys: keys.map { Character($0.lowercased()) }, label: rest, target: target))
+            }
+            // Drop a trailing empty line produced by splitting on the final newline; `text()` restores it.
+            if case .raw("") = out.last, text.hasSuffix("\n") { out.removeLast() }
+            self.lines = out
+        }
+
+        static func load(dir: String) -> Document {
+            _ = Leader.load(dir: dir)
+            let path = dir + "/" + Leader.fileName
+            let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            return Document(text: text)
+        }
+
+        func text() -> String {
+            lines.map(\.rendered).joined(separator: "\n") + "\n"
+        }
+
+        func save(dir: String) {
+            let path = dir + "/" + Leader.fileName
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? text().write(toFile: path, atomically: true, encoding: .utf8)
+        }
+
+        var roots: [LeaderNode] { Leader.parse(text()).roots }
+
+        /// Validates and inserts a new key or group under `parentKeys`. Returns an inline error message on conflict or invalid input.
+        mutating func add(parentKeys: [Character], key rawKey: String, label rawLabel: String, target rawTarget: String?) -> String? {
+            let kStr = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let target = rawTarget?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard kStr.count == 1, let ch = kStr.first, !ch.isWhitespace else { return "Enter a single key." }
+            guard !label.isEmpty else { return "Enter a label." }
+            if let t = target, t.isEmpty { return "Enter an app, folder or URL to open." }
+            let full = parentKeys + [ch]
+            for line in lines {
+                if case .entry(let keys, _, let existingTarget) = line {
+                    if keys == full { return "Key “\(ch)” is already used here." }
+                    if !parentKeys.isEmpty && keys == parentKeys && existingTarget != nil {
+                        return "“\(parentKeys.last!)” opens an item, so it cannot hold nested keys."
+                    }
+                }
+            }
+            let entry = Line.entry(keys: full, label: label, target: target)
+            if parentKeys.isEmpty {
+                lines.append(entry)
+            } else if let idx = lines.lastIndex(where: {
+                if case .entry(let keys, _, _) = $0 { return keys.starts(with: parentKeys) }
+                return false
+            }) {
+                lines.insert(entry, at: idx + 1)
+            } else {
+                lines.append(entry)
+            }
+            return nil
+        }
+
+        /// Removes the entry at `path` and any nested children beneath it; comments and other lines stay untouched.
+        mutating func remove(path: [Character]) {
+            guard !path.isEmpty else { return }
+            lines.removeAll { line in
+                if case .entry(let keys, _, _) = line { return keys.starts(with: path) }
+                return false
+            }
+        }
+
+        /// Moves a sibling under `parentKeys` from `fromIndex` to `toIndex`, keeping its nested children together and comments in place.
+        mutating func move(parentKeys: [Character], from fromIndex: Int, to toIndex: Int) {
+            // Collect each direct child's key and the indices of lines belonging to it (entry + descendants).
+            var order: [Character] = []
+            var blocks: [Character: [Line]] = [:]
+            var slots: [Int] = []
+            for (i, line) in lines.enumerated() {
+                guard case .entry(let keys, _, _) = line,
+                      keys.count > parentKeys.count,
+                      keys.starts(with: parentKeys) else { continue }
+                let childKey = keys[parentKeys.count]
+                if blocks[childKey] == nil { order.append(childKey) }
+                blocks[childKey, default: []].append(line)
+                slots.append(i)
+            }
+            guard order.indices.contains(fromIndex), order.indices.contains(toIndex), fromIndex != toIndex else { return }
+            let moved = order.remove(at: fromIndex)
+            order.insert(moved, at: toIndex)
+            let rebuilt = order.flatMap { blocks[$0] ?? [] }
+            guard rebuilt.count == slots.count else { return }
+            for (slot, line) in zip(slots, rebuilt) { lines[slot] = line }
+        }
+    }
 }
 
 // MARK: Emoji mode

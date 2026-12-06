@@ -1,7 +1,6 @@
 // Intent: LAUN-5 spec, piece 2 - TOML themes with colours, font, size, corners and transparency;
-// an invalid theme falls back to the default with a warning. LAUN-19 part 1 - the four prototype themes
-// (Liquid Dark, Quicksilver Classic, Daylight, Retro Phosphor) replace Dark, Light and Retro, each with a
-// glass or solid material, and a choice saved under an old id moves to the new theme.
+// an invalid theme falls back to the default with a warning. LAUN-91 piece 5 - Liquid Dark is renamed
+// Liquid (old ids dark and liquid-dark still load), and built-ins appear in the canvas's order.
 use launcher_core::theme::{list, resolve};
 use std::fs;
 use std::path::PathBuf;
@@ -16,19 +15,19 @@ fn dir(name: &str) -> PathBuf {
 #[test]
 fn four_builtins_are_listed_in_order() {
     let names: Vec<String> = list(None).into_iter().map(|t| t.name).collect();
-    assert_eq!(names, ["Liquid Dark", "Quicksilver Classic", "Daylight", "Retro Phosphor"]);
+    assert_eq!(names, ["Liquid", "Daylight", "Quicksilver Classic", "Retro Phosphor"]);
 }
 
 #[test]
 fn materials_are_glass_for_the_liquid_themes_and_solid_for_the_others() {
     let m = |id: &str| resolve(id, None).theme.material;
-    assert_eq!((m("liquid-dark"), m("daylight")), ("glass".to_string(), "glass".to_string()));
+    assert_eq!((m("liquid"), m("daylight")), ("glass".to_string(), "glass".to_string()));
     assert_eq!((m("quicksilver-classic"), m("retro-phosphor")), ("solid".to_string(), "solid".to_string()));
 }
 
 #[test]
 fn a_choice_saved_under_an_old_id_moves_to_the_new_theme() {
-    for (old, new) in [("dark", "liquid-dark"), ("light", "daylight"), ("retro", "retro-phosphor")] {
+    for (old, new) in [("dark", "liquid"), ("liquid-dark", "liquid"), ("light", "daylight"), ("retro", "retro-phosphor")] {
         let r = resolve(old, None);
         assert_eq!(r.id, new);
         assert!(r.warning.is_none(), "{old}");
@@ -79,7 +78,7 @@ fn bad_colour_falls_back_to_default_with_warning() {
     let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/themes/liquid-dark.toml")).unwrap();
     fs::write(d.join("broken.toml"), src.replace("#0A84FF", "blue")).unwrap();
     let r = resolve("broken", Some(&d));
-    assert_eq!(r.id, "liquid-dark");
+    assert_eq!(r.id, "liquid");
     let w = r.warning.expect("warning");
     assert!(w.contains("colors.accent") && w.contains("broken"), "{w}");
 }
@@ -90,7 +89,7 @@ fn malformed_toml_missing_theme_and_path_escape_all_fall_back() {
     fs::write(d.join("junk.toml"), "name = [").unwrap();
     for id in ["junk", "nope", "../x"] {
         let r = resolve(id, Some(&d));
-        assert_eq!(r.id, "liquid-dark", "{id}");
+        assert_eq!(r.id, "liquid", "{id}");
         assert!(r.warning.is_some(), "{id}");
     }
 }

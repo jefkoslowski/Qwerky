@@ -10,18 +10,25 @@ protocol SettingsHost: AnyObject {
     /// Moves the global shortcut; false when another app holds the combination (the old one stays).
     func setHotkey(_ key: Hotkey) -> Bool
     var hotkeyOK: Bool { get }
-    /// False when another app holds ⇧⌘V, which opens the clipboard history from anywhere.
+    /// Moves the clipboard history shortcut; false when another app holds the combination.
+    func setClipboardHotkey(_ key: Hotkey) -> Bool
+    /// False when another app holds the clipboard shortcut, which opens the clipboard history from anywhere.
     var clipboardHotkeyOK: Bool { get }
     /// Whether the clipboard history is off, waiting for the person's answer to macOS's question, blocked, or reading.
     var clipboardAccess: ClipboardAccess { get }
+    /// Erases stored clipboard entries and images.
+    func clearClipboardHistory()
     /// Saves pins, hidden items and per-item shortcuts; false when a shortcut cannot be registered (the old ones stay).
     func setItems(_ items: ItemPrefs) -> Bool
     func rebuildIndex()
+    var isRebuildingIndex: Bool { get }
     func resetSettings()
     /// Whether this build knows where to look for updates (set when it was built).
     var updatesAvailable: Bool { get }
     var updateStatus: String { get }
     func checkForUpdatesNow()
+    /// Resolves the chosen theme with Appearance and Material settings applied.
+    func effectiveTheme(_ id: String?) -> (id: String, theme: Theme, warning: String?)
     /// Applies settings read from a file; the theme in it, when there is one, is chosen too.
     /// Returns a note for the person when part of the file could not be applied.
     func importPrefs(_ p: Prefs) -> String?
@@ -40,31 +47,43 @@ final class Handler: NSObject {
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
 enum SettingsTab: Int, CaseIterable {
-    case general, shortcuts, learning, themes, plugins, index, privacy, advanced, about
+    case general, appearance, keyboard, search, clipboard, plugins, privacy, advanced, about
 
     var title: String {
-        ["General", "Shortcuts & aliases", "Learning", "Themes", "Plugins", "Index", "Privacy", "Advanced & diagnostics", "About & updates"][rawValue]
+        ["General", "Appearance", "Keyboard", "Search", "Clipboard", "Plugins", "Privacy", "Advanced", "About"][rawValue]
     }
     var subtitle: String {
         [
-            "Hotkey, startup and how the launcher looks and behaves.",
-            "Abbreviations you chose for items.",
-            "What the launcher remembers from what you open, and how long.",
-            "How the panel looks.",
+            "Startup, the panel and updates.",
+            "How the launcher looks and moves.",
+            "Shortcuts, aliases and Leader keys, in one place.",
+            "What Launcher searches and what it learns from you.",
+            "A history of what you copy, kept only on this Mac.",
             "Small programs that add results to the search.",
-            "The folders whose file and folder names Launcher searches.",
-            "What Launcher reads, what it stores and what it may use.",
-            "The admin screen: speed, memory, logs, and your whole configuration as text.",
-            "Version and signature.",
+            "What Launcher reads, stores and may use.",
+            "Speed, logs and your whole configuration as text.",
+            "",
         ][rawValue]
     }
-    var symbol: String { ["gearshape", "keyboard", "brain", "paintpalette", "puzzlepiece", "externaldrive", "hand.raised", "terminal", "info.circle"][rawValue] }
-    var color: NSColor { [.systemGray, .systemOrange, .systemYellow, .systemPink, .systemPurple, .systemBlue, .systemGreen, .systemGray, .systemGray][rawValue] }
+    var symbol: String {
+        ["gearshape", "paintpalette", "keyboard", "magnifyingglass", "doc.on.clipboard", "puzzlepiece.extension", "hand.raised", "wrench.and.screwdriver", "info.circle"][rawValue]
+    }
+    var color: NSColor {
+        [.systemGray, .systemPurple, .systemIndigo, .systemBlue, .systemOrange, .systemTeal, .systemGreen, .systemGray, .systemGray][rawValue]
+    }
     /// Words the sidebar search also matches.
     var keywords: String {
-        ["hotkey shortcut login dock menu bar panel size screen display", "alias abbreviation hotkey item", "learn history forget abbreviation", "theme glass dark light folder reload",
-         "plugin calculator emoji unit converter install permission memory", "folder index files hidden rebuild fallback web search duckduckgo google bing nothing", "privacy accessibility full disk access delete data stored clipboard history retention password managers",
-         "log level config toml export import reset speed memory diagnostics", "version signature licenses verified apple update"][rawValue]
+        [
+            "startup login dock menu bar neither panel size screen display default mode reopen pause updates channel stable beta",
+            "theme glass solid dark light auto liquid daylight quicksilver retro ring mode color animations reduced folder reload",
+            "hotkey shortcut record clipboard leader keys alias abbreviation item pinned hidden",
+            "folder index files hidden rebuild learn history forget retention 30 days 1 year forever fallback web search duckduckgo google bing nothing",
+            "clipboard history copies retention password managers clear",
+            "plugin calculator emoji unit converter switch install permission sandbox limits memory",
+            "privacy accessibility full disk access clipboard permission delete data stored",
+            "log level config toml export import reset speed memory diagnostics",
+            "version signature licenses verified apple update check",
+        ][rawValue]
     }
 }
 
@@ -80,6 +99,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     var tab = SettingsTab.general
     let sidebar = NSTableView()
     let search = NSSearchField()
+    let contentArea = NSView()
     let titleLabel = NSTextField(labelWithString: "")
     let subtitleLabel = NSTextField(wrappingLabelWithString: "")
     let scroll = NSScrollView()
@@ -89,6 +109,17 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     var liveTimer: Timer?
     /// Checked after a theme pick, to tell the panel which theme is showing.
     var themeIDs: [String] = []
+    /// Live preview on Appearance, kept so switching themes crossfades smoothly over 250 ms.
+    var previewView: AppearancePreviewView?
+    /// Visual Leader editor state on Keyboard.
+    var leaderExpanded: Set<String> = ["a"]
+    var leaderSelected: [Character]? = nil
+    var leaderAdding = false
+    var leaderDraftKey = ""
+    var leaderDraftParent = ""
+    var leaderDraftLabel = ""
+    var leaderDraftTarget = ""
+    var leaderInlineError: String? = nil
 
     init(core: Core, plugins: Plugins, themes: ThemeStore, panel: PanelController, host: SettingsHost) {
         self.core = core
@@ -127,27 +158,28 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     func show(_ t: SettingsTab? = nil) {
         let wasVisible = window?.isVisible == true
         if window == nil { build() }
-        if let t { select(t) } else { rebuildPage(keepingScroll: wasVisible) }
+        if let t { select(t, animate: false) } else { rebuildPage(keepingScroll: wasVisible, animate: false) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
     /// Redraws the page on screen when something it shows has changed (the index finishing a read).
-    func refreshIndex() { if tab == .index, window?.isVisible == true { rebuildPage() } }
-    func refreshUpdates() { if tab == .about, window?.isVisible == true { rebuildPage() } }
+    func refreshIndex() { if tab == .search, window?.isVisible == true { rebuildPage() } }
+    func refreshUpdates() { if (tab == .about || tab == .general), window?.isVisible == true { rebuildPage() } }
 
-    func select(_ t: SettingsTab) {
+    func select(_ t: SettingsTab, animate: Bool = true) {
+        let changed = t != tab
         tab = t
         status.stringValue = ""
         if !visibleTabs.contains(t) { search.stringValue = ""; visibleTabs = SettingsTab.allCases; sidebar.reloadData() }
         if let i = visibleTabs.firstIndex(of: t) { sidebar.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false) }
-        rebuildPage(keepingScroll: false)
+        rebuildPage(keepingScroll: false, animate: animate && changed)
     }
 
     // MARK: window
 
     private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 580), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         w.title = "Launcher Settings"
         w.isReleasedWhenClosed = false
         w.delegate = self
@@ -155,6 +187,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         w.contentView = root
 
         search.placeholderString = "Search"
+        search.setAccessibilityLabel("Search settings")
         search.delegate = self
         search.translatesAutoresizingMaskIntoConstraints = false
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tab"))
@@ -164,6 +197,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         sidebar.rowHeight = 32
         sidebar.dataSource = self
         sidebar.delegate = self
+        sidebar.setAccessibilityLabel("Settings sections")
         let side = NSScrollView()
         side.documentView = sidebar
         side.hasVerticalScroller = false
@@ -186,22 +220,22 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.borderType = .noBorder
-        let content = NSView()
-        content.translatesAutoresizingMaskIntoConstraints = false
-        [titleLabel, subtitleLabel, scroll, status].forEach(content.addSubview)
+        contentArea.wantsLayer = true
+        contentArea.translatesAutoresizingMaskIntoConstraints = false
+        [titleLabel, subtitleLabel, scroll, status].forEach(contentArea.addSubview)
         let divider = NSBox()
         divider.boxType = .separator
         divider.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(sideBox)
         root.addSubview(divider)
-        root.addSubview(content)
+        root.addSubview(contentArea)
 
         NSLayoutConstraint.activate([
             sideBox.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sideBox.topAnchor.constraint(equalTo: root.topAnchor),
             sideBox.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            sideBox.widthAnchor.constraint(equalToConstant: 210),
-            search.topAnchor.constraint(equalTo: sideBox.topAnchor, constant: 38),
+            sideBox.widthAnchor.constraint(equalToConstant: 204),
+            search.topAnchor.constraint(equalTo: sideBox.topAnchor, constant: 18),
             search.leadingAnchor.constraint(equalTo: sideBox.leadingAnchor, constant: 12),
             search.trailingAnchor.constraint(equalTo: sideBox.trailingAnchor, constant: -12),
             side.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
@@ -212,22 +246,22 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             divider.topAnchor.constraint(equalTo: root.topAnchor),
             divider.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
-            content.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            content.topAnchor.constraint(equalTo: root.topAnchor),
-            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 38),
-            titleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
-            subtitleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            subtitleLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            contentArea.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            contentArea.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            contentArea.topAnchor.constraint(equalTo: root.topAnchor),
+            contentArea.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            titleLabel.topAnchor.constraint(equalTo: contentArea.topAnchor, constant: 22),
+            titleLabel.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor, constant: 24),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
+            subtitleLabel.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor, constant: 24),
+            subtitleLabel.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor, constant: -24),
             scroll.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor),
             status.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 6),
-            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+            status.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor, constant: 24),
+            status.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor, constant: -24),
+            status.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor, constant: -10),
             status.heightAnchor.constraint(greaterThanOrEqualToConstant: 16),
         ])
         w.center()
@@ -251,6 +285,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         chip.wantsLayer = true
         chip.layer?.backgroundColor = t.color.cgColor
         chip.layer?.cornerRadius = 6
+        chip.layer?.cornerCurve = .continuous
         chip.translatesAutoresizingMaskIntoConstraints = false
         img.translatesAutoresizingMaskIntoConstraints = false
         chip.addSubview(img)
@@ -264,6 +299,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             img.centerXAnchor.constraint(equalTo: chip.centerXAnchor), img.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
         ])
         let cell = NSTableCellView()
+        cell.setAccessibilityLabel(t.title)
         stack.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4), stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor), stack.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4)])
@@ -273,40 +309,53 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     func tableViewSelectionDidChange(_ notification: Notification) {
         let r = sidebar.selectedRow
         guard visibleTabs.indices.contains(r), visibleTabs[r] != tab || scroll.documentView == nil else { return }
+        let changed = visibleTabs[r] != tab
         tab = visibleTabs[r]
         status.stringValue = ""
-        rebuildPage(keepingScroll: false)
+        rebuildPage(keepingScroll: false, animate: changed)
     }
 
     func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSSearchField) === search else { return }
         let q = search.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
         visibleTabs = q.isEmpty ? SettingsTab.allCases : SettingsTab.allCases.filter { ($0.title + " " + $0.keywords).lowercased().contains(q) }
         sidebar.reloadData()
-        if let i = visibleTabs.firstIndex(of: tab) { sidebar.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false) } else if let first = visibleTabs.first { select(first) }
+        if let i = visibleTabs.firstIndex(of: tab) { sidebar.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false) } else if let first = visibleTabs.first { select(first, animate: false) }
     }
 
     // MARK: page
 
     /// In-page refreshes keep the scroll offset so editing a lower row does not jump back to the top; switching tabs or reopening passes `false`.
-    func rebuildPage(keepingScroll: Bool = true) {
+    func rebuildPage(keepingScroll: Bool = true, animate: Bool = false) {
         let y = scroll.contentView.bounds.origin.y
         liveTimer?.invalidate(); liveTimer = nil
         handlers = []
+        if tab != .appearance { previewView = nil }
+
+        if animate && !Motion.off {
+            let t = CATransition()
+            t.type = .fade
+            t.duration = Motion.reduced ? 0.10 : 0.16
+            t.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            contentArea.layer?.add(t, forKey: "settingsPageFade")
+        }
+
         titleLabel.stringValue = tab.title
         subtitleLabel.stringValue = tab.subtitle
+        subtitleLabel.isHidden = tab.subtitle.isEmpty
         let stack = NSStackView(views: [])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         let items: [NSView]
         switch tab {
         case .general: items = generalPage()
-        case .shortcuts: items = shortcutsPage()
-        case .learning: items = learningPage()
-        case .themes: items = themesPage()
+        case .appearance: items = appearancePage()
+        case .keyboard: items = keyboardPage()
+        case .search: items = searchPage()
+        case .clipboard: items = clipboardPage()
         case .plugins: items = pluginsPage()
-        case .index: items = indexPage()
         case .privacy: items = privacyPage()
         case .advanced: items = advancedPage()
         case .about: items = aboutPage()
@@ -316,14 +365,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         doc.addSubview(stack)
         for v in items {
             stack.addArrangedSubview(v)
-            // Section headers keep a small indent; boxes and rows fill the width.
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 4),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -24),
-            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -16),
         ])
         scroll.documentView = doc
         NSLayoutConstraint.activate([
@@ -366,11 +414,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     func header(_ s: String) -> NSView {
         let l = label(s.uppercased(), size: 11, weight: .semibold, color: .secondaryLabelColor)
         let box = NSStackView(views: [l])
-        box.edgeInsets = NSEdgeInsets(top: 10, left: 4, bottom: 0, right: 0)
+        box.edgeInsets = NSEdgeInsets(top: 8, left: 4, bottom: -2, right: 0)
         return box
     }
 
-    /// A rounded block of rows with a line between them.
+    /// A rounded block of rows with a line between them; FillView updates its colors automatically on appearance changes.
     func group(_ rows: [NSView]) -> NSView {
         let stack = NSStackView(views: [])
         stack.orientation = .vertical
@@ -386,14 +434,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             stack.addArrangedSubview(r)
             r.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        let box = NSView()
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 10
-        box.layer?.borderWidth = 0.5
-        box.effectiveAppearance.performAsCurrentDrawingAppearance {
-            box.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-            box.layer?.borderColor = NSColor.separatorColor.cgColor
-        }
+        let box = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 10, border: .separatorColor)
         stack.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -408,14 +449,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         var texts: [NSView] = [label(title, weight: .medium, color: danger ? .systemRed : .labelColor, wrap: true)]
         if let subtitle { texts.append(label(subtitle, size: 11, color: .secondaryLabelColor, wrap: true)) }
         let left = NSStackView(views: texts)
-        // The text takes what the control leaves and wraps there; the cap keeps a line readable when there is no control.
-        left.widthAnchor.constraint(lessThanOrEqualToConstant: control == nil ? 520 : 380).isActive = true
+        left.widthAnchor.constraint(lessThanOrEqualToConstant: control == nil ? 540 : 370).isActive = true
         left.orientation = .vertical
         left.alignment = .leading
         left.spacing = 2
         left.setContentHuggingPriority(.defaultLow, for: .horizontal)
         var views: [NSView] = [left]
         if let control {
+            if let c = control as? NSControl, (c.accessibilityLabel()?.isEmpty ?? true) {
+                c.setAccessibilityLabel(title)
+            }
             let spacer = NSView()
             spacer.setContentHuggingPriority(.init(1), for: .horizontal)
             control.setContentHuggingPriority(.required, for: .horizontal)
@@ -426,33 +469,37 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         r.orientation = .horizontal
         r.alignment = .centerY
         r.spacing = 12
-        r.edgeInsets = NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14)
+        r.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         return r
     }
 
-    func button(_ title: String, danger: Bool = false, _ f: @escaping () -> Void) -> NSButton {
-        Widgets.button(title, danger: danger, keep: { [unowned self] in handlers.append($0) }, f)
+    func button(_ title: String, danger: Bool = false, accessibility: String? = nil, _ f: @escaping () -> Void) -> NSButton {
+        let b = Widgets.button(title, danger: danger, keep: { [unowned self] in handlers.append($0) }, f)
+        b.setAccessibilityLabel(accessibility ?? title)
+        return b
     }
 
-    func toggle(_ on: Bool, _ f: @escaping (Bool) -> Void) -> NSSwitch {
+    func toggle(_ on: Bool, accessibility: String? = nil, _ f: @escaping (Bool) -> Void) -> NSSwitch {
         let h = Handler { s in f((s as? NSSwitch)?.state == .on) }
         handlers.append(h)
         let sw = NSSwitch()
         sw.state = on ? .on : .off
         sw.target = h
         sw.action = #selector(Handler.fire(_:))
+        if let accessibility { sw.setAccessibilityLabel(accessibility) }
         return sw
     }
 
-    func segmented(_ labels: [String], selected: Int, _ f: @escaping (Int) -> Void) -> NSSegmentedControl {
+    func segmented(_ labels: [String], selected: Int, accessibility: String? = nil, _ f: @escaping (Int) -> Void) -> NSSegmentedControl {
         let h = Handler { s in f((s as? NSSegmentedControl)?.selectedSegment ?? 0) }
         handlers.append(h)
         let c = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: h, action: #selector(Handler.fire(_:)))
         c.selectedSegment = selected
+        if let accessibility { c.setAccessibilityLabel(accessibility) }
         return c
     }
 
-    func popup(_ labels: [String], selected: Int, _ f: @escaping (Int) -> Void) -> NSPopUpButton {
+    func popup(_ labels: [String], selected: Int, accessibility: String? = nil, _ f: @escaping (Int) -> Void) -> NSPopUpButton {
         let h = Handler { s in f((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
         handlers.append(h)
         let p = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -460,6 +507,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         p.selectItem(at: selected)
         p.target = h
         p.action = #selector(Handler.fire(_:))
+        if let accessibility { p.setAccessibilityLabel(accessibility) }
         return p
     }
 
@@ -480,6 +528,15 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     }
 
     func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n.formatted()) \(n == 1 ? one : many)" }
+
+    /// Formats a large count with spaces as thousands separator matching the canvas ("9 503 items").
+    func spacedCount(_ n: Int, _ one: String, _ many: String) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.groupingSeparator = " "
+        let num = f.string(from: NSNumber(value: n)) ?? "\(n)"
+        return "\(num) \(n == 1 ? one : many)"
+    }
 
     func tilde(_ p: String) -> String { (p as NSString).abbreviatingWithTildeInPath }
 
@@ -532,7 +589,7 @@ extension SettingsController {
         return true
     }
 
-    /// Presses the icon button in the row titled `title` whose accessibility label is `label` (the arrows that move a fallback have no title).
+    /// Presses the icon button in the row titled `title` whose accessibility label is `label`.
     @discardableResult func debugPress(row title: String, label: String) -> Bool {
         guard let r = debugRow(title), let b = allViews(r).compactMap({ $0 as? NSButton }).first(where: { $0.accessibilityLabel() == label }), b.isEnabled else { return false }
         b.performClick(nil)
@@ -547,11 +604,22 @@ extension SettingsController {
         return true
     }
 
-    /// Presses the sheet's button that starts with `prefix` (a title that carries a shortcut cannot be typed exactly).
+    /// Presses the sheet's button that starts with `prefix`.
     @discardableResult func debugClickSheet(startingWith prefix: String) -> Bool {
         guard let b = allViews(window?.attachedSheet?.contentView).compactMap({ $0 as? NSButton }).first(where: { $0.title.hasPrefix(prefix) }) else { return false }
         b.performClick(nil)
         return true
+    }
+
+    /// Returns any interactive control on the current page that lacks a VoiceOver accessibility label.
+    var debugUnlabeledControls: [String] {
+        allViews(scroll.documentView).compactMap { v -> String? in
+            guard let c = v as? NSControl, c.isAccessibilityElement(), !(v is NSTextField) || (v as? NSTextField)?.isEditable == true else { return nil }
+            let lbl = c.accessibilityLabel() ?? ""
+            let title = (c as? NSButton)?.title ?? ""
+            if lbl.isEmpty && title.isEmpty { return String(describing: type(of: c)) }
+            return nil
+        }
     }
 
     var debugHasSheet: Bool { window?.attachedSheet != nil }

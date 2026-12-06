@@ -45,3 +45,4 @@ char *lp_warnings(PluginHandle *h);
 char *lp_list(PluginHandle *h);
 char *lp_inspect(const char *dir);
 void lp_reload(PluginHandle *h);
+void lp_set_disabled(PluginHandle *h, const char *names_json);

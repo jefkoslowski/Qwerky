@@ -213,7 +213,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugToastFace: (text: String, label: NSRect, capsule: NSRect, radius: CGFloat, window: Int, visible: Bool) { toast.debugFace }
     /// False for snapshots, which capture a settled panel.
     var animates = true
-    private var moves: Bool { animates && !Motion.reduced }
+    private var moves: Bool { animates && !Motion.reduced && !Motion.off }
+    /// Opens Settings when the person presses ⌘, inside the panel (keeps Settings reachable even when Show Launcher in is Neither).
+    var onSettings: (() -> Void)?
     /// Seconds after the last key before Search draws its result list; 0 draws it with every key. Only the real app and `--pause-proof` set it,
     /// so every other proof and snapshot sees the list at once.
     var listPause: TimeInterval = 0 { didSet { if listPause == 0 { revealList() } } }
@@ -494,7 +496,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if fading {
             // A direct alphaValue set would not stop the running fade-out; an animator group replaces it.
             NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.08; panel.animator().alphaValue = 1 }
-        } else if !wasVisible && animates {
+        } else if !wasVisible && animates && !Motion.off {
             // Opaque and sharp from the first frame, so the text is readable at once: only the face's size moves, in the canvas's 340 ms
             // spring from 92%. Reduce Motion fades over 100 ms instead and never scales.
             if Motion.reduced {
@@ -534,7 +536,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         endSheet()
         confirming = nil
         pulsing = false
-        guard animates else { panel.orderOut(nil); return }
+        guard animates && !Motion.off else { panel.orderOut(nil); return }
         hiding = true
         // 140 ms to 96% with a light blur; Reduce Motion fades over 100 ms and does not scale or blur.
         if !Motion.reduced { backdrop.scaleOut(to: Shell.closeScale, duration: Shell.closeDuration); backdrop.blurOut(radius: Shell.closeBlur, duration: Shell.closeDuration) }
@@ -944,7 +946,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if mode == .clipboard {
                 let status = history?.access ?? .off
                 let notice: String? = switch status {
-                case .off: "Clipboard history is off. Turn it on in Settings › Privacy."
+                case .off: "Clipboard history is off. Turn it on in Settings › Clipboard."
                 case .waiting: "Waiting for you to allow Launcher under Privacy & Security › Paste from Other Apps."
                 case .denied: "macOS is blocking Launcher from reading the clipboard. Change it under Privacy & Security › Paste from Other Apps."
                 case .ok: nil
@@ -1814,7 +1816,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         host.isHidden = false
         listHost?.alphaValue = 0
         previewHost?.alphaValue = 0
-        guard animates else { host.alphaValue = 1; announceSheet(); return }
+        guard animates && !Motion.off else { host.alphaValue = 1; announceSheet(); return }
         host.alphaValue = 0
         // A full-motion sheet also grows from 97%; with Reduce Motion it only fades, in 100 ms.
         if !Motion.reduced, let layer = host.layer {
@@ -1869,6 +1871,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             assignShortcut(Hotkey(key: UInt32(e.keyCode), mods: mods), to: h)
             return true
         }
+        if flags == .command && e.keyCode == 43 { hide(); onSettings?(); return true }
         if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) { setMode(m); return true }
         if mode == .leader && flags.isSubset(of: .shift) { return leaderKey(e) }
         if mode == .emoji && flags == .command && (e.keyCode == 36 || e.keyCode == 76) { runEmoji(paste: true); return true }
@@ -1992,7 +1995,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .hide:
             next.hidden.append(h.path)
             _ = commit(next)
-            notify("Hid \(h.name) from results. Show it again in Settings › Shortcuts & aliases", typed: "", path: h.path)
+            notify("Hid \(h.name) from results. Show it again in Settings › Keyboard", typed: "", path: h.path)
             update(query: field.stringValue)
         case .forget:
             confirming = .forget(h)

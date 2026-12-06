@@ -46,10 +46,13 @@ enum Shell {
 
     // MARK: colour
 
+    /// Settings > Appearance > Ring follows the mode's color (glass themes only).
+    static var ringFollowsMode = true
+
     /// The colour a mode wears on glass themes: the ring, the chip's dot and the selected row. Search takes the theme's accent (the system
     /// blue in Liquid and Daylight). Quicksilver Classic and Retro Phosphor keep their own accent in every mode so their look stays whole.
     static func color(_ m: Mode, _ t: Theme) -> NSColor {
-        guard t.material == "glass" else { return t.accent }
+        guard t.material == "glass", ringFollowsMode else { return t.accent }
         switch m {
         case .search: return t.accent
         case .text: return Theme.color("#30D158")

@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One watcher per indexed folder, by its path.
     var indexWatchers: [String: AppWatcher] = [:]
     var refresher: IndexRefresher?
+    var isRebuildingIndex = false
     var hotkeyOK = false
     var clipboardHotkeyOK = false
     private var clipboardItem: NSMenuItem?
@@ -20,12 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pauseItem: NSMenuItem?
     var firstRun: FirstRunController?
 
-    /// ⇧⌘V is held system-wide only while the clipboard history is on, so a person who never turns it on keeps it in their other apps.
+    /// The clipboard shortcut is held system-wide only while the clipboard history is on, so a person who never turns it on keeps it in their other apps.
     /// The menu item shows it only while the registration holds, so the menu never promises a shortcut another app owns.
     func syncClipboardHotkey() {
         if prefs.clipboardOn {
-            clipboardHotkeyOK = hotkeys.registerClipboard(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey)))
-            if !clipboardHotkeyOK { Log.shared.error("⇧⌘V is taken by another app, so Clipboard History has no shortcut.") }
+            clipboardHotkeyOK = hotkeys.registerClipboard(prefs.clipboardHotkey)
+            if !clipboardHotkeyOK { Log.shared.error("\(prefs.clipboardHotkey.text) is taken by another app, so Clipboard History has no shortcut.") }
         } else {
             hotkeys.unregisterClipboard()
             clipboardHotkeyOK = false
@@ -37,8 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open Launcher shows the main shortcut when its key has a name a menu can draw (Space or one character).
     func syncMenuKeys() {
         let held = !hotkeys.paused
-        clipboardItem?.keyEquivalent = held && clipboardHotkeyOK ? "v" : ""
-        clipboardItem?.keyEquivalentModifierMask = held && clipboardHotkeyOK ? [.command, .shift] : []
+        let ck = prefs.clipboardHotkey
+        let cname = ck.key == UInt32(kVK_Space) ? " " : ck.keyName.count == 1 ? ck.keyName.lowercased() : ""
+        clipboardItem?.keyEquivalent = held && clipboardHotkeyOK ? cname : ""
+        var cf: NSEvent.ModifierFlags = []
+        if ck.mods & UInt32(cmdKey) != 0 { cf.insert(.command) }
+        if ck.mods & UInt32(optionKey) != 0 { cf.insert(.option) }
+        if ck.mods & UInt32(controlKey) != 0 { cf.insert(.control) }
+        if ck.mods & UInt32(shiftKey) != 0 { cf.insert(.shift) }
+        clipboardItem?.keyEquivalentModifierMask = held && clipboardHotkeyOK ? cf : []
         let k = prefs.hotkey
         let name = k.key == UInt32(kVK_Space) ? " " : k.keyName.count == 1 ? k.keyName.lowercased() : ""
         openItem?.keyEquivalent = held && hotkeyOK ? name : ""
@@ -134,10 +142,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RunLoop.main.add(press, forMode: .common)
         }
         #endif
-        let t = themes.load(themes.choice)
+        plugins.setDisabled(prefs.disabledPlugins)
+        Motion.preference = prefs.animations
+        Shell.ringFollowsMode = prefs.ringFollowsMode
+        let t = effectiveTheme(nil)
         // A choice saved under an old theme id moves to the theme that replaced it.
         if t.warning == nil && t.id != themes.choice { themes.setChoice(t.id) }
         panel = PanelController(core: core, plugins: plugins, theme: t.theme)
+        panel.onSettings = { [weak self] in self?.settings.show() }
         panel.themeWarning = core.warningLine(theme: t.warning)
         panel.setScale(prefs.panelSize.scale)
         panel.opensOnMainDisplay = prefs.appearOn == .main
@@ -164,7 +176,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.onItems = { [weak self] in self?.setItems($0) ?? false }
         if !hotkeyOK { Log.shared.error("The shortcut \(prefs.hotkey.text) is taken by another app.") }
         let refresher = IndexRefresher(core: core) { [weak self] in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.panel.reload(); self?.settings.refreshIndex() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self?.isRebuildingIndex = false
+                self?.panel.reload()
+                self?.settings.refreshIndex()
+            } }
         }
         self.refresher = refresher
         settings = SettingsController(core: core, plugins: plugins, themes: themes, panel: panel, host: self)
@@ -403,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.show()
                 try? await Task.sleep(for: .seconds(1))
                 settings.refreshIndex()
-                settings.show(.index)
+                settings.show(.search)
                 print("Settings folder lines when captured:\n\(settings.debugPageText)")
                 settings.captureScreen(to: "\(dir)/settings-index.png")
                 print("windowNumber=\(settings.windowNumber)")
@@ -412,163 +428,188 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         } else if let i = args.firstIndex(of: "--settings-tabs-proof"), args.count > i + 1 {
-            // Every Settings tab and alert, driven through the real controls over a scratch data folder; pictures are screen captures of the window.
+            // Every canvas Settings section and confirmation sheet, driven through the real controls over scratch folders; pictures are screen captures of the window in dark and light appearances.
             let dir = args[i + 1]
             let env = ProcessInfo.processInfo.environment
             if env["LAUNCHER_DATA_DIR"] == nil || env["LAUNCHER_INDEX_DIRS"] == nil || env["LAUNCHER_LOG_DIR"] == nil { print("The Settings proof needs LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS and LAUNCHER_LOG_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             Task { @MainActor in
-                @MainActor func pause(_ s: Double = 0.5) async { try? await Task.sleep(for: .seconds(s)) }
-                @MainActor func shot(_ name: String) async { await pause(0.6); settings.captureScreen(to: "\(dir)/\(name).png") }
-                @MainActor func line(_ s: String) { print(s); fflush(stdout) }
+                var failed = 0
+                @MainActor func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+                    if !ok { failed += 1 }
+                    print("\(ok ? "ok  " : "FAIL") \(what)\(ok ? "" : " — " + detail())"); fflush(stdout)
+                }
+                @MainActor func pause(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
+                @MainActor func shot(_ name: String) async { await pause(0.5); settings.captureScreen(to: "\(dir)/\(name).png") }
                 let safari = core.search("saf").first!.path, calc = core.search("calc").first!.path
                 for _ in 0..<3 { core.learn("sfi", path: safari) }
                 core.learn("cal", path: calc)
-                core.setAlias("web", path: safari)
-                await pause(1.5)
-                settings.show(.general); await pause(1.0)
-                await shot("1-general")
-                settings.debugUse(row: "Panel size", segment: 0); await pause(0.2)
-                line("Panel size Compact: prefs=\(prefs.panelSize.rawValue) panel scale=\(panel.scale)")
-                settings.debugUse(row: "Panel size", segment: 2); await pause(0.2)
-                line("Panel size Large: prefs=\(prefs.panelSize.rawValue) panel scale=\(panel.scale)")
+                core.setAlias("sf", path: safari)
+                await pause(1.2)
+
+                // Capture all 9 sections in dark and light appearances and check VoiceOver labels.
+                for (idx, t) in SettingsTab.allCases.enumerated() {
+                    settings.window?.appearance = NSAppearance(named: .darkAqua)
+                    settings.show(t); await pause(0.35)
+                    check("\(t.title): every control has a VoiceOver label", settings.debugUnlabeledControls.isEmpty, "\(settings.debugUnlabeledControls)")
+                    await shot("\(idx + 1)-\(t.title.lowercased())-dark")
+                    settings.window?.appearance = NSAppearance(named: .aqua)
+                    settings.rebuildPage(); await pause(0.35)
+                    await shot("\(idx + 1)-\(t.title.lowercased())-light")
+                }
+                settings.window?.appearance = nil
+
+                // 1. General: Panel size, Appear on, Show results, Show Launcher in (including Neither + ⌘, + reopen).
+                settings.show(.general); await pause(0.4)
+                check("General defaults Show results to After a pause", prefs.resultsAfterPause)
+                settings.debugUse(row: "Show results", segment: 0); await pause(0.15)
+                check("Show results switches to As you type", !prefs.resultsAfterPause)
+                settings.debugUse(row: "Show results", segment: 1)
+                settings.debugUse(row: "Panel size", segment: 0); await pause(0.15)
+                check("Panel size Compact updates scale", prefs.panelSize == .compact && abs(panel.scale - 128.0 / 148.0) < 0.01)
+                settings.debugUse(row: "Panel size", segment: 2); await pause(0.15)
+                check("Panel size Large updates scale", prefs.panelSize == .large && abs(panel.scale - 172.0 / 148.0) < 0.01)
                 settings.debugUse(row: "Panel size", segment: 1)
                 settings.debugUse(row: "Appear on", segment: 1)
-                line("Appear on Main display: prefs=\(prefs.appearOn.rawValue) panel opensOnMainDisplay=\(panel.opensOnMainDisplay)")
+                check("Appear on Main display", prefs.appearOn == .main && panel.opensOnMainDisplay)
                 settings.debugUse(row: "Appear on", segment: 0)
-                settings.debugUse(row: "Show icon in the menu bar"); await pause(0.2)
-                line("Menu bar icon off (Dock icon is off): kept on=\(prefs.showMenuIcon) statusItem visible=\(item.isVisible) status line=\"\(settings.debugStatus)\"")
-                settings.debugUse(row: "Show icon in the Dock"); await pause(0.5)
-                line("Dock icon on: prefs=\(prefs.showDockIcon) activation policy regular=\(NSApp.activationPolicy() == .regular)")
-                settings.debugUse(row: "Show icon in the menu bar"); await pause(0.2)
-                line("Menu bar icon off (Dock icon on): prefs=\(prefs.showMenuIcon) statusItem visible=\(item.isVisible)")
-                settings.debugUse(row: "Show icon in the menu bar"); settings.debugUse(row: "Show icon in the Dock"); await pause(0.3)
-                line("Icons restored: menu=\(item.isVisible) dock regular=\(NSApp.activationPolicy() == .regular)")
-                settings.show(.general); await pause()
-                // Alert 1: Record shortcut, then a real key combination through the sheet.
-                settings.debugClick("Record…"); await pause(0.6)
-                line("Record sheet: \(settings.debugSheetText)")
-                await shot("2-alert-record")
-                settings.debugKeyDown(code: UInt16(kVK_ANSI_L), modifiers: [.control, .option, .command]); await pause(0.8)
-                line("After ⌃⌥⌘L: prefs hotkey=\(prefs.hotkey.text) registered=\(hotkeys.current?.text ?? "none") status=\"\(settings.debugStatus)\"")
-                // Alert 2: a combination another app already holds.
+                // Show Launcher in: Neither allowed; config.toml parses cleanly; ⌘, in panel and reopen open Settings.
+                settings.debugUse(row: "Show Launcher in", segment: 3); await pause(0.3)
+                check("Show Launcher in Neither hides menu bar and Dock", !prefs.showMenuIcon && !prefs.showDockIcon && !item.isVisible && NSApp.activationPolicy() == .accessory)
+                let savedToml = (try? String(contentsOfFile: Prefs.path(in: dataDir), encoding: .utf8)) ?? ""
+                if case .success(let reparsed) = Prefs.parse(savedToml) {
+                    check("Neither persists and reparses cleanly in config.toml", !reparsed.showMenuIcon && !reparsed.showDockIcon)
+                } else {
+                    check("Neither persists and reparses cleanly in config.toml", false, "parse failed")
+                }
+                settings.debugClose(); await pause(0.2)
+                panel.show(); await pause(0.2)
+                panel.debugKey(",", code: 43, modifiers: .command); await pause(0.4)
+                check("⌘, in the panel opens Settings when Show Launcher in is Neither", settings.window?.isVisible == true)
+                settings.debugClose(); await pause(0.2)
+                _ = self.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false); await pause(0.3)
+                check("Reopening the app opens Settings when Show Launcher in is Neither", settings.window?.isVisible == true)
+                settings.show(.general); settings.debugUse(row: "Show Launcher in", segment: 0); await pause(0.2)
+
+                // 2. Appearance: Liquid rename + legacy liquid-dark, Appearance Auto/Light/Dark, Material Solid, Ring follows mode, Animations Off.
+                let legacy = themes.load("liquid-dark")
+                check("Legacy liquid-dark resolves to Liquid without warning", legacy.id == "liquid" && legacy.theme.name == "Liquid" && legacy.warning == nil)
+                settings.show(.appearance); await pause(0.3)
+                settings.debugUse(row: "Appearance", segment: 1); await pause(0.2)
+                check("Appearance Light turns Liquid light", prefs.appearance == .light && !panel.theme.isDark)
+                settings.debugUse(row: "Appearance", segment: 2); await pause(0.2)
+                check("Appearance Dark turns Liquid dark", prefs.appearance == .dark && panel.theme.isDark)
+                settings.debugPick("daylight"); await pause(0.2)
+                check("Daylight stays light even when Appearance is Dark", !panel.theme.isDark)
+                settings.debugPick("liquid"); await pause(0.2)
+                settings.debugUse(row: "Material", segment: 1); await pause(0.2)
+                check("Material Solid makes Liquid opaque solid", prefs.material == .solid && panel.theme.material == "solid")
+                settings.debugUse(row: "Material", segment: 0); await pause(0.2)
+                settings.debugUse(row: "Ring follows the mode's color"); await pause(0.2)
+                check("Ring follows mode color off keeps accent color in Text mode", !prefs.ringFollowsMode && Shell.color(.text, panel.theme) == panel.theme.accent)
+                settings.debugUse(row: "Ring follows the mode's color"); await pause(0.2)
+                settings.debugUse(row: "Animations", segment: 2); await pause(0.2)
+                check("Animations Off disables Motion", prefs.animations == .off && Motion.off)
+                settings.debugUse(row: "Animations", segment: 0)
+
+                // 3. Keyboard: global shortcut recorder + conflict, visual Leader editor (comments/order + duplicate rejection), Aliases, no Mode rows.
+                settings.show(.keyboard); await pause(0.3)
+                check("Keyboard omits Mode rows", !settings.debugPageText.contains("Search mode"))
+                settings.debugClick(row: "Open Launcher", button: "Record"); await pause(0.5)
+                settings.debugKeyDown(code: UInt16(kVK_ANSI_L), modifiers: [.control, .option, .command]); await pause(0.6)
+                check("Record sets global shortcut to ⌃ ⌥ ⌘ L", prefs.hotkey.text == "⌃ ⌥ ⌘ L", "got \(prefs.hotkey.text)")
                 let other = HotkeyCenter()
-                line("Another holder registers ⌥⌘J: \(other.register(Hotkey(key: UInt32(kVK_ANSI_J), mods: UInt32(optionKey | cmdKey))))")
-                settings.debugClick("Record…"); await pause(0.6)
-                settings.debugKeyDown(code: UInt16(kVK_ANSI_J), modifiers: [.option, .command]); await pause(1.0)
-                line("Conflict sheet: \(settings.debugSheetText)")
-                await shot("3-alert-conflict")
-                line("Current shortcut while the conflict sheet is open: \(hotkeys.current?.text ?? "none")")
-                line("Sheet button pressed: \(settings.debugClickSheet(startingWith: "Use ")))"); await pause(0.8)
-                line("After the alternative: prefs hotkey=\(prefs.hotkey.text) registered=\(hotkeys.current?.text ?? "none")")
-                settings.show(.general); await pause(0.3)
-                await shot("4-general-after-record")
-                settings.show(.shortcuts); await pause()
-                await shot("5-shortcuts")
-                line("Shortcuts page:\n\(settings.debugPageText)")
-                settings.debugClick("Remove"); await pause(0.3)
-                line("Alias web removed through its button: aliases=\(core.aliases.map(\.alias))")
-                settings.show(.learning); await pause()
-                await shot("6-learning")
-                settings.debugUse(row: "Learn from use"); await pause(0.2)
+                _ = other.register(Hotkey(key: UInt32(kVK_ANSI_J), mods: UInt32(optionKey | cmdKey)))
+                settings.debugClick(row: "Open Launcher", button: "Record"); await pause(0.5)
+                settings.debugKeyDown(code: UInt16(kVK_ANSI_J), modifiers: [.option, .command]); await pause(0.7)
+                check("Conflict sheet offers alternative", settings.debugHasSheet && settings.debugSheetText.contains("already used"))
+                settings.debugClickSheet(startingWith: "Use "); await pause(0.6)
+
+                // Leader editor: preserve custom comment and order, refuse duplicate key inline, add/reorder/remove.
+                let leaderPath = dataDir + "/" + Leader.fileName
+                let customLeader = "# My custom comment\na = Applications\na s = Safari | open /Applications/Safari.app\na t = Terminal | open /System/Applications/Utilities/Terminal.app\n# Section two\nf = Folders\nf d = Downloads | open ~/Downloads\n"
+                try? customLeader.write(toFile: leaderPath, atomically: true, encoding: .utf8)
+                settings.rebuildPage(); await pause(0.2)
+                let dupErr = settings.addLeaderEntry(parentKeys: ["a"], key: "s", label: "Duplicate", target: "/Applications/Safari.app")
+                check("Leader editor refuses repeated key inline", dupErr != nil && settings.leaderInlineError != nil && settings.debugPageText.contains("already used"))
+                let okErr = settings.addLeaderEntry(parentKeys: ["a"], key: "n", label: "Notes", target: "/System/Applications/Notes.app")
+                check("Leader editor adds new key cleanly", okErr == nil)
+                settings.reorderLeaderEntry(parentKeys: ["a"], from: 0, to: 1)
+                let savedLeader = (try? String(contentsOfFile: leaderPath, encoding: .utf8)) ?? ""
+                check("Leader editor preserves comments and reorders siblings", savedLeader.contains("# My custom comment") && savedLeader.contains("# Section two") && savedLeader.range(of: "a t =")!.lowerBound < savedLeader.range(of: "a s =")!.lowerBound)
+                settings.removeLeaderEntry(path: ["a", "n"])
+                let afterRemove = (try? String(contentsOfFile: leaderPath, encoding: .utf8)) ?? ""
+                check("Leader editor removes key while keeping comments", !afterRemove.contains("a n =") && afterRemove.contains("# My custom comment"))
+
+                // 4. Search: Folders + Learning + Fallbacks on one page, Forget All… confirmation keeps aliases.
+                settings.show(.search); await pause(0.4)
+                check("Search shows Folders, Learning and When nothing matches together", settings.debugPageText.contains("names only") && settings.debugPageText.contains("Learn from what I open") && settings.debugPageText.contains("Create alias"))
+                settings.debugUse(row: "Learn from what I open"); await pause(0.15)
                 core.learn("zzz", path: safari)
-                line("Learn from use off, then choosing an item: abbreviations=\(core.learning().abbreviations) (was 2)")
-                settings.debugUse(row: "Learn from use")
-                line("Keep history for default: \(prefs.keepDays) days (0 is forever); config shows keep_history_days")
-                settings.debugClick("Forget"); await pause(0.3)
-                line("Forget on the first row: top=\(core.learning().top.map(\.abbreviation))")
-                core.setAlias("web", path: safari)
-                settings.show(.learning); await pause(0.3)
-                settings.debugClick("Forget everything…"); await pause(0.6)
-                line("Forget sheet: \(settings.debugSheetText)")
-                await shot("7-alert-forget")
-                settings.debugClick("Forget everything"); await pause(0.4)
-                line("After Forget everything: \(core.learning().abbreviations) abbreviations, \(core.learning().launches) launches, aliases kept=\(core.aliases.count)")
-                settings.show(.themes); await pause()
-                await shot("8-themes")
-                settings.show(.plugins); await pause()
-                await shot("9-plugins")
-                line("Plugins page:\n\(settings.debugPageText)")
-                // Alert 4: installing a plugin folder.
-                let src = dir + "/plugin-src/shout"
-                try? FileManager.default.createDirectory(atPath: src, withIntermediateDirectories: true)
-                try? "name = \"Shout\"\nversion = \"0.2.0\"\npermissions = [\"clipboard\"]\n".write(toFile: src + "/plugin.toml", atomically: true, encoding: .utf8)
-                try? "return { query = function(q) if q:sub(1, 6) == \"shout \" then return { { title = q:sub(7):upper(), action = { kind = \"copy\", text = q:sub(7):upper() } } } end return {} end }".write(toFile: src + "/main.luau", atomically: true, encoding: .utf8)
-                settings.confirmInstall(URL(fileURLWithPath: src)); await pause(0.6)
-                line("Install sheet: \(settings.debugSheetText)")
-                await shot("10-alert-install")
-                settings.debugClick("Install"); await pause(0.6)
-                line("After Install: plugins=\(plugins.list.plugins.map { "\($0.name) \($0.version)" }) in folder=\(FileManager.default.fileExists(atPath: dataDir + "/plugins/shout/main.luau"))")
-                line("Typing 'shout hi' now answers: \(plugins.search("shout hi").hits.map(\.name))")
+                check("Learn off records nothing", core.learning().abbreviations == 2)
+                settings.debugUse(row: "Learn from what I open")
+                settings.debugUse(row: "Keep learned data", segment: 0); await pause(0.15)
+                check("Keep learned data 30 days saved", prefs.keepDays == 30)
+                settings.debugClick("Forget All…"); await pause(0.5)
+                check("Forget All… opens confirmation sheet", settings.debugHasSheet)
+                settings.debugClick("Forget All"); await pause(0.4)
+                check("Forget All clears learning and keeps aliases", core.learning().abbreviations == 0 && core.aliases.count == 1)
+
+                // 5. Clipboard: turning off keeps stored entries until Clear… confirms.
+                let clipBefore = history.entries.count
+                history.add("kept-when-off", app: "Proof")
+                await pause(0.2)
+                settings.show(.clipboard); await pause(0.3)
+                settings.debugUse(row: "Keep a clipboard history"); await pause(0.2)
+                settings.debugUse(row: "Keep a clipboard history"); await pause(0.2)
+                check("Turning clipboard history off keeps stored entries", history.entries.count == clipBefore + 1)
+                settings.debugClick("Clear…"); await pause(0.5)
+                check("Clear… opens confirmation sheet", settings.debugHasSheet)
+                settings.debugClick("Clear History"); await pause(0.4)
+                check("Clear History erases entries", history.entries.isEmpty)
+
+                // 6. Plugins: per-plugin switch silences disabled plugin, Sandbox On shown, install works.
                 settings.show(.plugins); await pause(0.3)
-                settings.confirmInstall(URL(fileURLWithPath: dir + "/plugin-src/missing")); await pause(0.5)
-                line("Install of a folder without a plugin: \(settings.debugSheetText)")
-                settings.debugClick("OK"); await pause(0.3)
-                settings.show(.index); await pause(0.5)
-                await shot("11-index")
-                line("Index page:\n\(settings.debugPageText)")
-                let extra = dir + "/extra-folder"
-                try? FileManager.default.createDirectory(atPath: extra, withIntermediateDirectories: true)
-                FileManager.default.createFile(atPath: extra + "/extra-nome-unico.txt", contents: Data("x".utf8))
-                FileManager.default.createFile(atPath: extra + "/.oculto-unico.txt", contents: Data("x".utf8))
-                self.change { p in p.indexFolders = (p.indexFolders ?? core.indexRoots) + [extra] }
-                await pause(1.5)
-                line("Folder added: roots=\(core.indexRoots.map { ($0 as NSString).lastPathComponent }) finds extra-nome-unico=\(core.searchAll("extra-nome-unico").first?.name ?? "none") finds oculto-unico=\(core.searchAll("oculto-unico").first?.name ?? "none")")
-                settings.debugUse(row: "Ignore hidden files and folders"); await pause(1.5)
-                line("Ignore hidden off, rebuilt: finds oculto-unico=\(core.searchAll("oculto-unico").first?.name ?? "none")")
-                settings.debugUse(row: "Ignore hidden files and folders")
-                settings.show(.index); await pause(0.3)
-                settings.debugClick("Remove"); await pause(0.8)
-                line("First folder removed: roots=\(core.indexRoots.map { ($0 as NSString).lastPathComponent })")
-                settings.show(.index); await pause()
-                await shot("12-index-after")
-                settings.show(.privacy); await pause()
-                await shot("13-privacy")
-                line("Privacy page:\n\(settings.debugPageText)")
-                // Type in the panel so the diagnostics have real samples.
-                panel.animates = true
-                for _ in 0..<5 { panel.toggle(); try? await Task.sleep(for: .milliseconds(300)); for c in "saf" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) }; panel.hide(); try? await Task.sleep(for: .milliseconds(300)) }
-                settings.window?.makeKeyAndOrderFront(nil)
-                settings.show(.advanced); await pause(1.2)
-                await shot("14-advanced")
-                line("Advanced page:\n\(settings.debugPageText)")
-                settings.debugClick("Reveal"); await pause(0.3)
-                line("config.toml written: \(FileManager.default.fileExists(atPath: dataDir + "/config.toml"))")
-                line(try! String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8))
-                settings.debugUse(row: "Log level", segment: 2); await pause(0.2)
-                Log.shared.debug("proof debug line")
-                Log.shared.error("proof error line")
-                line("Log level Debug writes to \(Log.file): \((try? String(contentsOfFile: Log.file, encoding: .utf8))?.split(separator: "\n").suffix(2).joined(separator: " / ") ?? "nothing")")
-                // Import: a changed file applies; a broken one is refused with an alert and changes nothing.
-                try? "panel_size = \"large\"\nlearn_from_use = false\nkeep_history_days = 90\nshow_menu_icon = true\nlog_level = \"errors\"\ntheme = \"daylight\"\n".write(toFile: dir + "/import-ok.toml", atomically: true, encoding: .utf8)
-                settings.importConfig(from: dir + "/import-ok.toml"); await pause(0.5)
-                line("Imported: size=\(prefs.panelSize.rawValue) learn=\(prefs.learn) keep=\(prefs.keepDays) theme=\(themes.choice) panel theme=\(panel.theme.name) status=\"\(settings.debugStatus)\"")
-                try? "panel_size = \"huge\"\n".write(toFile: dir + "/import-bad.toml", atomically: true, encoding: .utf8)
-                settings.importConfig(from: dir + "/import-bad.toml"); await pause(0.6)
-                line("Import of a bad file: \(settings.debugSheetText); size still \(prefs.panelSize.rawValue)")
-                await shot("15-alert-import-refused")
-                settings.debugClick("OK"); await pause(0.3)
-                settings.debugClick("Reset settings…"); await pause(0.5)
-                line("Reset sheet: \(settings.debugSheetText)")
-                settings.debugClick("Reset settings"); await pause(0.6)
-                line("After reset: size=\(prefs.panelSize.rawValue) learn=\(prefs.learn) keep=\(prefs.keepDays) theme=\(themes.choice) hotkey=\(prefs.hotkey.text) registered=\(hotkeys.current?.text ?? "none") folders=\(core.indexRoots.count) aliases kept=\(core.aliases.count)")
-                settings.show(.about); await pause(0.5)
-                await shot("16-about")
-                line("About page:\n\(settings.debugPageText)")
+                check("Plugins shows Sandbox On and built-in plugins", settings.debugPageText.contains("On") && settings.debugPageText.contains("Calculator"))
+                check("Calculator answers before switching off", !plugins.search("12*3").hits.isEmpty)
+                settings.debugUse(row: "Calculator"); await pause(0.2)
+                check("Switching Calculator off returns no answers", plugins.search("12*3").hits.isEmpty && prefs.disabledPlugins.contains("Calculator"))
+                settings.debugUse(row: "Calculator"); await pause(0.2)
+                check("Switching Calculator back on restores answers", !plugins.search("12*3").hits.isEmpty)
+
+                // 7. Advanced: Not measured yet before first reading, then measured values, Export/Import, Reset…
+                settings.show(.advanced); await pause(0.3)
+                check("Advanced shows Not measured yet before first panel timing", settings.debugPageText.contains("Not measured yet"))
+                try? "panel_size = \"large\"\nlearn_from_use = false\nkeep_history_days = 365\nshow_menu_icon = false\nshow_dock_icon = false\nlog_level = \"errors\"\ntheme = \"daylight\"\n".write(toFile: dir + "/import-ok.toml", atomically: true, encoding: .utf8)
+                settings.importConfig(from: dir + "/import-ok.toml"); await pause(0.4)
+                check("Import applies readable TOML including Neither", prefs.panelSize == .large && !prefs.showMenuIcon && !prefs.showDockIcon && themes.choice == "daylight")
+                settings.debugClick("Reset…"); await pause(0.5)
+                settings.debugClick("Reset settings"); await pause(0.5)
+                check("Reset restores defaults", prefs.panelSize == .regular && themes.choice == "liquid")
+
+                // 8. About: centered icon, version, signing state, Licenses sheet.
+                settings.show(.about); await pause(0.3)
+                check("About shows version and signing state", settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed"))
                 settings.debugClick("Licenses"); await pause(0.4)
-                line("Licenses sheet: \(settings.debugSheetText)")
-                settings.debugClick("OK")
+                check("Licenses opens sheet", settings.debugHasSheet)
+                settings.debugClick("OK"); await pause(0.2)
+
+                // 9. Privacy: Delete… confirmation sheet.
                 settings.show(.privacy); await pause(0.3)
-                settings.debugClick("Delete all data…"); await pause(0.5)
-                line("Delete sheet: \(settings.debugSheetText)")
-                await shot("17-alert-delete")
-                settings.debugClick("Delete all data"); await pause(0.6)
-                line("After Delete all data: config=\(FileManager.default.fileExists(atPath: dataDir + "/config.toml")) learned.bin=\(FileManager.default.fileExists(atPath: dataDir + "/learned.bin")) aliases=\(core.aliases.count) plugins folder kept=\(FileManager.default.fileExists(atPath: dataDir + "/plugins/shout/main.luau"))")
-                // Sidebar search.
-                settings.search.stringValue = "hidden"
-                settings.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
-                line("Search 'hidden' shows tabs: \(settings.visibleTabs.map(\.title))")
-                exit(0)
+                check("Privacy shows Everything stays on this Mac and real permissions", settings.debugPageText.contains("Everything stays on this Mac") && settings.debugPageText.contains("Accessibility"))
+                settings.debugClick("Delete…"); await pause(0.5)
+                check("Delete… opens confirmation sheet", settings.debugHasSheet)
+                settings.debugClick("Delete all data"); await pause(0.5)
+                check("Delete all data erases learned.bin and aliases", !FileManager.default.fileExists(atPath: dataDir + "/learned.bin") && core.aliases.isEmpty)
+
+                // Sidebar search filters the 9 sections.
+                settings.search.stringValue = "leader"
+                settings.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: settings.search))
+                check("Sidebar search 'leader' filters to Keyboard", settings.visibleTabs == [.keyboard], "got \(settings.visibleTabs)")
+
+                settings.debugClose()
+                print(failed == 0 ? "ALL OK" : "FAILED: \(failed)"); fflush(stdout)
+                exit(failed == 0 ? 0 : 1)
             }
         } else if let i = args.firstIndex(of: "--first-run-proof"), args.count > i + 1 {
             // Walks the five first-run steps and the menu bar menu over scratch folders (LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS); used by validation.
@@ -714,9 +755,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Secondary labels and selected rows measured over a dark and a light backdrop in every mode, over a scratch data folder and a private clipboard.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The contrast proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
-            let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid-dark", "daylight", "quicksilver-classic", "retro-phosphor"]
+            let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid", "daylight", "quicksilver-classic", "retro-phosphor"]
             let states = args.firstIndex(of: "--states").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil }
-            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid-dark", "daylight"], stateNames: states)
+            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid", "liquid-dark", "daylight"], stateNames: states)
         } else if let i = args.firstIndex(of: "--update-proof"), args.count > i + 1 {
             // Update checks, downloads, signature checks, the dialog and the install over scratch files; never reads a real feed.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The update proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
@@ -954,6 +995,21 @@ extension AppDelegate: SettingsHost {
         if old.showMenuIcon != next.showMenuIcon { item.isVisible = next.showMenuIcon }
         if old.showDockIcon != next.showDockIcon { NSApp.setActivationPolicy(next.showDockIcon ? .regular : .accessory) }
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }
+        if old.appearance != next.appearance || old.material != next.material {
+            let r = effectiveTheme(nil)
+            panel.apply(r.theme)
+            panel.themeWarning = core.warningLine(theme: r.warning)
+        }
+        if old.ringFollowsMode != next.ringFollowsMode {
+            Shell.ringFollowsMode = next.ringFollowsMode
+            panel.apply(panel.theme)
+        }
+        if old.animations != next.animations { Motion.preference = next.animations }
+        if old.disabledPlugins != next.disabledPlugins {
+            plugins.setDisabled(next.disabledPlugins)
+            panel.reload()
+        }
+        if old.clipboardHotkey != next.clipboardHotkey { syncClipboardHotkey() }
         panel.opensOnMainDisplay = next.appearOn == .main
         panel.defaultMode = next.defaultMode
         panel.reopensLastCommand = next.reopenLastCommand
@@ -1001,15 +1057,38 @@ extension AppDelegate: SettingsHost {
         return true
     }
 
-    func rebuildIndex() { if readsIndex { core.indexRoots.forEach { refresher?.request(root: $0) } } }
+    func setClipboardHotkey(_ key: Hotkey) -> Bool {
+        if prefs.clipboardOn {
+            let ok = hotkeys.registerClipboard(key)
+            clipboardHotkeyOK = ok
+            guard ok else { Log.shared.error("The shortcut \(key.text) is taken by another app."); return false }
+        }
+        change { $0.clipboardHotkey = key }
+        return true
+    }
+
+    func clearClipboardHistory() {
+        history.clear()
+    }
+
+    func effectiveTheme(_ id: String?) -> (id: String, theme: Theme, warning: String?) {
+        themes.effective(id ?? themes.choice, appearance: prefs.appearance, material: prefs.material)
+    }
+
+    func rebuildIndex() {
+        guard readsIndex else { return }
+        isRebuildingIndex = true
+        core.indexRoots.forEach { refresher?.request(root: $0) }
+    }
 
     func resetSettings() {
-        let t = themes.load("dark")
+        let t = themes.load("liquid")
         themes.setChoice(t.id)
-        panel.apply(t.theme)
-        panel.themeWarning = core.warningLine(theme: t.warning)
         var d = Prefs()
         d.theme = t.id
+        let eff = themes.effective(t.id, appearance: d.appearance, material: d.material)
+        panel.apply(eff.theme)
+        panel.themeWarning = core.warningLine(theme: eff.warning)
         if !hotkeys.register(d.hotkey) { d.hotkey = prefs.hotkey; _ = hotkeys.register(d.hotkey) }
         hotkeyOK = hotkeys.current != nil
         apply(d)
@@ -1025,7 +1104,7 @@ extension AppDelegate: SettingsHost {
             }
         }
         if let id = p.theme {
-            let t = themes.load(id)
+            let t = themes.effective(id, appearance: p.appearance, material: p.material)
             themes.setChoice(t.id)
             panel.apply(t.theme)
             panel.themeWarning = core.warningLine(theme: t.warning)

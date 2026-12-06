@@ -82,6 +82,12 @@ final class Plugins: @unchecked Sendable {
 
     /// Loads the plugins again from their folder.
     func reload() { lp_reload(handle) }
+
+    /// Sets the plugin names switched off by the user in Settings > Plugins.
+    func setDisabled(_ names: [String]) {
+        let json = (try? JSONEncoder().encode(names)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        lp_set_disabled(handle, json)
+    }
 }
 
 struct PluginError: Error { let message: String }

@@ -182,3 +182,18 @@ fn results_are_capped_at_nine() {
     let mut h = PluginHost::new(Some(&root));
     assert_eq!(h.search("x").hits.len(), 9);
 }
+
+#[test]
+fn disabled_plugin_returns_no_answers_and_re_enabling_restores_them() {
+    // Intent: LAUN-91 piece 5 - per-plugin on/off switches; a plugin switched off gives no answers.
+    let mut h = PluginHost::new(None);
+    assert_eq!(titles(&mut h, "12*3"), ["= 36"]);
+    h.set_disabled(std::collections::HashSet::from(["Calculator".to_string()]));
+    assert!(titles(&mut h, "12*3").is_empty());
+    assert!(!h.plugin_names().contains(&"Calculator"));
+    // Reload keeps the user's disabled switches.
+    h.reload();
+    assert!(titles(&mut h, "12*3").is_empty());
+    h.set_disabled(std::collections::HashSet::new());
+    assert_eq!(titles(&mut h, "12*3"), ["= 36"]);
+}

@@ -86,15 +86,24 @@ final class Toast {
             label.centerXAnchor.constraint(equalTo: face.centerXAnchor),
             label.centerYAnchor.constraint(equalTo: face.centerYAnchor),
         ])
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { $0.duration = Motion.reduced ? 0.12 : 0.15; panel.animator().alphaValue = 1 }
+        if Motion.off {
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        } else {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { $0.duration = Motion.reduced ? 0.12 : 0.15; panel.animator().alphaValue = 1 }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.token == mine else { return }
-                NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; self.panel.animator().alphaValue = 0 }, completionHandler: {
-                    MainActor.assumeIsolated { if self.token == mine { self.panel.orderOut(nil) } }
-                })
+                if Motion.off {
+                    self.panel.orderOut(nil)
+                } else {
+                    NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; self.panel.animator().alphaValue = 0 }, completionHandler: {
+                        MainActor.assumeIsolated { if self.token == mine { self.panel.orderOut(nil) } }
+                    })
+                }
             }
         }
     }
@@ -129,8 +138,12 @@ extension Toast {
 }
 
 enum Motion {
-    /// System "Reduce motion": then only fades are used, never scale or slide.
-    static var reduced: Bool { forced || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Settings > Appearance > Animations (Full, Reduced, Off).
+    nonisolated(unsafe) static var preference: AnimationsChoice = .full
+    /// Animations switched completely off (unless --reduce-motion forces Reduced for a proof).
+    static var off: Bool { !forced && preference == .off }
+    /// System "Reduce motion" or Settings > Appearance > Animations = Reduced: only short fades, never scale or slide.
+    static var reduced: Bool { forced || preference == .reduced || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Set by the --reduce-motion proof flag, because the system setting cannot be switched from a script.
     nonisolated(unsafe) static var forced = false
 }

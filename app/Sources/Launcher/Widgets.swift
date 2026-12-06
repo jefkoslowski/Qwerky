@@ -47,7 +47,10 @@ enum Widgets {
         keep(h)
         let b = NSButton(title: title, target: h, action: #selector(Handler.fire(_:)))
         b.bezelStyle = .rounded
-        if danger { b.contentTintColor = .systemRed }
+        if danger {
+            b.contentTintColor = .systemRed
+            b.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.systemFont(ofSize: 13)])
+        }
         return b
     }
 
