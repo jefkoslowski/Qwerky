@@ -513,6 +513,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.debugUse(row: "Ring follows the mode's color"); await pause(0.2)
                 settings.debugUse(row: "Animations", segment: 2); await pause(0.2)
                 check("Animations Off disables Motion", prefs.animations == .off && Motion.off)
+                let savedPB = panel.pasteboard
+                panel.pasteboard = NSPasteboard.withUniqueName()
+                panel.animates = true
+                panel.show()
+                for c in "Safari" { panel.debugKey(String(c), code: 0) }
+                await pause(0.1)
+                panel.debugKey("k", code: 40, modifiers: .command)
+                check("Animations Off opens ⌘K side panel with no enter animation", panel.debugSide != nil && !panel.debugSideEntering)
+                for c in "for" { panel.debugKey(String(c), code: 0) }
+                panel.debugKey("\r", code: 36)
+                check("Animations Off opens confirmation strip with no enter animation", panel.debugConfirm != nil && !panel.debugStripEntering)
+                panel.debugKey("\u{1b}", code: 53)
+                panel.debugKey("c", code: 8, modifiers: .command)
+                check("Animations Off skips tile pulse and closes panel immediately on action", !panel.debugPulsing && !panel.isVisible)
+                panel.pasteboard = savedPB
                 settings.debugUse(row: "Animations", segment: 0)
 
                 // 3. Keyboard: global + clipboard shortcut recorders & conflicts, visual Leader UI (form, inline errors, click+Backspace, drag-and-drop), Aliases, no Mode rows.

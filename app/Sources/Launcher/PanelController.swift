@@ -1063,7 +1063,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let host else { return }
         let was = !host.isHidden
         host.isHidden = !on
-        guard on, !was, animates, panel.isVisible, let layer = host.layer else { return }
+        guard on, !was, animates, !Motion.off, panel.isVisible, let layer = host.layer else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
@@ -1384,6 +1384,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugAliasHint: Bool { let q = panes[2].debugQuery; return q.isHint && q.text == "↵ to save" }
     /// Whether the third tile's slide-in is running now.
     var debugTileSliding: Bool { panes[2].layer?.animation(forKey: "enter") != nil }
+    /// Whether the ⌘K panel's or confirmation strip's enter animation is running now.
+    var debugSideEntering: Bool { sideHost?.layer?.animation(forKey: "enter") != nil }
+    var debugStripEntering: Bool { stripHost?.layer?.animation(forKey: "enter") != nil }
     /// Another app taking the keyboard, as the window hears it.
     func debugResignKey() { windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification)) }
     var debugPulsing: Bool { pulsing }
@@ -2032,9 +2035,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
-    /// The tile that was used gives a short press, then the panel closes; Reduce Motion closes at once.
+    /// The tile that was used gives a short press, then the panel closes; Reduce Motion and Animations Off close at once.
     private func finish() {
-        guard animates, !Motion.reduced, panel.isVisible, !hiding else { hide(); return }
+        guard moves, panel.isVisible, !hiding else { hide(); return }
         pulsing = true
         panes[min(max(focus, 0), 2)].pulse()
         hideToken += 1
