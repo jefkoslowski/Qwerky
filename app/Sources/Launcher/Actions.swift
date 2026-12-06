@@ -30,15 +30,14 @@ extension Shell {
 
 /// Typing in an action list or the ⌘K filter keeps every action whose name holds the typed letters in order.
 enum ActionFilter {
+    /// Whether the letters of `query` appear in order in `name`, ignoring case and the spaces typed; also the loosest test a file row can pass.
     static func matches(_ query: String, _ name: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        if q.isEmpty { return true }
-        var rest = Substring(q)
-        for ch in name.lowercased() where ch == rest.first {
-            rest = rest.dropFirst()
-            if rest.isEmpty { return true }
+        var rest = name.lowercased()[...]
+        for c in query.lowercased() where c != " " {
+            guard let i = rest.firstIndex(of: c) else { return false }
+            rest = rest[rest.index(after: i)...]
         }
-        return false
+        return true
     }
 }
 
@@ -62,7 +61,8 @@ final class KeycapStack: NSStackView {
             box.wantsLayer = true
             box.layer?.cornerRadius = 5
             box.layer?.cornerCurve = .continuous
-            box.layer?.backgroundColor = (selected ? NSColor.white.withAlphaComponent(0.22) : theme.isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.07)).cgColor
+            // On a chosen row the key sits on a darker chip: a lighter one raised the fill under the white letters to 3.7:1.
+            box.layer?.backgroundColor = (selected ? NSColor.black.withAlphaComponent(0.16) : theme.isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.07)).cgColor
             box.addSubview(l)
             NSLayoutConstraint.activate([
                 l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 5), l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -5),
@@ -155,7 +155,7 @@ final class ConfirmStrip: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// `confirmVerb` is the key's job, said to a screen reader as well.
+    /// The reason is also the screen reader's help text, with the two keys the strip answers to.
     func set(title t: String, reason r: String, theme: Theme) {
         title.stringValue = t
         title.font = theme.font(0.5, weight: .semibold)
@@ -181,8 +181,13 @@ final class ConfirmStrip: NSView {
             caps.append(c)
             let pair = NSStackView(views: [l, c])
             pair.spacing = 5
+            pair.setHuggingPriority(.defaultHigh, for: .horizontal)
             foot.addArrangedSubview(pair)
         }
+        // Without a flexible tail the stack spreads its two pairs across the strip's width, which sends Cancel to the right edge.
+        let tail = NSView()
+        tail.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        foot.addArrangedSubview(tail)
         setAccessibilityLabel(t)
         setAccessibilityHelp(r + ". Press return to confirm or escape to cancel.")
     }
@@ -207,8 +212,10 @@ final class SideRow: NSView {
         layer?.cornerRadius = glass ? 8 : min(CGFloat(theme.corner_radius), 7)
         layer?.cornerCurve = .continuous
         if selected { layer?.backgroundColor = (danger ? Shell.destructiveFill(theme) : Shell.rowFill(mode, theme)).cgColor }
-        let inkText: NSColor = selected ? (glass ? .white : theme.selection.text) : danger ? Shell.destructiveInk(theme) : theme.text
-        let inkSecondary: NSColor = selected ? (glass ? NSColor.white.withAlphaComponent(RowView.selectedSecondaryAlpha) : theme.selection.secondary) : theme.secondary
+        // A destructive row is always filled with the deepened red, whatever the theme's own selection colours are, so its ink is white.
+        let whiteInk = glass || danger
+        let inkText: NSColor = selected ? (whiteInk ? .white : theme.selection.text) : danger ? Shell.destructiveInk(theme) : theme.text
+        let inkSecondary: NSColor = selected ? (whiteInk ? NSColor.white.withAlphaComponent(RowView.selectedSecondaryAlpha) : theme.selection.secondary) : theme.secondary
         let img = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular)) ?? NSImage())
         img.contentTintColor = inkText
         img.widthAnchor.constraint(equalToConstant: 16).isActive = true
@@ -248,7 +255,6 @@ final class SidePanelView: NSView {
     private let rows = NSStackView()
     private let rule = NSView()
     private let glyph = NSImageView()
-    private var ruleLines: [NSView] = []
     private(set) var lines: [(title: String, value: String)] = []
 
     override init(frame: NSRect) {
@@ -319,7 +325,8 @@ final class SidePanelView: NSView {
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         self.lines = lines.map { ($0.title, $0.value) }
         for (i, l) in lines.enumerated() {
-            if l.separated {
+            // The rule above Forget separates it from the rows before it; with nothing before it there is nothing to separate.
+            if l.separated && i > 0 {
                 let sep = NSView()
                 sep.wantsLayer = true
                 sep.layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.1)).cgColor
@@ -350,4 +357,38 @@ final class SidePanelView: NSView {
             wrap.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -12).isActive = true
         }
     }
+}
+
+/// A short hint in the middle of the list, one line per sentence (the alias tile's "↵ saves · esc goes back to the action").
+final class CenteredHint: NSView {
+    static let height: CGFloat = 64
+    let lines: [String]
+    init(theme: Theme, lines: [String], width: CGFloat) {
+        self.lines = lines
+        super.init(frame: .zero)
+        let labels = lines.map { text -> NSTextField in
+            let l = NSTextField(labelWithString: text)
+            l.font = theme.font(-2)
+            l.textColor = theme.secondary
+            l.alignment = .center
+            l.lineBreakMode = .byTruncatingMiddle
+            l.identifier = NSUserInterfaceItemIdentifier("row-badge")
+            l.preferredMaxLayoutWidth = width
+            l.setContentCompressionResistancePriority(RowView.titleResistance, for: .horizontal)
+            return l
+        }
+        let s = NSStackView(views: labels)
+        s.orientation = .vertical
+        s.alignment = .centerX
+        s.spacing = 3
+        s.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(s)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: RowView.minWidth),
+            s.centerXAnchor.constraint(equalTo: centerXAnchor), s.centerYAnchor.constraint(equalTo: centerYAnchor),
+            s.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8), s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }

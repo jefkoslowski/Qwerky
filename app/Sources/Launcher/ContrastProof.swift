@@ -166,6 +166,7 @@ extension AppDelegate {
                 ("search-actions", { await open(.search); await type("saf"); await key("\t", 48) }),
                 ("search-menu", { await open(.search); await type("saf"); await key("k", 40, .command) }),
                 ("search-alias", { await open(.search); await type("saf"); await key("l", 37, .command) }),
+                ("search-menu-forget", { await open(.search); await type("saf"); await key("k", 40, .command); await key("\u{F700}", 126) }),
                 ("search-forget-confirm", { await open(.search); await type("saf"); await key("k", 40, .command); await key("\u{F700}", 126); await key("\r", 36) }),
                 ("search-nothing", { await open(.search); await type("zqxj") }),
                 ("text", { await open(.text) }),

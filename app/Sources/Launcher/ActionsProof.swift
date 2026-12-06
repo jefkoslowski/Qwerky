@@ -9,6 +9,9 @@ extension AppDelegate {
         if !NSRunningApplication.runningApplications(withBundleIdentifier: editID).isEmpty { print("TextEdit is already running; close it first."); exit(2) }
         let fm = FileManager.default
         let root = core.indexRoots[0]
+        // Scratch names no one else has, so the Trash holds nothing of theirs by the same name and what the proof removes from it is its own.
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let junk = "lixo\(tag).txt", rubble = "Entulho\(tag)", nameless = "nada\(tag).zqxq9"
         Task { @MainActor in
             var failed = 0
             @MainActor func check(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
@@ -33,8 +36,8 @@ extension AppDelegate {
             let pb = NSPasteboard(name: NSPasteboard.Name("launcher-actions-proof"))
             panel.pasteboard = pb
             try? fm.createDirectory(atPath: root + "/Viagem", withIntermediateDirectories: true)
-            try? fm.createDirectory(atPath: root + "/Entulho", withIntermediateDirectories: true)
-            for n in ["foto.png", "foto-extra.png", "Viagem/praia.txt", "lixo.txt", "Entulho/resto.txt"] { fm.createFile(atPath: root + "/" + n, contents: Data("x".utf8)) }
+            try? fm.createDirectory(atPath: root + "/" + rubble, withIntermediateDirectories: true)
+            for n in ["foto.png", "foto-extra.png", "Viagem/praia.txt", junk, rubble + "/resto.txt", nameless] { fm.createFile(atPath: root + "/" + n, contents: Data("x".utf8)) }
             await pause(2)
             let appPath = core.search("textedit").first?.path ?? "?"
 
@@ -69,10 +72,14 @@ extension AppDelegate {
             await fresh("foto.png")
             await key("l", 37, .command)
             check("⌘L opens the alias tile from the subject", panel.debugSummary.contains("focus=2") && panel.debugSummary.contains("action=Set alias…"), panel.debugSummary)
-            check("the list is a hint, not rows", panel.debugListWithBadges.contains { $0.hasPrefix("Type the word") } && panel.debugListWithBadges.contains { $0.contains("↵ to save") }, "\(panel.debugListWithBadges)")
+            check("the list is a hint, not rows", panel.debugListWithBadges.contains { $0.hasPrefix("Type the word") } && panel.debugListWithBadges.contains { $0.contains("↵ saves") }, "\(panel.debugListWithBadges)")
+            check("the tile asks for the word with “↵ to save”", panel.debugAliasHint, "")
             shot("1c-alias-tile")
             await enter()
             check("an empty alias is not saved and the tile stays", panel.isVisible && panel.debugSummary.contains("focus=2") && !core.aliases.contains { $0.path == root + "/foto.png" }, panel.debugSummary)
+            await type("abc"); await esc()
+            await key("l", 37, .command)
+            check("words typed for an alias and left with Esc are not kept", panel.debugAliasText.isEmpty && panel.debugSummary.contains("focus=2"), "\(panel.debugAliasText) \(panel.debugSummary)")
             await type("  "); await enter()
             check("spaces alone are not saved either", panel.isVisible && !core.aliases.contains { $0.path == root + "/foto.png" })
             await type("Web")
@@ -90,7 +97,11 @@ extension AppDelegate {
             check("⌘C shows a past-tense notice", panel.debugToast.contains("Copied the path of foto.png"), panel.debugToast)
             await fresh("foto.png"); await tab()
             let narrow = panel.debugTrayFrame?.width ?? 0
-            await down(); await pause(0.4)
+            panel.animates = true
+            panel.debugKey("\u{F701}", code: 125)
+            check("the third tile slides in", panel.debugTileSliding)
+            panel.animates = false
+            await pause(0.4)
             let wide = panel.debugTrayFrame?.width ?? 0
             check("choosing Open with… slides in the third tile and widens the tray", wide > narrow + 100 && panel.debugSummary.contains("subject+action+target"), "\(narrow) → \(wide) \(panel.debugSummary)")
             await tab()
@@ -98,34 +109,42 @@ extension AppDelegate {
             shot("2-open-with")
             await esc()
             check("Esc leaves the Target tile for Action, the panel stays", panel.isVisible && panel.debugSummary.contains("focus=1"), panel.debugSummary)
+            await fresh(nameless); await tab(); await down(); await tab()
+            check("a file no app opens says so in the tile and the list", panel.debugListWithBadges.contains("No app can open this file") && panel.debugSummary.contains("subject+action+target"), "\(panel.debugSummary) \(panel.debugListWithBadges)")
+            pb.clearContents()
+            await enter()
+            check("Return does nothing without an app", panel.isVisible && pb.string(forType: .string) == nil, panel.debugSummary)
             await fresh("foto.png")
             await key("\r", 36, .command); await pause(0.5)
             check("⌘↵ shows the file in Finder", panel.debugToast.contains("Showed foto.png in Finder"), panel.debugToast)
 
             // Move to Trash asks first, for a file and for a folder.
-            await fresh("lixo.txt")
+            await fresh(junk)
             await key("\u{7F}", 51, .command)
-            check("⌘⌫ asks in the strip: Move lixo.txt to the Trash?", panel.debugConfirm?.title == "Move lixo.txt to the Trash?" && panel.debugConfirm?.reason == "You can restore it from the Trash", "\(String(describing: panel.debugConfirm))")
+            check("⌘⌫ asks in the strip: Move \(junk) to the Trash?", panel.debugConfirm?.title == "Move \(junk) to the Trash?" && panel.debugConfirm?.reason == "You can restore it from the Trash", "\(String(describing: panel.debugConfirm))")
             check("the strip offers Press again ↵ and Cancel esc", (panel.debugConfirm?.foot ?? []).joined(separator: " ").contains("Press again") && (panel.debugConfirm?.foot ?? []).joined(separator: " ").contains("Cancel"), "\(String(describing: panel.debugConfirm))")
             let ring = panel.debugRingColor?.usingColorSpace(.sRGB)
             check("the ring turns red for Move to Trash", (ring?.redComponent ?? 0) > 0.9 && (ring?.greenComponent ?? 1) < 0.4, "\(String(describing: ring))")
             check("the list gives way to the strip", panel.debugListHidden, "")
             shot("3b-trash-confirm")
             await type("a")
-            check("any other key waits", panel.debugConfirm != nil && fm.fileExists(atPath: root + "/lixo.txt"))
+            check("any other key waits", panel.debugConfirm != nil && fm.fileExists(atPath: root + "/" + junk))
             await esc()
-            check("Esc cancels: the file stays and the panel stays", panel.isVisible && panel.debugConfirm == nil && fm.fileExists(atPath: root + "/lixo.txt"), "\(panel.debugSummary)")
+            check("Esc cancels: the file stays and the panel stays", panel.isVisible && panel.debugConfirm == nil && fm.fileExists(atPath: root + "/" + junk), "\(panel.debugSummary)")
             await key("\u{7F}", 51, .command); await enter()
-            check("Return moves the file to the Trash", await waitFor(6) { !fm.fileExists(atPath: root + "/lixo.txt") })
-            check("the notice says it was moved", await waitFor(3) { panel.debugToast.contains("Moved lixo.txt to the Trash") }, panel.debugToast)
-            await fresh("entulho"); await tab()
+            check("Return moves the file to the Trash", await waitFor(6) { !fm.fileExists(atPath: root + "/" + junk) })
+            check("the notice says it was moved", await waitFor(3) { panel.debugToast.contains("Moved \(junk) to the Trash") }, panel.debugToast)
+            await fresh("entulho\(tag)"); await tab()
             await key("\u{7F}", 51, .command)
-            check("a folder asks the same way", panel.debugConfirm?.title == "Move Entulho to the Trash?", "\(String(describing: panel.debugConfirm))")
+            check("a folder asks the same way", panel.debugConfirm?.title == "Move \(rubble) to the Trash?", "\(String(describing: panel.debugConfirm))")
             await enter()
-            check("Return moves the folder to the Trash", await waitFor(6) { !fm.fileExists(atPath: root + "/Entulho") })
-            // Finder's Put Back needs Finder's own record of where the item was; the Trash's folder holds the scratch copies, which are removed.
+            check("Return moves the folder to the Trash", await waitFor(6) { !fm.fileExists(atPath: root + "/" + rubble) })
+            // Both scratch items must be in the Trash under their own unique names; the proof removes only those two.
             let trash = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
-            for n in ["lixo.txt", "Entulho"] { try? fm.removeItem(at: trash.appendingPathComponent(n)) }
+            for n in [junk, rubble] {
+                check("\(n) is in the Trash", await waitFor(3) { fm.fileExists(atPath: trash.appendingPathComponent(n).path) })
+                try? fm.removeItem(at: trash.appendingPathComponent(n))
+            }
 
             // A running app: Hide, Quit confirmation.
             _ = try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: appPath), configuration: NSWorkspace.OpenConfiguration())
@@ -156,6 +175,8 @@ extension AppDelegate {
             let pressed = Date()
             panel.debugKey("\r", code: 36)
             check("Return starts the tile's pulse before the panel closes", panel.debugPulsing && panel.isVisible)
+            panel.debugResignKey()
+            check("another app taking the keyboard does not cut the pulse short", panel.debugPulsing && panel.isVisible)
             let held = await waitFor(1) { !panel.debugPulsing }
             let pulseTime = Date().timeIntervalSince(pressed)
             check("the pulse lasts about 120 ms", held && pulseTime > 0.1 && pulseTime < 0.35, "\(pulseTime)")
@@ -164,6 +185,23 @@ extension AppDelegate {
             check("Return confirms: the app quits", await waitFor(6) { edit() == nil })
             check("the notice says it quit", panel.debugToast.contains("Quit TextEdit"), panel.debugToast)
             check("the panel closes after the pulse", await waitFor(2) { !panel.isVisible && !panel.debugPulsing })
+
+            // Reduce Motion closes at once, with no pulse.
+            Motion.forced = true
+            panel.animates = true
+            await fresh("foto.png"); await tab(); await type("cop")
+            panel.debugKey("\r", code: 36)
+            let pulsed = panel.debugPulsing
+            let closed = await waitFor(0.4) { !panel.isVisible }
+            check("with Reduce Motion the panel closes in its 100 ms fade, without the pulse", !pulsed && closed, "pulsing=\(pulsed) visible=\(panel.isVisible)")
+            Motion.forced = false
+            panel.animates = false
+            // Text mode: no action matching the filter leaves Return with nothing to do.
+            panel.hide(); await pause(0.3); panel.show(mode: .text); await pause(0.4)
+            await type("1+1"); await pause(0.5); await tab(); await type("zz")
+            pb.clearContents()
+            await enter()
+            check("in Text mode Return does nothing while no action matches", panel.isVisible && pb.string(forType: .string) == nil, "\(panel.debugSummary) \(pb.string(forType: .string) ?? "nil")")
 
             // ⌘K, the glass side panel.
             await fresh("foto"); 
@@ -178,11 +216,20 @@ extension AppDelegate {
             check("typing filters the side panel", panel.debugSide?.rows.map { $0.title } == ["Pin to top"], "\(String(describing: panel.debugSide?.rows))")
             await type("zz")
             check("a filter with no match leaves no row", panel.debugSide?.rows.isEmpty == true, "\(String(describing: panel.debugSide?.rows))")
+            pb.clearContents()
+            let before = panel.debugToast
+            await enter()
+            check("Return does nothing while no ⌘K row matches", panel.debugSide != nil && panel.isVisible && pb.string(forType: .string) == nil && panel.debugToast == before, "\(panel.debugSummary) \(pb.string(forType: .string) ?? "nil")")
             await esc()
             check("Esc closes only the panel", panel.isVisible && panel.debugSide == nil && panel.debugTrayFrame != nil && panel.debugSubject == "foto", "\(panel.debugSummary)")
             await key("k", 40, .command)
             await key("k", 40, .command)
             check("⌘K again closes it too", panel.isVisible && panel.debugSide == nil && panel.debugSubject == "foto")
+            let chosen = panel.debugSelected
+            await key("k", 40, .command)
+            await key("c", 8, .command)
+            check("⌘C with the ⌘K panel open copies the path, not the highlighted row", pb.string(forType: .string) == root + "/" + chosen && panel.debugSide == nil, "\(pb.string(forType: .string) ?? "nil") \(String(describing: panel.debugSide))")
+            await fresh("foto")
             await down()
             let second = panel.debugSelected
             await key("k", 40, .command); await down(); await down(); await enter()
@@ -204,7 +251,7 @@ extension AppDelegate {
             check("learned badge reads “tex” used 3×", panel.debugListWithBadges.contains { $0.contains("“tex” used 3×") }, "\(panel.debugListWithBadges)")
             shot("5-learned-badge")
             await key("k", 40, .command); await down(); await down(); await down(); await down(); await enter()
-            check("Forget asks first: the strip names the item and nothing is forgotten yet", panel.debugConfirm?.title.hasPrefix("Forget what was learned about") == true && core.uses("tex", path: appPath) == 3, "\(String(describing: panel.debugConfirm)) \(core.uses("tex", path: appPath))")
+            check("Forget asks first: the strip names the item and nothing is forgotten yet", panel.debugConfirm?.title == "Forget TextEdit?" && core.uses("tex", path: appPath) == 3, "\(String(describing: panel.debugConfirm)) \(core.uses("tex", path: appPath))")
             shot("5b-forget-confirm")
             await esc()
             check("Esc keeps what was learned", core.uses("tex", path: appPath) == 3 && panel.debugConfirm == nil)
@@ -273,7 +320,7 @@ extension AppDelegate {
             check("a command whose item is gone leaves the empty opening", panel.debugSubject.isEmpty, panel.debugSubject)
 
             edit()?.terminate()
-            for n in ["foto.png", "foto-extra.png", "lixo.txt", "Entulho"] { try? fm.removeItem(atPath: root + "/" + n) }
+            for n in ["foto.png", "foto-extra.png", junk, rubble, nameless] { try? fm.removeItem(atPath: root + "/" + n) }
             try? fm.removeItem(atPath: root + "/Viagem")
             print(failed == 0 ? "all checks held" : "\(failed) check(s) failed"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
