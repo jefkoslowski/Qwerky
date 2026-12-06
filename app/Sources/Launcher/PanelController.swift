@@ -820,8 +820,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         var selectedRow: RowView?
-        func add(icon: NSImage? = nil, title: String, badge: String? = nil, trailing: String? = nil, query: String = "", twoLines: Bool = false, selected: Bool) {
-            let row = RowView(theme: theme, icon: icon, title: title, badge: badge, trailing: trailing, query: query, twoLines: twoLines, selected: selected)
+        func add(icon: NSImage? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool) {
+            let row = RowView(theme: theme, icon: icon, title: title, badge: badge, trailing: trailing, keycap: keycap, query: query, twoLines: twoLines, selected: selected)
             listStack.addArrangedSubview(row)
             if selected { selectedRow = row }
         }
@@ -903,7 +903,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if !rows.isEmpty {
                     note("USE “\(words)” WITH", color: theme.secondary, weight: .semibold)
                     for (i, f) in rows.enumerated() {
-                        add(icon: Self.fallbackIcon(f), title: f.title(words), trailing: i == fallbackIdx ? "↵" : nil, selected: i == fallbackIdx)
+                        add(icon: Self.fallbackIcon(f), title: f.title(words), trailing: i == fallbackIdx ? "↵" : nil, keycap: true, selected: i == fallbackIdx)
                     }
                 }
             }
@@ -2255,6 +2255,8 @@ final class RowView: NSView {
     let badge: String?
     /// The right-hand column, such as "alias sf".
     let trailing: String?
+    /// Whether the trailing text is a key, drawn on a small rounded cap; other trailing text (an alias row's "alias sf") stays plain.
+    let keycap: Bool
     /// Set on two-line rows, to check the type and age is drawn whole.
     private(set) var subtitleField: NSTextField?
     private(set) var titleField: NSTextField?
@@ -2267,10 +2269,11 @@ final class RowView: NSView {
     static let selectedSecondaryAlpha: CGFloat = 0.82
 
     /// `query` underlines the letters of the title that it matches, in order.
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?, trailing: String? = nil, query: String = "", twoLines: Bool = false, selected: Bool = false) {
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
         self.title = title
         self.badge = badge
         self.trailing = trailing
+        self.keycap = keycap
         super.init(frame: .zero)
         wantsLayer = true
         let glass = theme.material == "glass"
@@ -2343,22 +2346,28 @@ final class RowView: NSView {
             r.identifier = NSUserInterfaceItemIdentifier("row-badge")
             r.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             r.translatesAutoresizingMaskIntoConstraints = false
-            // The canvas draws the key as a small rounded keycap behind the glyph.
-            let cap = NSView()
-            cap.wantsLayer = true
-            cap.layer?.cornerRadius = 5
-            cap.layer?.cornerCurve = .continuous
-            // Light text sits on a darker cap and dark text on a lighter one, so the cap never lowers the glyph's contrast.
-            let light = ((ink?.text ?? theme.text).usingColorSpace(.sRGB)?.brightnessComponent ?? 1) > 0.5
-            cap.layer?.backgroundColor = (light ? NSColor.black : NSColor.white).withAlphaComponent(0.16).cgColor
-            cap.translatesAutoresizingMaskIntoConstraints = false
-            cap.addSubview(r)
-            addSubview(cap)
             trailingField = r
-            pins += [r.centerXAnchor.constraint(equalTo: cap.centerXAnchor), r.centerYAnchor.constraint(equalTo: cap.centerYAnchor),
-                     cap.widthAnchor.constraint(equalTo: r.widthAnchor, constant: 12), cap.heightAnchor.constraint(equalToConstant: 18),
-                     cap.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9), cap.centerYAnchor.constraint(equalTo: centerYAnchor),
-                     s.trailingAnchor.constraint(lessThanOrEqualTo: cap.leadingAnchor, constant: -10)]
+            if keycap {
+                // The canvas draws the key as a small rounded keycap behind the glyph.
+                let cap = NSView()
+                cap.wantsLayer = true
+                cap.layer?.cornerRadius = 5
+                cap.layer?.cornerCurve = .continuous
+                // Light text sits on a darker cap and dark text on a lighter one, so the cap never lowers the glyph's contrast.
+                let light = ((ink?.text ?? theme.text).usingColorSpace(.sRGB)?.brightnessComponent ?? 1) > 0.5
+                cap.layer?.backgroundColor = (light ? NSColor.black : NSColor.white).withAlphaComponent(0.16).cgColor
+                cap.translatesAutoresizingMaskIntoConstraints = false
+                cap.addSubview(r)
+                addSubview(cap)
+                pins += [r.centerXAnchor.constraint(equalTo: cap.centerXAnchor), r.centerYAnchor.constraint(equalTo: cap.centerYAnchor),
+                         cap.widthAnchor.constraint(equalTo: r.widthAnchor, constant: 12), cap.heightAnchor.constraint(equalToConstant: 18),
+                         cap.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9), cap.centerYAnchor.constraint(equalTo: centerYAnchor),
+                         s.trailingAnchor.constraint(lessThanOrEqualTo: cap.leadingAnchor, constant: -10)]
+            } else {
+                addSubview(r)
+                pins += [r.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9), r.centerYAnchor.constraint(equalTo: centerYAnchor),
+                         s.trailingAnchor.constraint(lessThanOrEqualTo: r.leadingAnchor, constant: -10)]
+            }
         } else {
             pins.append(s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -9))
         }
