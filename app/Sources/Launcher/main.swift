@@ -516,17 +516,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let savedPB = panel.pasteboard
                 panel.pasteboard = NSPasteboard.withUniqueName()
                 panel.animates = true
-                panel.show()
-                for c in "Safari" { panel.debugKey(String(c), code: 0) }
-                await pause(0.1)
+                panel.show(); await pause(0.1)
+                for c in "Safari" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(30)) }
+                await pause(0.15)
                 panel.debugKey("k", code: 40, modifiers: .command)
-                check("Animations Off opens ⌘K side panel with no enter animation", panel.debugSide != nil && !panel.debugSideEntering)
-                for c in "for" { panel.debugKey(String(c), code: 0) }
+                check("Animations Off opens ⌘K side panel with no enter animation", panel.debugSide != nil && !panel.debugSideEntering, "side=\(panel.debugSide != nil) entering=\(panel.debugSideEntering)")
+                await pause(0.1)
+                for _ in 0..<4 { panel.debugKey("\u{F701}", code: 125) }
                 panel.debugKey("\r", code: 36)
-                check("Animations Off opens confirmation strip with no enter animation", panel.debugConfirm != nil && !panel.debugStripEntering)
-                panel.debugKey("\u{1b}", code: 53)
+                check("Animations Off opens confirmation strip with no enter animation", panel.debugConfirm != nil && !panel.debugStripEntering, "confirm=\(String(describing: panel.debugConfirm)) entering=\(panel.debugStripEntering)")
+                await pause(0.1)
+                panel.debugKey("\u{1b}", code: 53); await pause(0.1)
                 panel.debugKey("c", code: 8, modifiers: .command)
-                check("Animations Off skips tile pulse and closes panel immediately on action", !panel.debugPulsing && !panel.isVisible)
+                check("Animations Off skips tile pulse and closes panel immediately on action", !panel.debugPulsing && !panel.isVisible, "pulsing=\(panel.debugPulsing) visible=\(panel.isVisible)")
                 panel.pasteboard = savedPB
                 settings.debugUse(row: "Animations", segment: 0)
 
