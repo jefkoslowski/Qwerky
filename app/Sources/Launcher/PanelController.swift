@@ -2649,7 +2649,11 @@ final class PaneView: NSView {
         hintShown = showsField && query.isEmpty && !hint.isEmpty
         queryLabel.maximumNumberOfLines = hintShown ? 2 : 1
         queryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
-        queryLabel.stringValue = showsField ? (hintShown ? hint : query) : (subline ?? "")
+        let subText = showsField ? (hintShown ? hint : query) : (subline ?? "")
+        // A lone Return glyph is one thin stroke whose antialiased stem drops to 4.35:1 on Daylight at 11 pt regular;
+        // drawing it at body size semibold keeps it above 4.5:1 on both appearances.
+        if let t = theme { queryLabel.font = subText == "↵" ? t.font(0, weight: .semibold) : t.font(-2, weight: .regular) }
+        queryLabel.stringValue = subText
     }
 
     /// Text mode Subject tile: 260-pt field with the typed expression at top and the answer at 36 pt in the bottom right.
