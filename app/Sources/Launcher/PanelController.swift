@@ -1322,7 +1322,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             guard let r = v as? RowView else { return nil }
             var line = (r.leadingKeycap.map { "[\($0)] " } ?? "") + r.title
             if let b = r.badge { line += " | " + b }
-            if let tr = r.trailing { line += " | " + tr }
+            if let tr = r.trailing, !r.keycap { line += " | " + tr }
             if !r.keyCaps.isEmpty { line += " | " + r.keyCaps.joined() }
             return line
         }
