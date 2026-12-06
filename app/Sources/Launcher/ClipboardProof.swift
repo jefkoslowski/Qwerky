@@ -196,7 +196,7 @@ extension AppDelegate {
             await key("\t", 48)
             check("Tab keeps focus on the Subject tile in Clipboard mode", panel.debugSummary.contains("focus=0"), panel.debugSummary)
             await type("zzzz"); await pause(0.3)
-            check("a search with no match says so and offers no alias", rows() == ["No results | Nothing copied matches “zzzz”"], "\(rows())")
+            check("a search with no match says so, hides the Paste tile and Preview panel and offers no alias", rows() == ["No results | Nothing copied matches “zzzz”"] && panel.debugSummary.hasPrefix("panes=subject ") && panel.debugPreviewFrame == nil, "\(rows()) \(panel.debugSummary) preview=\(String(describing: panel.debugPreviewFrame))")
             for _ in 0..<4 { await key("\u{7f}", 51) }
 
             let longCopy = String(repeating: "a very long copied sentence ", count: 8)
@@ -213,7 +213,7 @@ extension AppDelegate {
             check("the preview pane has its PREVIEW heading and shows the whole copy with where it was made and the time of day under it", panel.debugPreview == "gamma line one\n   line two | Copied in Safari · \(gammaTime)" && panel.debugPreviewHeading == "PREVIEW", panel.debugPreview)
             check("the preview pane lists the four keys, Delete last", panel.debugPreviewKeys == ["Paste ↵", "Copy again ⌘C", "Pin ⌘P", "Delete ⌘⌫"], "\(panel.debugPreviewKeys)")
             let pf = panel.debugPreviewFrame, lf = panel.debugListFrame
-            check("the preview is a loose glass side panel 10 pt right of the list", pf != nil && lf != nil && abs(pf!.minX - lf!.maxX - Shell.sideGap) < 1.5 && abs(pf!.maxY - lf!.maxY) < 1.5, "preview=\(String(describing: pf)) list=\(String(describing: lf))")
+            check("the preview is a 290-pt loose glass side panel 10 pt right of the list, sized to its own content", pf != nil && lf != nil && abs(pf!.width - 290) < 0.5 && abs(pf!.minX - lf!.maxX - 10) < 1.5 && abs(pf!.maxY - lf!.maxY) < 1.5 && abs(pf!.height - lf!.height) > 2, "preview=\(String(describing: pf)) list=\(String(describing: lf))")
             check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             panel.animates = true
             let glassTop = panel.debugGlassTop
@@ -329,9 +329,9 @@ extension AppDelegate {
             // A toggle can land while the panel is still closing; wait until it is really open, in Clipboard mode, before the key.
             for _ in 0..<5 where !panel.isVisible { panel.toggle(); await pause(0.4) }
             panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
-            let toastBefore = panel.debugToast
+            let toastTextBefore = panel.debugToastFace.text
             await key("\r", 36, .command)
-            check("⌘↵ does nothing to an entry (it is not a file to show in Finder)", panel.debugMode == .clipboard && panel.isVisible && panel.debugToast == toastBefore && pasteSent == 1, "\(panel.debugToast) \(pasteSent)")
+            check("⌘↵ does nothing to an entry (it is not a file to show in Finder)", panel.debugMode == .clipboard && panel.isVisible && panel.debugToastFace.text == toastTextBefore && pasteSent == 1, "\(panel.debugToastFace.text) \(pasteSent)")
 
             // pin-delete
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)

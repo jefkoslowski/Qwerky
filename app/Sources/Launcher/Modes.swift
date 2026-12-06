@@ -252,7 +252,7 @@ enum Leader {
     # Leader keys: press one key, then another. One line per key:
     #   keys = label | open <app, file, folder or web address>
     # A line without "| open …" makes a group; give its keys after it, e.g. "g h" is h inside group g.
-    # Backspace goes up one level, Esc closes.
+    # Backspace goes up one level, Esc returns to the root.
     a = Applications
     a s = Safari | open /Applications/Safari.app
     a t = Terminal | open /System/Applications/Utilities/Terminal.app
@@ -544,6 +544,12 @@ enum EmojiCatalog {
         try? data.write(to: URL(fileURLWithPath: dir + "/" + recentFile), options: .atomic)
     }
 
+    @MainActor static func clearRecent(dir: String?) {
+        recentGlyphs = []
+        loadedDir = nil
+        if let dir { try? FileManager.default.removeItem(atPath: dir + "/" + recentFile) }
+    }
+
     /// Items whose name holds every word typed; for an empty query, Frequently used come first followed by the rest of the catalog.
     @MainActor static func search(_ q: String, dir: String? = nil) -> [EmojiItem] {
         let words = q.lowercased().split(separator: " ").map(String.init)
@@ -563,29 +569,6 @@ enum EmojiCatalog {
         // Names that start with the word come first: “heart” before “broken heart”.
         let first = words[0]
         return hits.filter { $0.name.hasPrefix(first) || $0.name.contains(" " + first) } + hits.filter { !($0.name.hasPrefix(first) || $0.name.contains(" " + first)) }
-    }
-
-    @MainActor private static var glowCache: [String: NSColor] = [:]
-
-    /// The colour a glyph is mostly drawn in (its more saturated pixels count more), used for the glow behind it.
-    @MainActor static func glow(_ glyph: String) -> NSColor {
-        if let c = glowCache[glyph] { return c }
-        let size = 24
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return .systemBlue }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = ctx
-        (glyph as NSString).draw(in: NSRect(x: 0, y: 0, width: size, height: size), withAttributes: [.font: NSFont(name: "Apple Color Emoji", size: 18) ?? NSFont.systemFont(ofSize: 18)])
-        NSGraphicsContext.restoreGraphicsState()
-        var r = 0.0, g = 0.0, b = 0.0, w = 0.0
-        for y in 0..<size { for x in 0..<size {
-            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), c.alphaComponent > 0.6 else { continue }
-            let weight = 0.1 + Double(c.saturationComponent)
-            r += Double(c.redComponent) * weight; g += Double(c.greenComponent) * weight; b += Double(c.blueComponent) * weight; w += weight
-        } }
-        let color = w == 0 ? NSColor.systemBlue : NSColor(deviceRed: r / w, green: g / w, blue: b / w, alpha: 1)
-        glowCache[glyph] = color
-        return color
     }
 }
 

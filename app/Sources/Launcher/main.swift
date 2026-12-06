@@ -1254,6 +1254,7 @@ extension AppDelegate: SettingsHost {
         core.forget()
         let fm = FileManager.default
         for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
+        EmojiCatalog.clearRecent(dir: dataDir)
         resetSettings()
         // Last, so no save queued by the settings reset can bring the file back.
         history.clear()

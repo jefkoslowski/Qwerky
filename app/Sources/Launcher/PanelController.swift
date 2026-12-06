@@ -33,7 +33,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var listWidthC: NSLayoutConstraint?
     private var listHeightC: NSLayoutConstraint?
     private var trayHeightC: NSLayoutConstraint?
-    private var listCenterC: NSLayoutConstraint?
     private let ringFill = PassthroughView()
     private let ringLine = RingLineView()
     private let sheet = ShortcutSheet()
@@ -392,15 +391,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let tw = tray.host.widthAnchor.constraint(equalToConstant: trayWidth)
         let lw = list.host.widthAnchor.constraint(equalToConstant: listWidth)
         let lh = list.host.heightAnchor.constraint(equalToConstant: 0)
-        let lc = list.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor)
         let th = tray.host.heightAnchor.constraint(equalToConstant: trayHeight)
-        trayWidthC = tw; trayHeightC = th; listWidthC = lw; listHeightC = lh; listCenterC = lc
+        trayWidthC = tw; trayHeightC = th; listWidthC = lw; listHeightC = lh
         surfaceConstraints = [
             tray.host.topAnchor.constraint(equalTo: fx.topAnchor), tray.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
             tw, th,
             rowView.leadingAnchor.constraint(equalTo: tray.body.leadingAnchor, constant: Shell.inset),
             rowView.topAnchor.constraint(equalTo: tray.body.topAnchor, constant: Shell.inset),
-            list.host.topAnchor.constraint(equalTo: tray.host.bottomAnchor, constant: Shell.listGap), lc, lw, lh,
+            list.host.topAnchor.constraint(equalTo: tray.host.bottomAnchor, constant: Shell.listGap), list.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor), lw, lh,
             listStack.topAnchor.constraint(equalTo: list.body.topAnchor), listStack.leadingAnchor.constraint(equalTo: list.body.leadingAnchor),
             listStack.trailingAnchor.constraint(equalTo: list.body.trailingAnchor),
             preview.host.topAnchor.constraint(equalTo: list.host.topAnchor), preview.host.leadingAnchor.constraint(equalTo: list.host.trailingAnchor, constant: Shell.sideGap),
@@ -947,8 +945,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if mode == .emoji {
             let head = !hasQuery ? "Frequently used" : emojiItems.isEmpty ? "No emoji for “\(field.stringValue)”" : "\(emojiItems.count) \(emojiItems.count == 1 ? "emoji" : "emojis") · “\(field.stringValue)”"
             note(head, color: theme.secondary)
-            emojiGrid.set(emojiItems, selected: emojiSel)
-            listStack.addArrangedSubview(emojiGrid)
+            if !emojiItems.isEmpty {
+                emojiGrid.set(emojiItems, selected: emojiSel)
+                listStack.addArrangedSubview(emojiGrid)
+            }
         } else if recording {
             note("Press the shortcut for “\(recordingFor?.name ?? "")” (it needs ⌘, ⌃ or ⌥). Esc cancels.", color: theme.text, wraps: true)
         } else if focus == 1 && pluginHit {
@@ -1068,7 +1068,6 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         setTrayWidth(trayWidth, animated: animated && moves && panel.isVisible && max(trayWidth, listWidth) >= (trayWidthC?.constant ?? 0))
         trayHeightC?.constant = trayHeight
         listWidthC?.constant = listWidth
-        listCenterC?.constant = 0
         listHost?.isHidden = !hasRows
         setShown(previewHost, previewEntry != nil, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
         if let c = confirming { fillStrip(c) }
@@ -1355,11 +1354,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugListFrame: NSRect? { listHost?.isHidden == false ? listHost.map { $0.convert($0.bounds, to: nil) } : nil }
     /// Whether the Leader wrong-key shake animation is currently running on the tray.
     var debugShaking: Bool { trayHost?.layer?.animation(forKey: "shake") != nil }
-    /// Subject tile's 36-pt Text mode answer text and font size, and large Emoji tile glyph.
+    /// Subject tile's 36-pt Text mode answer text and font size, detail line, Subject tile title/subline, and large Emoji tile glyph.
     var debugTextAnswer: (text: String, fontSize: CGFloat)? { panes[0].debugAnswer }
+    var debugTextDetail: String? { panes[0].debugDetail }
+    var debugSubjectTileText: (title: String, subline: String) { (panes[0].debugName?.text ?? "", panes[0].debugQuery.text) }
     var debugEmojiTile: (glyph: String, fontSize: CGFloat)? { panes[0].debugEmojiGlyph }
     var debugSubjectTileWidth: CGFloat { panes[0].frame.width }
     var debugActionTitle: String { panes[1].debugName?.text ?? "" }
+    /// Size of the first Leader row's leading keycap box, if any.
+    var debugLeadingKeycapSize: CGSize? {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        return listStack.arrangedSubviews.compactMap { ($0 as? RowView)?.leadingKeycapBox?.frame.size }.first
+    }
     /// Whether every clipboard row draws its "type · age" whole.
     var debugSubtitlesWhole: Bool {
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -1392,13 +1398,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let c = panel.contentView { walk(c) }
         return out
     }
-    /// What the Subject pane shows of the query typed (the text field is not drawn): its line count and whether its end, where the caret is, is in view.
-    /// Nil while nothing is typed.
+    /// What the Subject pane shows of the query typed (the text field is not drawn): its line limit, whether it fits whole inside its frame,
+    /// and whether its end, where the caret is, stays in view (either fitting whole or truncating from the head). Nil while nothing is typed.
     var debugSubjectText: (lines: Int, whole: Bool, endShown: Bool)? {
         panel.contentView?.layoutSubtreeIfNeeded()
-        let q = panes[0].debugQuery
-        guard !q.isHint, !field.stringValue.isEmpty else { return nil }
-        return (1, q.text == field.stringValue, q.text.hasSuffix(String(field.stringValue.suffix(1))))
+        guard !field.stringValue.isEmpty else { return nil }
+        return panes[0].debugQueryFit
     }
     /// The Subject pane's hint while nothing is typed.
     var debugSubjectHint: String? { let q = panes[0].debugQuery; return q.isHint ? q.text : nil }
@@ -1527,7 +1532,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Esc goes back one layer at a time: a confirmation, the ⌘K panel, the Action tile's typed filter, a chosen alias target, one tile
-    /// (Target to Action to Subject), a Leader group, the typed words, a folder, then any mode but Search; only then it closes the panel.
+    /// (Target to Action to Subject), to the Leader root, the typed words, a folder, then any mode but Search; only then it closes the panel.
     private func stepBack() {
         if confirming != nil { confirming = nil; refresh() }
         else if menu != nil { menu = nil; refresh() }
@@ -1558,7 +1563,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func setFocus(_ n: Int) {
         focus = n
-        if n == 0 { resetActionFilter() }
+        if n == 0 { resetActionFilter() } else { textAlsoSel = nil }
         // Words typed for an alias and left with Esc or Shift-Tab are not carried to the next item.
         if n != 2 { aliasField.stringValue = "" }
         ringGlides = true
@@ -1741,7 +1746,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         (leaderRoots, leaderProblems) = Leader.load(dir: dir)
     }
 
-    /// The keys pressed so far, as the Subject pane shows them: "Leader" or "Leader › g".
+    /// The keys pressed so far, as the list header shows them: "Leader" or "Leader › g".
     private var leaderTrail: String { (["Leader"] + leaderPath.map { String($0) }).joined(separator: " › ") }
 
     private var leaderCurrentGroup: LeaderNode? {
@@ -1764,6 +1769,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Shakes the tray horizontally for 260 ms (−6, +5, −2 pt) on an unbound Leader key; Reduce Motion skips motion.
     private func shakeTray() {
         debugShakeCount += 1
+        trayHost?.layer?.removeAnimation(forKey: "shake")
         guard moves, let layer = trayHost?.layer else { return }
         let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
         anim.values = Shell.leaderShakeOffsets
@@ -1825,21 +1831,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func runText() {
-        if focus == 0, let i = textAlsoSel, textAlso.indices.contains(i) {
-            let alt = textAlso[i]
-            pasteboard.clearContents()
-            pasteboard.setString(alt.copy, forType: .string)
-            notify("Copied \(alt.value)", typed: "", path: "")
-            finish()
-            return
-        }
-        guard results.indices.contains(sel), let text = results[sel].copy, !actionList(for: shownHit).isEmpty else { return }
-        let hit = results[sel]
+        let alt: TextAlternative? = (focus == 0 ? textAlsoSel : nil).flatMap { textAlso.indices.contains($0) ? textAlso[$0] : nil }
+        guard alt != nil || (results.indices.contains(sel) && results[sel].copy != nil), !actionList(for: shownHit).isEmpty else { return }
+        let primary = results.indices.contains(sel) ? results[sel] : nil
+        let primaryShown = primary.map { $0.name.hasPrefix("= ") ? String($0.name.dropFirst(2)) : $0.name } ?? ""
+        let text = alt?.copy ?? primary?.copy ?? ""
+        let shown = alt?.value ?? primaryShown
         switch actionNow.act {
         case .paste:
-            paste(text, what: text)
+            paste(text, what: shown)
             return
         case .useSubject:
+            textAlsoSel = nil
             field.stringValue = text
             field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
             actionIdx = 0
@@ -1848,14 +1851,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         case .upper:
             // The answer as shown, unit and all, in capitals ("3.10686 MI"); Copy gives the bare number.
-            let shown = (hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name).uppercased()
+            let up = shown.uppercased()
             pasteboard.clearContents()
-            pasteboard.setString(shown, forType: .string)
-            notify("Copied \(shown)", typed: "", path: "")
+            pasteboard.setString(up, forType: .string)
+            notify("Copied \(up)", typed: "", path: "")
         default:
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
-            notify("Copied \(hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name)", typed: "", path: "")
+            notify("Copied \(shown)", typed: "", path: "")
         }
         finish()
     }
@@ -2662,9 +2665,12 @@ final class PaneView: NSView {
         textQueryLabel.alignment = hintShown ? .center : .left
         textQueryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
         textQueryLabel.stringValue = hintShown ? hint : query
-        let showDetail = detail != nil && !detail!.isEmpty && answer != nil
+        let trimmedQuery = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let trimmedDetail = (detail ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        let duplicatesQuery = !trimmedQuery.isEmpty && (trimmedDetail == trimmedQuery || trimmedDetail == "calculator · " + trimmedQuery)
+        let showDetail = !trimmedDetail.isEmpty && !duplicatesQuery && answer != nil
         detailLabel.isHidden = !showDetail
-        detailLabel.stringValue = detail ?? ""
+        detailLabel.stringValue = showDetail ? (detail ?? "") : ""
         if let answer, !answer.isEmpty {
             answerLabel.isHidden = false
             let maxW = max(120, (widthC?.constant ?? Shell.textTileWidth) - 28)
@@ -2711,7 +2717,17 @@ final class PaneView: NSView {
 
     var debugName: (text: String, rect: NSRect)? { nameLabel.isHidden || nameLabel.stringValue.isEmpty ? nil : (nameLabel.stringValue, nameLabel.convert(nameLabel.bounds, to: nil)) }
     var debugQuery: (text: String, isHint: Bool) { (isTextLayout ? textQueryLabel.stringValue : queryLabel.stringValue, hintShown) }
+    var debugQueryFit: (lines: Int, whole: Bool, endShown: Bool)? {
+        guard !hintShown else { return nil }
+        let label = isTextLayout ? textQueryLabel : queryLabel
+        guard !label.stringValue.isEmpty else { return nil }
+        layoutSubtreeIfNeeded()
+        let whole = label.fittingSize.width <= label.frame.width + 0.5
+        let endShown = whole || label.lineBreakMode == .byTruncatingHead
+        return (label.maximumNumberOfLines, whole, endShown)
+    }
     var debugAnswer: (text: String, fontSize: CGFloat)? { answerLabel.isHidden || answerLabel.stringValue.isEmpty ? nil : (answerLabel.stringValue, answerLabel.font?.pointSize ?? 0) }
+    var debugDetail: String? { detailLabel.isHidden || detailLabel.stringValue.isEmpty ? nil : detailLabel.stringValue }
     var debugEmojiGlyph: (glyph: String, fontSize: CGFloat)? { emojiLabel.isHidden || emojiLabel.stringValue.isEmpty ? nil : (emojiLabel.stringValue, emojiLabel.font?.pointSize ?? 0) }
     var debugFieldDrawn: Bool { fieldHolder.alphaValue > 0 && field?.isHidden == false }
     /// Whether the tile's drawn parts all lie inside it and the icon clears the chip above it.
@@ -2805,6 +2821,7 @@ final class RowView: NSView {
     private(set) var subtitleField: NSTextField?
     private(set) var titleField: NSTextField?
     private(set) var trailingField: NSTextField?
+    private(set) var leadingKeycapBox: NSView?
     /// Whether the row does something that cannot be undone: its text is red, and when chosen its fill is.
     let isDanger: Bool
     /// The keycaps at the right, one per key.
@@ -2853,6 +2870,7 @@ final class RowView: NSView {
                 kl.centerXAnchor.constraint(equalTo: box.centerXAnchor),
                 kl.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             ])
+            leadingKeycapBox = box
             leadingView = box
         } else if let icon {
             let side: CGFloat = twoLines ? 24 : 22
@@ -2932,7 +2950,9 @@ final class RowView: NSView {
             r.font = trailing == Self.groupChevron ? theme.font(weight: .medium) : .systemFont(ofSize: 11.5, weight: .regular)
             r.textColor = ink?.secondary ?? theme.secondary
             r.identifier = NSUserInterfaceItemIdentifier("row-badge")
-            r.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            r.lineBreakMode = .byTruncatingTail
+            // Keycaps and chevrons stay whole; value text (Also understood, aliases) yields to the row title before crushing it.
+            r.setContentCompressionResistancePriority(keycap || trailing == Self.groupChevron ? .defaultHigh : NSLayoutConstraint.Priority(400), for: .horizontal)
             r.translatesAutoresizingMaskIntoConstraints = false
             trailingField = r
             if keycap {
