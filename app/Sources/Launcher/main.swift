@@ -527,8 +527,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 check("Animations Off opens confirmation strip with no enter animation", panel.debugConfirm != nil && !panel.debugStripEntering, "confirm=\(String(describing: panel.debugConfirm)) entering=\(panel.debugStripEntering)")
                 await pause(0.1)
                 panel.debugKey("\u{1b}", code: 53); await pause(0.1)
+                panel.debugKey("\t", code: 48); await pause(0.05)
                 panel.debugKey("c", code: 8, modifiers: .command)
-                check("Animations Off skips tile pulse and closes panel immediately on action", !panel.debugPulsing && !panel.isVisible, "pulsing=\(panel.debugPulsing) visible=\(panel.isVisible)")
+                check("Animations Off skips tile pulse and closes panel immediately on action", !panel.debugPulsing && !panel.isVisible && (panel.pasteboard.string(forType: .string)?.contains("Safari") == true), "pulsing=\(panel.debugPulsing) visible=\(panel.isVisible) pb=\(panel.pasteboard.string(forType: .string) ?? "nil")")
                 panel.pasteboard = savedPB
                 settings.debugUse(row: "Animations", segment: 0)
 
