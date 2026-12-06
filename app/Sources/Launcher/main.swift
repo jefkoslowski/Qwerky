@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof")
         if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }

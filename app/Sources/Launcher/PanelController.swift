@@ -39,9 +39,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let ringLine = RingLineView()
     private let sheet = ShortcutSheet()
     private var sheetToken = 0
-    /// Whether the list surface's height or the ring is mid-glide, so a key that moves them at once knows to replace the glide.
+    /// Whether the list surface's height, the tray's width or the ring is mid-glide, so a key that moves them at once knows to replace the glide.
     private var listGliding = false
     private var trayGliding = false
+    /// The width the running tray glide ends at, and which glide that is, so a refresh that asks for the same width leaves it running and a
+    /// replaced glide's completion cannot mark the new one finished.
+    private var trayTarget: CGFloat?
+    private var trayGlideToken = 0
     private var ringGliding = false
     private(set) var sheetVisible = false
     /// Set by Tab and Shift-Tab: the ring glides to the next tile; every other change puts it where it belongs at once.
@@ -95,7 +99,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Whether a Search opening shows the last command run again; kept in memory only, so a restart starts clean.
     var reopensLastCommand = true
     /// The rows a search with no result offers, in order, and the site "Search the web" opens (Settings).
-    var fallbacks: [Fallback] = Fallback.allCases
+    var fallbacks: [Fallback] = Fallback.allCases {
+        didSet { if fallbacks != oldValue, panel.isVisible { refresh() } }
+    }
     var webEngine = WebEngine.duckDuckGo
     /// How the two outward fallbacks leave the app; the proofs replace them so no browser or Finder window opens.
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -370,6 +376,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// `mode` opens the panel in that mode instead of the default one, so the first layout is the right one.
     func show(takeKey: Bool = true, beside: NSRect? = nil, mode openMode: Mode? = nil) {
         applyPending()
+        fallbackIdx = 0
         let mouse = NSEvent.mouseLocation
         let screen = beside.flatMap { r in NSScreen.screens.first { $0.frame.intersects(r) } }
             ?? (opensOnMainDisplay ? NSScreen.screens.first : NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
@@ -892,6 +899,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if browsing { emptyState("Empty folder", "Nothing inside to show", symbol: "folder") }
                 else { emptyState("No results", "Nothing matches “\(field.stringValue)”") }
                 let rows = fallbackRows
+                fallbackIdx = min(fallbackIdx, max(rows.count - 1, 0))
                 if !rows.isEmpty {
                     note("USE “\(words)” WITH", color: theme.secondary, weight: .semibold)
                     for (i, f) in rows.enumerated() {
@@ -948,7 +956,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         f.size.width = max(trayWidth, pairW) + m2
         f.origin = NSPoint(x: mid - f.width / 2, y: top + windowMargin - f.height)
         let chosen = selectedRow
-        // The window takes its new size at once; only the list's own surface and the ring glide.
+        // The window takes its new size at once; only the tray's width, the list's own surface and the ring glide.
         panel.setFrame(f, display: false)
         panel.contentView?.layoutSubtreeIfNeeded()
         backdrop.pivot = CGPoint(x: backdrop.bounds.midX, y: backdrop.bounds.maxY - backdrop.margin - trayHeight / 2)
@@ -962,18 +970,31 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// because a tile that arrives slides in by itself.
     private func setTrayWidth(_ w: CGFloat, animated: Bool) {
         guard let c = trayWidthC else { return }
+        if animated && trayGliding && trayTarget == w { return }
         guard animated, w < c.constant - 0.5 else {
+            trayGlideToken += 1
             if trayGliding { NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0; c.animator().constant = w } }
+            trayGliding = false
+            trayTarget = nil
             c.constant = w
             return
         }
+        trayGlideToken += 1
+        let token = trayGlideToken
         trayGliding = true
+        trayTarget = w
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = Shell.trayShrinkDuration
             ctx.timingFunction = Shell.settleCurve
             ctx.allowsImplicitAnimation = true
             c.animator().constant = w
-        }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.trayGliding = false } })
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.trayGlideToken == token else { return }
+                self.trayGliding = false
+                self.trayTarget = nil
+            }
+        })
     }
 
     /// Sizes the list's surface to its rows. With `animated` it grows or shrinks over 240 ms; its first rows also fade in from slightly shorter.
@@ -2258,8 +2279,9 @@ final class RowView: NSView {
             : nil
         let side: CGFloat = twoLines ? 24 : 22
         let img = NSImageView(image: icon ?? NSImage())
-        // Template symbols (Clipboard's text and link icons) follow the selected row's ink so they stay readable on reverse-video highlights.
-        if let ink, icon?.isTemplate == true { img.contentTintColor = ink.secondary }
+        // Template symbols (Clipboard's text and link icons, the fallbacks') take the row's secondary ink, so they stay readable on reverse-video
+        // highlights and follow the theme's grey elsewhere instead of AppKit's default.
+        if icon?.isTemplate == true { img.contentTintColor = ink?.secondary ?? theme.secondary }
         img.widthAnchor.constraint(equalToConstant: side).isActive = true
         img.heightAnchor.constraint(equalToConstant: side).isActive = true
         let t = NSTextField(labelWithString: title)
@@ -2321,10 +2343,22 @@ final class RowView: NSView {
             r.identifier = NSUserInterfaceItemIdentifier("row-badge")
             r.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             r.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(r)
+            // The canvas draws the key as a small rounded keycap behind the glyph.
+            let cap = NSView()
+            cap.wantsLayer = true
+            cap.layer?.cornerRadius = 5
+            cap.layer?.cornerCurve = .continuous
+            // Light text sits on a darker cap and dark text on a lighter one, so the cap never lowers the glyph's contrast.
+            let light = ((ink?.text ?? theme.text).usingColorSpace(.sRGB)?.brightnessComponent ?? 1) > 0.5
+            cap.layer?.backgroundColor = (light ? NSColor.black : NSColor.white).withAlphaComponent(0.16).cgColor
+            cap.translatesAutoresizingMaskIntoConstraints = false
+            cap.addSubview(r)
+            addSubview(cap)
             trailingField = r
-            pins += [r.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9), r.centerYAnchor.constraint(equalTo: centerYAnchor),
-                     s.trailingAnchor.constraint(lessThanOrEqualTo: r.leadingAnchor, constant: -10)]
+            pins += [r.centerXAnchor.constraint(equalTo: cap.centerXAnchor), r.centerYAnchor.constraint(equalTo: cap.centerYAnchor),
+                     cap.widthAnchor.constraint(equalTo: r.widthAnchor, constant: 12), cap.heightAnchor.constraint(equalToConstant: 18),
+                     cap.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9), cap.centerYAnchor.constraint(equalTo: centerYAnchor),
+                     s.trailingAnchor.constraint(lessThanOrEqualTo: cap.leadingAnchor, constant: -10)]
         } else {
             pins.append(s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -9))
         }

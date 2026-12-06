@@ -17,6 +17,10 @@ extension AppDelegate {
             @MainActor func key(_ c: String, _ code: UInt16) async { panel.debugKey(c, code: code); await wait(0.25) }
             @MainActor func fresh() async { panel.hide(); await wait(0.4); panel.toggle(); await wait(0.5) }
 
+            // An empty folder in the scratch index, for the empty-folder case below.
+            if let root = ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"]?.split(separator: ":").first {
+                try? FileManager.default.createDirectory(atPath: "\(root)/vacantdir", withIntermediateDirectories: true)
+            }
             var urls: [URL] = [], searched: [String] = []
             panel.openURL = { urls.append($0) }
             panel.searchInsideFiles = { searched.append($0) }
@@ -64,6 +68,23 @@ extension AppDelegate {
             check("the saved search queries file contents for the words, with quotes escaped", saved?["RawQuery"] as? String == "(kMDItemTextContent = \"say \\\"hi\\\"*\"cd)", "\(String(describing: saved?["RawQuery"]))")
             check("the saved search covers the whole computer", (saved?["RawQueryDict"] as? [String: Any])?["SearchScopes"] as? [String] == ["kMDQueryScopeComputer"])
 
+            // The saved-search file on disk: named after the words, trimmed, old searches kept while recent, stale ones pruned.
+            let scratch = URL(fileURLWithPath: dir).appendingPathComponent("saved-searches")
+            try? FileManager.default.removeItem(at: scratch)
+            let first = InsideFilesSearch.write(words: "tax\\2024 \"q\"!", folder: scratch)
+            check("the saved search is written under a trimmed name", first?.lastPathComponent == "tax2024 q.savedSearch", "\(String(describing: first))")
+            let onDisk = first.flatMap { try? Data(contentsOf: $0) }.flatMap { try? PropertyListSerialization.propertyList(from: $0, options: [], format: nil) as? [String: Any] }
+            check("backslashes and quotes are escaped in the file's query", onDisk?["RawQuery"] as? String == "(kMDItemTextContent = \"tax\\\\2024 \\\"q\\\"!*\"cd)", "\(String(describing: onDisk?["RawQuery"]))")
+            if let first { try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: first.path) }
+            let older = InsideFilesSearch.write(words: "old", folder: scratch)
+            if let older { try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: older.path) }
+            let recent = InsideFilesSearch.write(words: "!!!", folder: scratch)
+            let remaining = ((try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? []).sorted()
+            check("a second search keeps a recent file and prunes stale ones; punctuation alone is named Search", remaining == ["Search.savedSearch"] && recent?.lastPathComponent == "Search.savedSearch", "\(remaining)")
+            let again = InsideFilesSearch.write(words: "next", folder: scratch)
+            check("the earlier recent file is not deleted by the next search", FileManager.default.fileExists(atPath: recent?.path ?? "") && again != nil)
+            try? FileManager.default.removeItem(at: scratch)
+
             // Return on Create alias asks what it opens; the next result chosen gets the alias.
             await fresh()
             await type("zqxv"); await wait(0.3)
@@ -103,8 +124,15 @@ extension AppDelegate {
             await type("zqxk"); await wait(0.5)
             check("the tray narrowed from two tiles to the Subject tile", panel.debugTrayWidth < wide && panel.debugTrayWidth == 164, "\(wide) -> \(panel.debugTrayWidth)")
             panel.debugKey("2", code: 19, modifiers: .command); await wait(0.3)
-            check("Text mode shows no fallbacks", !panel.debugListWithBadges.contains { $0.hasPrefix("USE") }, "\(panel.debugListWithBadges)")
+            await type("zqxk"); await wait(0.4)
+            check("Text mode with a query nothing answers shows “No answer” and no fallbacks", panel.debugMode == .text && panel.debugListWithBadges.first == "No answer for “zqxk”" && !panel.debugListWithBadges.contains { $0.hasPrefix("USE") }, "\(panel.debugMode) \(panel.debugListWithBadges)")
             panel.debugKey("1", code: 18, modifiers: .command); await wait(0.3)
+
+            // An empty folder opened with → shows its own empty state, without the rows.
+            await fresh()
+            await type("vacantdir"); await wait(0.5)
+            await key("\u{F703}", 124); await wait(0.5)
+            check("an empty folder shows “Empty folder” and no fallbacks", panel.debugListWithBadges.contains("Empty folder | Nothing inside to show") && !panel.debugListWithBadges.contains { $0.hasPrefix("USE") }, "\(panel.debugListWithBadges)")
 
             // The tray narrows over 220 ms, sampled every 4 ms, and at once under Reduce Motion.
             for reduced in [false, true] {
@@ -147,7 +175,10 @@ extension AppDelegate {
             settings.debugPick(row: "Web search engine", item: "Bing"); await wait(0.3)
             check("picking Bing reaches the panel", prefs.webEngine == .bing && panel.webEngine == .bing, "\(prefs.webEngine)")
             settings.debugPick(row: "Web search engine", item: "DuckDuckGo")
-            settings.debugPress(row: "Search the web", label: "Move down Search the web"); settings.debugPress(row: "Search the web", label: "Move up Search the web")
+            settings.debugPress(row: "Search the web", label: "Move down Search the web"); await wait(0.4)
+            check("the down arrow moves Search the web below Create alias", prefs.fallbacks == [.alias, .web, .files], "\(prefs.fallbacks)")
+            settings.debugPress(row: "Search the web", label: "Move up Search the web"); await wait(0.4)
+            check("the last row's down arrow is disabled", !settings.debugPress(row: "Search inside files", label: "Move down Search inside files"))
 
             // Settings text: the choices survive a round trip and a wrong value is refused.
             var q = Prefs(); q.fallbacks = [.files, .web]; q.webEngine = .bing

@@ -72,17 +72,28 @@ enum InsideFilesSearch {
         return try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     }
 
-    /// Writes the saved search under the user's temporary folder and opens it in Finder. The previous one is removed first, so at most one stays.
+    /// Opens the saved search for the words in Finder.
     @discardableResult
-    static func open(words: String, folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Launcher-search")) -> URL? {
-        guard let data = savedSearch(for: words) else { return nil }
-        let fm = FileManager.default
-        try? fm.removeItem(at: folder)
-        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = String(words.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == " " }.prefix(40))
-        let file = folder.appendingPathComponent((name.trimmingCharacters(in: .whitespaces).isEmpty ? "Search" : name) + ".savedSearch")
-        guard (try? data.write(to: file)) != nil else { return nil }
+    static func open(words: String) -> URL? {
+        guard let file = write(words: words) else { return nil }
         NSWorkspace.shared.open(file)
         return file
     }
+
+    /// Writes the saved search under the user's temporary folder. Files from earlier searches are pruned after a day, never at once:
+    /// Finder's open window still reads its own file.
+    static func write(words: String, folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Launcher-search")) -> URL? {
+        guard let data = savedSearch(for: words) else { return nil }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stale = Date().addingTimeInterval(-86_400)
+        for old in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            if let m = try? old.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, m < stale { try? fm.removeItem(at: old) }
+        }
+        let name = String(words.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == " " }.prefix(40))
+            .trimmingCharacters(in: .whitespaces)
+        let file = folder.appendingPathComponent((name.isEmpty ? "Search" : name) + ".savedSearch")
+        guard (try? data.write(to: file)) != nil else { return nil }
+        return file
+}
 }
