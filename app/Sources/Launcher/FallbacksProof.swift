@@ -24,7 +24,7 @@ extension AppDelegate {
             var urls: [URL] = [], searched: [String] = []
             panel.openURL = { urls.append($0) }
             panel.searchInsideFiles = { searched.append($0) }
-            panel.staysOpen = false
+            panel.staysOpen = true
             panel.toggle(); await wait(0.6)
             await wait(1.5)
 
@@ -162,6 +162,7 @@ extension AppDelegate {
             }
 
             // Settings' Index page: a switch hides a fallback, the arrows reorder them, a pop-up picks the engine; each reaches the panel and config.toml.
+            panel.hide(); await wait(0.3)
             settings.show(.index); await wait(0.8)
             settings.captureScreen(to: "\(dir)/settings-fallbacks.png")
             check("the Index page lists the three fallbacks and the engine", ["Create alias", "Search inside files", "Search the web", "Web search engine"].allSatisfy { settings.debugRow($0) != nil })
