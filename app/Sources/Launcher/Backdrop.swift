@@ -12,7 +12,7 @@ final class Backdrop: NSView {
     }()
 
     /// The panel with Liquid Glass: the tray, the list, the preview and the shortcut sheet are their own glass shapes over a clear panel, merged by one container.
-    static func usesShapes(_ t: Theme) -> Bool { t.material == "glass" && glassAvailable }
+    static func usesShapes(_ t: Theme) -> Bool { t.material == "glass" && !t.opaque && glassAvailable }
 
     /// How strongly a glass shape is tinted with the theme's background colour. Untinted glass takes its brightness from the window behind
     /// it: over a white window Liquid Dark's glass turned mid-grey (#848484) and its grey labels fell to 1.3:1, and even over a dark window
@@ -155,7 +155,7 @@ final class Backdrop: NSView {
             return (g, body)
         }
         let host = SurfaceView(radius: radius, shadow: shadow)
-        if t.material == "glass" {
+        if t.material == "glass" && !t.opaque {
             let v = NSVisualEffectView()
             v.material = .hudWindow
             v.blendingMode = .behindWindow
@@ -170,6 +170,8 @@ final class Backdrop: NSView {
             _ = pin(tint, to: v)
             host.addSubview(v)
             _ = pin(v, to: host)
+        } else if t.opaque {
+            host.layer?.backgroundColor = Theme.color(t.colors.background).withAlphaComponent(0.96).cgColor
         } else {
             host.layer?.backgroundColor = t.background.cgColor
         }

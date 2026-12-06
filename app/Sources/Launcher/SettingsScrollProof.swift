@@ -117,11 +117,21 @@ extension AppDelegate {
             await pause(0.2)
             check("finishing the background index read leaves Search scrolled where it was", same(settings.debugScrollY, searchY), "want=\(searchY) got=\(settings.debugScrollY)")
             settings.debugScroll(to: searchY); await pause(0.15)
+            let extraDir = dir + "/scroll-extra-folder"
+            try? FileManager.default.createDirectory(atPath: extraDir, withIntermediateDirectories: true)
+            self.change { $0.indexFolders = ($0.indexFolders ?? core.indexRoots) + [extraDir] }
+            settings.rebuildPage(); await pause(0.2)
+            settings.debugScroll(to: searchY); await pause(0.15)
+            check("Remove button on scroll-extra-folder is clicked", settings.debugClick(row: "scroll-extra-folder", button: "Remove"))
+            await pause(0.3)
+            check("removing an indexed folder leaves Search scrolled where it was", !core.indexRoots.contains(extraDir) && same(settings.debugScrollY, min(searchY, settings.debugMaxScrollY)), "want=\(min(searchY, settings.debugMaxScrollY)) got=\(settings.debugScrollY)")
+            settings.debugScroll(to: searchY); await pause(0.15)
             check("Forget All… opens its confirmation sheet", settings.debugClick("Forget All…"))
             await pause(0.4)
             check("Forget All confirms", settings.debugClick("Forget All"))
             await pause(0.3)
-            check("forgetting all learned data keeps Search scrolled cleanly", core.learning().abbreviations == 0 && settings.debugScrollY >= 0, "max=\(settings.debugMaxScrollY) y=\(settings.debugScrollY)")
+            let expectedAfterForget = min(searchY, settings.debugMaxScrollY)
+            check("forgetting all learned data clamps Search to the expected offset", core.learning().abbreviations == 0 && same(settings.debugScrollY, expectedAfterForget), "want=\(expectedAfterForget) max=\(settings.debugMaxScrollY) y=\(settings.debugScrollY)")
 
             // 5. Appearance: choosing a custom theme card in a lower row and Reload keep scroll.
             let customThemes: [(String, String, String, String, String)] = [

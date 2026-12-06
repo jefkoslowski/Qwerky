@@ -107,8 +107,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     /// Controls of the page on screen call these; they are dropped when the page is rebuilt.
     var handlers: [Handler] = []
     var liveTimer: Timer?
-    /// Checked after a theme pick, to tell the panel which theme is showing.
-    var themeIDs: [String] = []
     /// Live preview on Appearance, kept so switching themes crossfades smoothly over 250 ms.
     var previewView: AppearancePreviewView?
     /// Visual Leader editor state on Keyboard.
@@ -130,7 +128,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         super.init()
     }
 
-    func windowDidResignKey(_ notification: Notification) { panel.endPreview() }
     /// Privacy shows answers that change in System Settings (Accessibility, Full Disk Access, the clipboard's Paste from Other Apps),
     /// so coming back from there reads them again.
     func windowDidBecomeKey(_ notification: Notification) { if tab == .privacy { rebuildPage() } }
@@ -140,7 +137,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         guard let s = debugRow(title) as? NSStackView, let c = s.arrangedSubviews.last else { return "" }
         return allViews(c).compactMap { $0 is NSButton ? nil : ($0 as? NSTextField)?.stringValue }.first ?? ""
     }
-    func windowWillClose(_ notification: Notification) { panel.endPreview(); liveTimer?.invalidate(); liveTimer = nil }
+    func windowWillClose(_ notification: Notification) { liveTimer?.invalidate(); liveTimer = nil }
 
     var windowFrame: NSRect? { window?.frame }
     var isKey: Bool { window?.isKeyWindow ?? false }
@@ -388,6 +385,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        // Keep keyboard focus on the selected Leader row across rebuilds so Backspace reaches its keyDown.
+        if tab == .keyboard, let sel = leaderSelected, !leaderAdding,
+           let row = allViews(doc).compactMap({ $0 as? LeaderRowView }).first(where: { $0.path == sel }) {
+            window?.makeFirstResponder(row)
+        }
     }
     func debugScroll(to y: CGFloat) { scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView) }
     var debugScrollY: CGFloat { scroll.contentView.bounds.origin.y }
@@ -630,5 +632,26 @@ extension SettingsController {
     func debugKeyDown(code: UInt16, modifiers: NSEvent.ModifierFlags) {
         guard let w = window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { return }
         NSApp.sendEvent(e)
+    }
+
+    /// Finds a LeaderRowView in the current Keyboard page by its key path.
+    func debugLeaderRow(_ path: [Character]) -> LeaderRowView? {
+        allViews(scroll.documentView).compactMap { $0 as? LeaderRowView }.first { $0.path == path }
+    }
+
+    /// Sets the value of an editable text field on the current page by its accessibility label.
+    @discardableResult func debugSetField(label: String, value: String) -> Bool {
+        guard let f = allViews(scroll.documentView).compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable && $0.accessibilityLabel() == label }) else { return false }
+        f.stringValue = value
+        return true
+    }
+
+    /// Picks an item in a popup button on the current page by its accessibility label and item title prefix.
+    @discardableResult func debugPickPopup(label: String, prefix: String) -> Bool {
+        guard let p = allViews(scroll.documentView).compactMap({ $0 as? NSPopUpButton }).first(where: { $0.accessibilityLabel() == label }),
+              let idx = p.itemTitles.firstIndex(where: { $0.hasPrefix(prefix) }) else { return false }
+        p.selectItem(at: idx)
+        p.sendAction(p.action, to: p.target)
+        return true
     }
 }

@@ -320,17 +320,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// `done` runs once the theme is applied.
     func apply(_ t: Theme, done: @escaping @MainActor () -> Void = {}) {
         // A fade-out left unfinished by an earlier swap or a hide would leave the panel clear.
-        if panel.alphaValue < 1 && !hiding && isVisible { NSAnimationContext.runAnimationGroup { c in c.duration = 0.08; panel.animator().alphaValue = 1 } }
+        if panel.alphaValue < 1 && !hiding && isVisible {
+            if Motion.off { panel.alphaValue = 1 }
+            else { NSAnimationContext.runAnimationGroup { c in c.duration = Motion.reduced ? Shell.reducedDuration : 0.08; panel.animator().alphaValue = 1 } }
+        }
         applyNow(t); done()
     }
 
     private func applyNow(_ t: Theme) {
         theme = t
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        if isVisible && animates {
+        if isVisible && animates && !Motion.off {
             let fade = CATransition()
             fade.type = .fade
-            fade.duration = 0.2
+            fade.duration = Motion.reduced ? Shell.reducedDuration : 0.2
             backdrop.layer?.add(fade, forKey: "theme")
         }
         backdrop.configure(t)
@@ -569,7 +572,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let p = NSMutableParagraphStyle()
         p.alignment = f.alignment
         p.lineBreakMode = .byTruncatingTail
-        let blur = theme.material == "glass" && !Backdrop.usesShapes(theme)
+        let blur = theme.material == "glass" && !theme.opaque && !Backdrop.usesShapes(theme)
         f.placeholderAttributedString = NSAttributedString(string: s, attributes: [.foregroundColor: blur ? theme.text.withAlphaComponent(0.28) : .placeholderTextColor, .font: f.font ?? .systemFont(ofSize: NSFont.systemFontSize), .paragraphStyle: p])
     }
 

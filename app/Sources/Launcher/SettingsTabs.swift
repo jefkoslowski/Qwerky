@@ -56,12 +56,17 @@ extension SettingsController {
     func appearancePage() -> [NSView] {
         let p = host.prefs
         let list = themes.list()
-        themeIDs = list.map(\.id)
         let current = host.effectiveTheme(nil)
 
-        let preview = previewView ?? AppearancePreviewView()
-        preview.apply(theme: current.theme, ringFollowsMode: p.ringFollowsMode, animate: false)
-        previewView = preview
+        let preview: AppearancePreviewView
+        if let existing = previewView {
+            preview = existing
+        } else {
+            let fresh = AppearancePreviewView()
+            fresh.apply(theme: current.theme, ringFollowsMode: p.ringFollowsMode, animate: false)
+            previewView = fresh
+            preview = fresh
+        }
 
         let cards: [NSView] = list.map { info in
             let resolved = host.effectiveTheme(info.id)
@@ -101,11 +106,11 @@ extension SettingsController {
             group([
                 row("Appearance", control: segmented(appearances.map(\.rawValue), selected: appearances.firstIndex(of: p.appearance) ?? 0, accessibility: "Appearance") { [unowned self] i in
                     host.change { $0.appearance = appearances[i] }
-                    refreshAppearancePreview()
+                    refreshAppearancePage()
                 }),
                 row("Material", "Solid is easier to read on busy wallpapers.", control: segmented(materials.map(\.rawValue), selected: materials.firstIndex(of: p.material) ?? 0, accessibility: "Material") { [unowned self] i in
                     host.change { $0.material = materials[i] }
-                    refreshAppearancePreview()
+                    refreshAppearancePage()
                 }),
                 row("Ring follows the mode's color", control: toggle(p.ringFollowsMode, accessibility: "Ring follows the mode's color") { [unowned self] on in
                     host.change { $0.ringFollowsMode = on }
@@ -125,7 +130,7 @@ extension SettingsController {
                         let r = host.effectiveTheme(nil)
                         panel.apply(r.theme)
                         panel.themeWarning = core.warningLine(theme: r.warning)
-                        rebuildPage()
+                        refreshAppearancePage()
                         tell(r.warning ?? "Themes reloaded.")
                     },
                 ])),
@@ -138,7 +143,14 @@ extension SettingsController {
         previewView?.apply(theme: r.theme, ringFollowsMode: host.prefs.ringFollowsMode, animate: true)
     }
 
-    /// Picks a theme: saves it, applies it to the panel, and animates the Appearance live preview over 250 ms.
+    /// Rebuilds the Appearance cards (so the Liquid swatch reflects Appearance/Material) and animates the kept preview once.
+    func refreshAppearancePage() {
+        guard tab == .appearance else { return }
+        rebuildPage()
+        refreshAppearancePreview()
+    }
+
+    /// Picks a theme: saves it, applies it to the panel, rebuilds card selection, and crossfades the live preview once over 250 ms.
     func pickTheme(_ id: String) {
         themes.setChoice(id)
         let r = host.effectiveTheme(id)
@@ -146,7 +158,6 @@ extension SettingsController {
         panel.apply(r.theme)
         panel.themeWarning = core.warningLine(theme: r.warning)
         if tab == .appearance {
-            previewView?.apply(theme: r.theme, ringFollowsMode: host.prefs.ringFollowsMode, animate: true)
             rebuildPage()
             previewView?.apply(theme: r.theme, ringFollowsMode: host.prefs.ringFollowsMode, animate: true)
         }
@@ -286,7 +297,6 @@ extension SettingsController {
             rows.append(leaderAddForm(roots: roots))
         }
 
-        // Footer row: "+ Add key" on the left, "Drag to reorder · ⌫ removes" on the right.
         let addBtn = button("+ Add key", accessibility: "Add Leader key") { [unowned self] in
             self.leaderAdding.toggle()
             self.leaderInlineError = nil
@@ -323,6 +333,7 @@ extension SettingsController {
         }
         collectGroups(roots, prefix: [])
         let parentIdx = groupChoices.firstIndex { String($0.keys) == leaderDraftParent } ?? 0
+        leaderDraftParent = String(groupChoices[parentIdx].keys)
         let parentPop = popup(groupChoices.map(\.title), selected: parentIdx, accessibility: "Leader group") { [unowned self] i in
             self.leaderDraftParent = String(groupChoices[i].keys)
         }
@@ -336,7 +347,9 @@ extension SettingsController {
         targetField.setAccessibilityLabel("Leader key target")
 
         let saveBtn = button("Add", accessibility: "Save Leader key") { [unowned self] in
-            let parent = Array(self.leaderDraftParent)
+            let idx = parentPop.indexOfSelectedItem
+            let parent = groupChoices.indices.contains(idx) ? groupChoices[idx].keys : []
+            self.leaderDraftParent = String(parent)
             let targetText = targetField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             self.leaderDraftKey = keyField.stringValue
             self.leaderDraftLabel = labelField.stringValue
@@ -497,9 +510,34 @@ extension SettingsController {
     }
 
     func useClipboardShortcut(_ k: Hotkey) {
-        if k == host.prefs.hotkey { tell("\(k.text) already opens Launcher."); return }
-        if host.setClipboardHotkey(k) { tell("Clipboard shortcut set to \(k.text)."); rebuildPage() }
-        else { tell("\(k.text) is taken by another app.") }
+        if k == host.prefs.clipboardHotkey && (!host.prefs.clipboardOn || host.clipboardHotkeyOK) {
+            tell("\(k.text) is already your clipboard shortcut.")
+            return
+        }
+        if k == host.prefs.hotkey {
+            tell("\(k.text) already opens Launcher.")
+            return
+        }
+        if let other = host.prefs.items.hotkeys.first(where: { $0.hotkey == k }) {
+            tell("\(k.text) already opens \(itemName(other.path)).")
+            return
+        }
+        if host.setClipboardHotkey(k) {
+            tell("Clipboard shortcut set to \(k.text).")
+            rebuildPage()
+            return
+        }
+        let alt = k.alternative
+        let alert = NSAlert()
+        alert.messageText = "“\(k.text)” is already used by another app"
+        alert.informativeText = "Launcher cannot use it, and your clipboard shortcut stays \(host.prefs.clipboardHotkey.text)."
+        alert.addButton(withTitle: "Use \(alt.text) instead")
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [unowned self] r in
+            guard r == .alertFirstButtonReturn else { return }
+            if host.setClipboardHotkey(alt) { tell("Clipboard shortcut set to \(alt.text)."); rebuildPage() }
+            else { tell("\(alt.text) is taken too. Record another shortcut.") }
+        }
     }
 
     func addItemHotkey() {
@@ -611,13 +649,13 @@ extension SettingsController {
         folderFooter.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         folderRows.append(folderFooter)
 
-        // Learning section
         let l = core.learning()
         let keeps = Prefs.keepChoices
-        let keepIdx = keeps.firstIndex { $0.days == p.keepDays } ?? (keeps.count - 1)
+        let keepIdx = keeps.firstIndex { $0.days == p.keepDays } ?? -1
+        let keepSub: String? = keepIdx == -1 ? "Currently set to \(p.keepDays) days in config.toml." : nil
         var learningRows: [NSView] = [
             row("Learn from what I open", "Abbreviations you type rank first next time.", control: toggle(p.learn, accessibility: "Learn from what I open") { [unowned self] on in host.change { $0.learn = on } }),
-            row("Keep learned data", control: segmented(keeps.map(\.label), selected: keepIdx, accessibility: "Keep learned data") { [unowned self] i in host.change { $0.keepDays = keeps[i].days }; rebuildPage() }),
+            row("Keep learned data", keepSub, control: segmented(keeps.map(\.label), selected: keepIdx, accessibility: "Keep learned data") { [unowned self] i in host.change { $0.keepDays = keeps[i].days }; rebuildPage() }),
         ]
         for r in l.top {
             learningRows.append(row("\(r.abbreviation) → \(itemName(r.path))", "chosen \(r.times) \(r.times == 1 ? "time" : "times")", control: button("Forget", accessibility: "Forget \(r.abbreviation)") { [unowned self] in
@@ -806,7 +844,6 @@ extension SettingsController {
             return r
         }
 
-        // Green pill badge "On" for Sandbox, matching s-plugins.png.
         let onLabel = label("On", size: 11.5, weight: .semibold, color: .systemGreen)
         let onPill = FillView(fill: NSColor.systemGreen.withAlphaComponent(0.18), radius: 10)
         onLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -903,7 +940,6 @@ extension SettingsController {
     func privacyPage() -> [NSView] {
         let openSettings = { (anchor: String) in _ = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!) }
 
-        // Top callout note matching s-privacy.png.
         let note = NSTextField(wrappingLabelWithString: "")
         let attr = NSMutableAttributedString(string: "Everything stays on this Mac. ", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
         attr.append(NSAttributedString(string: "Launcher reads only names of files and folders you chose, and what you copy while the clipboard history is on. It contacts the network only to check for updates.", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))

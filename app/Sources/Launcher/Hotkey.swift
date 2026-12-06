@@ -104,18 +104,33 @@ final class HotkeyCenter {
         return (m, items, clip)
     }
 
-    /// The shortcut that opens the clipboard history; true when it is now active (another app may hold it).
+    /// The shortcut that opens the clipboard history; true when it is now active (restores the previous one on conflict).
     func registerClipboard(_ k: Hotkey) -> Bool {
         clipboardAttempts += 1
-        wantedClipboard = k
-        if paused { return canHold(k, others: [current] + wantedItems) }
+        if paused {
+            guard canHold(k, others: [current] + wantedItems) else { return false }
+            wantedClipboard = k
+            return true
+        }
         install()
+        let oldWanted = wantedClipboard
         if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
-        var ref: EventHotKeyRef?
-        guard RegisterEventHotKey(k.key, k.mods, EventHotKeyID(signature: OSType(0x4C4E4348), id: 1000), GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return false }
-        clipboardRef = ref
-        return true
+        var next: EventHotKeyRef?
+        let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: 1000)
+        if RegisterEventHotKey(k.key, k.mods, id, GetApplicationEventTarget(), 0, &next) == noErr, let next {
+            clipboardRef = next
+            wantedClipboard = k
+            return true
+        }
+        // Restore the previous clipboard shortcut so a failed change never drops a working one.
+        if let old = oldWanted {
+            var back: EventHotKeyRef?
+            if RegisterEventHotKey(old.key, old.mods, id, GetApplicationEventTarget(), 0, &back) == noErr { clipboardRef = back }
+        }
+        return false
     }
+
+    var currentClipboard: Hotkey? { wantedClipboard }
 
     /// How many times the shortcut was asked for and how many times it was given back; a proof reads them.
     private(set) var clipboardAttempts = 0

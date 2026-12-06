@@ -321,15 +321,23 @@ enum Leader {
             let kStr = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
             let target = rawTarget?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard kStr.count == 1, let ch = kStr.first, !ch.isWhitespace else { return "Enter a single key." }
+            let forbidden = CharacterSet(charactersIn: "=|\r\n")
+            guard kStr.count == 1, let ch = kStr.first, !ch.isWhitespace, kStr.rangeOfCharacter(from: forbidden) == nil else {
+                return "Enter a single key (not = or |)."
+            }
             guard !label.isEmpty else { return "Enter a label." }
-            if let t = target, t.isEmpty { return "Enter an app, folder or URL to open." }
+            guard label.rangeOfCharacter(from: forbidden) == nil else { return "Labels cannot contain =, |, or line breaks." }
+            if let t = target {
+                if t.isEmpty { return "Enter an app, folder or URL to open." }
+                if t.rangeOfCharacter(from: forbidden) != nil { return "Targets cannot contain =, |, or line breaks." }
+            }
             let full = parentKeys + [ch]
             for line in lines {
                 if case .entry(let keys, _, let existingTarget) = line {
                     if keys == full { return "Key “\(ch)” is already used here." }
-                    if !parentKeys.isEmpty && keys == parentKeys && existingTarget != nil {
-                        return "“\(parentKeys.last!)” opens an item, so it cannot hold nested keys."
+                    if keys.starts(with: full) { return "Key “\(ch)” is already used as a group here." }
+                    if full.starts(with: keys) && existingTarget != nil {
+                        return "“\(keys.last!)” opens an item, so it cannot hold nested keys."
                     }
                 }
             }
@@ -356,27 +364,48 @@ enum Leader {
             }
         }
 
-        /// Moves a sibling under `parentKeys` from `fromIndex` to `toIndex`, keeping its nested children together and comments in place.
+        /// Moves a sibling under `parentKeys` from `fromIndex` to `toIndex` atomically, keeping its nested children contiguous and never wedging comments inside a group.
         mutating func move(parentKeys: [Character], from fromIndex: Int, to toIndex: Int) {
-            // Collect each direct child's key and the indices of lines belonging to it (entry + descendants).
             var order: [Character] = []
-            var blocks: [Character: [Line]] = [:]
-            var slots: [Int] = []
-            for (i, line) in lines.enumerated() {
+            for line in lines {
                 guard case .entry(let keys, _, _) = line,
                       keys.count > parentKeys.count,
                       keys.starts(with: parentKeys) else { continue }
                 let childKey = keys[parentKeys.count]
-                if blocks[childKey] == nil { order.append(childKey) }
-                blocks[childKey, default: []].append(line)
-                slots.append(i)
+                if !order.contains(childKey) { order.append(childKey) }
             }
             guard order.indices.contains(fromIndex), order.indices.contains(toIndex), fromIndex != toIndex else { return }
-            let moved = order.remove(at: fromIndex)
-            order.insert(moved, at: toIndex)
-            let rebuilt = order.flatMap { blocks[$0] ?? [] }
-            guard rebuilt.count == slots.count else { return }
-            for (slot, line) in zip(slots, rebuilt) { lines[slot] = line }
+            let movedPath = parentKeys + [order[fromIndex]]
+            let targetPath = parentKeys + [order[toIndex]]
+
+            let movedBlock = lines.filter { line in
+                if case .entry(let keys, _, _) = line { return keys.starts(with: movedPath) }
+                return false
+            }
+            guard !movedBlock.isEmpty else { return }
+            lines.removeAll { line in
+                if case .entry(let keys, _, _) = line { return keys.starts(with: movedPath) }
+                return false
+            }
+            if fromIndex < toIndex {
+                if let idx = lines.lastIndex(where: {
+                    if case .entry(let keys, _, _) = $0 { return keys.starts(with: targetPath) }
+                    return false
+                }) {
+                    lines.insert(contentsOf: movedBlock, at: idx + 1)
+                } else {
+                    lines.append(contentsOf: movedBlock)
+                }
+            } else {
+                if let idx = lines.firstIndex(where: {
+                    if case .entry(let keys, _, _) = $0 { return keys.starts(with: targetPath) }
+                    return false
+                }) {
+                    lines.insert(contentsOf: movedBlock, at: idx)
+                } else {
+                    lines.append(contentsOf: movedBlock)
+                }
+            }
         }
     }
 }

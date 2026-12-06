@@ -129,11 +129,12 @@ final class AppearancePreviewView: NSView {
 
         layer?.borderColor = (isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.08)).cgColor
 
+        let useGlass = theme.material == "glass" && !theme.opaque
         tray.layer?.cornerRadius = trayR
-        tray.layer?.backgroundColor = (theme.material == "glass" ? bg.withAlphaComponent(isDark ? 0.62 : 0.85) : bg.withAlphaComponent(CGFloat(theme.opacity))).cgColor
+        tray.layer?.backgroundColor = (useGlass ? bg.withAlphaComponent(isDark ? 0.62 : 0.85) : bg.withAlphaComponent(theme.opaque ? 0.96 : CGFloat(theme.opacity))).cgColor
         tray.layer?.borderColor = (ringFollowsMode && theme.material == "glass" ? accent.withAlphaComponent(0.45) : theme.border).cgColor
         tray.layer?.shadowColor = accent.cgColor
-        tray.layer?.shadowOpacity = theme.material == "glass" ? 0.28 : 0.10
+        tray.layer?.shadowOpacity = useGlass ? 0.28 : 0.10
         tray.layer?.shadowRadius = 14
         tray.layer?.shadowOffset = .zero
 
@@ -256,6 +257,7 @@ final class LeaderRowView: NSView, NSDraggingSource {
     private let onRemove: () -> Void
     private let onReorder: ([Character], Int, Int) -> Void
     private var dragOrigin: NSPoint?
+    private var didDrag = false
 
     init(path: [Character], parentKeys: [Character], siblingIndex: Int, isGroup: Bool, selected: Bool, content: NSView, onSelect: @escaping () -> Void, onRemove: @escaping () -> Void, onReorder: @escaping ([Character], Int, Int) -> Void) {
         self.path = path
@@ -276,7 +278,7 @@ final class LeaderRowView: NSView, NSDraggingSource {
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        registerForDraggedTypes([.string])
+        registerForDraggedTypes([Self.pasteboardType])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -292,8 +294,8 @@ final class LeaderRowView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         dragOrigin = convert(event.locationInWindow, from: nil)
+        didDrag = false
         window?.makeFirstResponder(self)
-        onSelect()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -301,10 +303,19 @@ final class LeaderRowView: NSView, NSDraggingSource {
         let now = convert(event.locationInWindow, from: nil)
         guard hypot(now.x - origin.x, now.y - origin.y) >= 4 else { return }
         dragOrigin = nil
+        didDrag = true
         let payload = "\(String(parentKeys))|\(siblingIndex)"
-        let item = NSDraggingItem(pasteboardWriter: payload as NSString)
+        let pbItem = NSPasteboardItem()
+        pbItem.setString(payload, forType: Self.pasteboardType)
+        let item = NSDraggingItem(pasteboardWriter: pbItem)
         item.setDraggingFrame(bounds, contents: nil)
         beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragOrigin = nil
+        if !didDrag { onSelect() }
+        didDrag = false
     }
 
     override func keyDown(with event: NSEvent) {
@@ -320,14 +331,14 @@ final class LeaderRowView: NSView, NSDraggingSource {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let payload = sender.draggingPasteboard.string(forType: .string) else { return [] }
+        guard let payload = sender.draggingPasteboard.string(forType: Self.pasteboardType) else { return [] }
         let parts = payload.split(separator: "|", omittingEmptySubsequences: false)
         guard parts.count == 2, String(parts[0]) == String(parentKeys) else { return [] }
         return .move
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let payload = sender.draggingPasteboard.string(forType: .string) else { return false }
+        guard let payload = sender.draggingPasteboard.string(forType: Self.pasteboardType) else { return false }
         let parts = payload.split(separator: "|", omittingEmptySubsequences: false)
         guard parts.count == 2, String(parts[0]) == String(parentKeys), let from = Int(parts[1]), from != siblingIndex else { return false }
         onReorder(parentKeys, from, siblingIndex)

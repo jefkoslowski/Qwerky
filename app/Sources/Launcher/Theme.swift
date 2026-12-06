@@ -13,6 +13,12 @@ struct Theme: Decodable, Sendable {
     let opacity: Double
     let material: String
     let colors: ThemeColors
+    /// Set by Appearance > Material = Solid on glass themes: renders opaque surfaces while preserving glass mode colors and radii.
+    var opaque: Bool = false
+
+    private enum CodingKeys: String, CodingKey {
+        case name, font_family, font_size, corner_radius, opacity, material, colors
+    }
 
     func font(_ delta: CGFloat = 0, weight: NSFont.Weight = .regular) -> NSFont {
         let size = CGFloat(font_size) + delta
@@ -183,7 +189,7 @@ final class ThemeStore: @unchecked Sendable {
             }
         }
         if material == .solid && t.material == "glass" {
-            t = Theme(name: t.name, font_family: t.font_family, font_size: t.font_size, corner_radius: t.corner_radius, opacity: 0.96, material: "solid", colors: t.colors)
+            t.opaque = true
         }
         return (r.id, t, r.warning)
     }

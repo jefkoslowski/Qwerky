@@ -230,7 +230,15 @@ final class IndexRefresher: @unchecked Sendable {
     /// For each chosen folder, the changed folders to read again; `.some(nil)` means all of it.
     private var pending: [String: Set<String>?] = [:]
     private var scheduled = Set<String>()
+    private var active = Set<String>()
     private let onDone: @Sendable () -> Void
+
+    /// True while any root is queued or currently scanning.
+    var isBusy: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !scheduled.isEmpty || !active.isEmpty || !pending.isEmpty
+    }
 
     init(core: Core, onDone: @escaping @Sendable () -> Void) {
         self.core = core
@@ -258,12 +266,16 @@ final class IndexRefresher: @unchecked Sendable {
         lock.lock()
         let work = pending.removeValue(forKey: root) ?? nil
         scheduled.remove(root)
+        active.insert(root)
         lock.unlock()
         if let changed = work {
             core.indexRescan(root: root, changed: changed.sorted())
         } else {
             core.indexScan(root: root)
         }
+        lock.lock()
+        active.remove(root)
+        lock.unlock()
         onDone()
     }
 }
