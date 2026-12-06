@@ -73,19 +73,44 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var keeping: String?
     private static let maxRows = Shell.maxRows
     /// What the Action pane offers depends on the item: apps, files and folders each get their own list (`actionList`).
-    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit, copyText, paste, useSubject, upper }
-    private struct ActionRow { let act: Act; let title: String; let keys: String? }
-    /// Actions that ask for something in the Target pane before they run.
-    private static func needsTarget(_ a: Act) -> Bool { a == .alias || a == .openWith || a == .quit }
+    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit, trash, copyText, paste, useSubject, upper }
+    /// The canvas groups actions as Suggested, the item's own, and what cannot be undone (shown in red).
+    private enum Group { case suggested, item, danger }
+    private struct ActionRow {
+        let act: Act; let title: String; let keys: String?; let symbol: String; let group: Group?
+        var destructive: Bool { act == .quit || act == .trash }
+    }
+    /// Actions that ask for something in the Target pane before they run. Quit and Move to Trash ask for a confirmation instead.
+    private static func needsTarget(_ a: Act) -> Bool { a == .alias || a == .openWith }
+    /// What was typed in the Action tile: only the actions whose name holds those letters in order are listed.
+    private var actionFilter = ""
+    /// Whether the focused Action tile is Quit or Move to Trash, so its tint and the ring are red.
+    private var tileRed = false
+    private let actionField = NSTextField()
+    /// The strip under the tray that asks before something that cannot be undone; nil when nothing waits for a second Return.
+    private enum Confirm {
+        case quit(Hit), trash(Hit), forget(Hit), clip(key: String, label: String)
+    }
+    private var confirming: Confirm?
+    private let strip = ConfirmStrip()
+    private var stripHost: NSView?
+    /// The ⌘K panel, its glass, and the letters typed in its filter.
+    private let side = SidePanelView()
+    private var sideHost: NSView?
+    private var menuFilter = ""
+    /// True during the 120 ms pulse before the panel closes: keys are ignored, as in the close itself.
+    private var pulsing = false
     /// Apps that can open the chosen file, default first, for "Open with…"; read when that action is chosen.
     private var openWithApps: [URL] = []
     private var openWithPath = ""
     private var owIdx = 0
     /// The ⌘K menu: nil while closed.
     private enum MenuAct { case shortcut, removeShortcut, alias, pin, hide, forget }
-    private struct MenuRow { let act: MenuAct; let title: String; let badge: String? }
+    private struct MenuRow { let act: MenuAct; let title: String; let value: String; let symbol: String; var danger = false; var separated = false }
     private var menu: [MenuRow]?
     private var menuIdx = 0
+    /// Every ⌘K row before the filter in the side panel narrows `menu`.
+    private var menuAll: [MenuRow] = []
     /// While true the next key combination becomes the chosen item's global shortcut.
     private(set) var recording = false
     private var recordingFor: Hit?
@@ -130,26 +155,37 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard h.kind == "app" || h.kind == nil else { return nil }
         return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == h.path }
     }
-    private func actionList(for h: Hit?) -> [ActionRow] {
+    /// Every action the shown item has; `actionList` is what is left after the Action tile's filter.
+    private func allActions(for h: Hit?) -> [ActionRow] {
         if h?.isText == true {
-            return [ActionRow(act: .copyText, title: "Copy", keys: "↵"), ActionRow(act: .paste, title: "Paste", keys: "⌘↵"), ActionRow(act: .useSubject, title: "Use as subject", keys: "→"), ActionRow(act: .upper, title: "UPPERCASE", keys: "⌘U")]
+            return [ActionRow(act: .copyText, title: "Copy", keys: "↵", symbol: "doc.on.doc", group: nil), ActionRow(act: .paste, title: "Paste", keys: "⌘↵", symbol: "doc.on.clipboard", group: nil),
+                    ActionRow(act: .useSubject, title: "Use as subject", keys: "→", symbol: "arrow.right", group: nil), ActionRow(act: .upper, title: "UPPERCASE", keys: "⌘U", symbol: "textformat", group: nil)]
         }
-        guard let h, !h.isPlugin else { return [ActionRow(act: .open, title: "Open", keys: "↵")] }
-        var r = [ActionRow(act: .open, title: "Open", keys: "↵")]
-        if h.isFolder { r.append(ActionRow(act: .browse, title: "Browse", keys: "→")) }
-        if h.kind == "file" { r.append(ActionRow(act: .openWith, title: "Open with…", keys: nil)) }
-        r.append(ActionRow(act: .show, title: "Show in Finder", keys: "⌘↵"))
-        r.append(ActionRow(act: .copyPath, title: "Copy path", keys: "⌘C"))
-        r.append(ActionRow(act: .alias, title: "Set alias…", keys: nil))
+        guard let h, !h.isPlugin else { return [ActionRow(act: .open, title: "Open", keys: "↵", symbol: "arrow.up.forward.app", group: .suggested)] }
+        var r = [ActionRow(act: .open, title: "Open", keys: "↵", symbol: "arrow.up.forward.app", group: .suggested)]
+        let isFile = h.kind == "file"
+        if h.isFolder { r.append(ActionRow(act: .browse, title: "Browse contents", keys: "→", symbol: "chevron.right", group: .suggested)) }
+        if isFile { r.append(ActionRow(act: .openWith, title: "Open with…", keys: nil, symbol: "square.grid.2x2", group: .suggested)) }
+        r.append(ActionRow(act: .show, title: "Show in Finder", keys: "⌘↵", symbol: "folder", group: isFile ? .item : .suggested))
+        r.append(ActionRow(act: .copyPath, title: "Copy path", keys: "⌘C", symbol: "doc.on.doc", group: h.kind == nil || h.kind == "app" ? .suggested : .item))
+        r.append(ActionRow(act: .alias, title: "Set alias…", keys: "⌘L", symbol: "tag", group: .item))
         if runningApp(h) != nil {
-            r.append(ActionRow(act: .hide, title: "Hide", keys: "⌘H"))
-            r.append(ActionRow(act: .quit, title: "Quit", keys: "⌘Q"))
+            r.append(ActionRow(act: .hide, title: "Hide", keys: "⌘H", symbol: "eye.slash", group: .item))
+            r.append(ActionRow(act: .quit, title: "Quit", keys: "⌘Q", symbol: "power", group: .danger))
         }
-        return r
+        if isFile || h.isFolder { r.append(ActionRow(act: .trash, title: "Move to Trash", keys: "⌘⌫", symbol: "trash", group: .danger)) }
+        // Suggested first, then the item's own, then what cannot be undone; each keeps the order it was added in.
+        func rank(_ g: Group?) -> Int { g == .suggested ? 0 : g == .item ? 1 : 2 }
+        return r.enumerated().sorted { (rank($0.element.group), $0.offset) < (rank($1.element.group), $1.offset) }.map(\.element)
     }
+    private func actionList(for h: Hit?) -> [ActionRow] {
+        let all = allActions(for: h)
+        return actionFilter.isEmpty ? all : all.filter { ActionFilter.matches(actionFilter, $0.title) }
+    }
+    /// The chosen action; while the filter leaves none, a stand-in that is never run (`run` returns first).
     private var actionNow: ActionRow {
         let l = actionList(for: shownHit)
-        return l[max(0, min(actionIdx, l.count - 1))]
+        return l.indices.contains(actionIdx) ? l[actionIdx] : ActionRow(act: .open, title: "No action", keys: nil, symbol: "magnifyingglass", group: nil)
     }
     /// Pinned items first, hidden items gone; each keeps the order it had.
     private func shape(_ hits: [Hit]) -> [Hit] {
@@ -221,7 +257,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         highlight.isHidden = true
         listStack.addSubview(highlight)
 
-        for f in [field, aliasField] {
+        for f in [field, aliasField, actionField] {
             f.isBordered = false
             f.drawsBackground = false
             f.focusRingType = .none
@@ -235,7 +271,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             f.delegate = self
         }
         setPlaceholder(field, "Type…")
-        setPlaceholder(aliasField, "alias")
+        setPlaceholder(aliasField, "type an alias")
+        setPlaceholder(actionField, "type to filter")
 
         let row = NSStackView(views: panes)
         rowView = row
@@ -252,6 +289,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         previewStack.spacing = 8
         previewStack.translatesAutoresizingMaskIntoConstraints = false
         panes[0].setField(field)
+        panes[1].setField(actionField)
         panes[2].setField(aliasField)
         panes[0].setChip(mode.title, color: Shell.color(mode, theme))
         panes[1].isHidden = true
@@ -297,7 +335,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         buildSurfaces(t)
         highlight.layer?.backgroundColor = Shell.rowFill(mode, t).cgColor
         highlight.layer?.cornerRadius = t.material == "glass" ? 10 : min(CGFloat(t.corner_radius), 7)
-        for f in [field, aliasField] {
+        for f in [field, aliasField, actionField] {
             f.font = t.font(2, weight: .medium)
             f.textColor = t.text
             setPlaceholder(f, f.placeholderAttributedString?.string ?? "")
@@ -305,6 +343,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for p in panes { p.apply(t) }
         paintRing(animated: false)
         sheet.apply(t)
+        side.filter.delegate = self
         emojiGrid.theme = t
         // A theme change resizes the window at once: the window's clear margin changes with the theme, and a glide would draw the glass that many points off its place meanwhile.
         refresh(animated: false)
@@ -314,15 +353,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// and puts the tiles, the ring, the rows and the sheet into them. Their sizes are set by `refresh`.
     private func buildSurfaces(_ t: Theme) {
         NSLayoutConstraint.deactivate(surfaceConstraints)
-        for v in [rowView, ringFill, ringLine, listStack, previewStack, sheet] { v.removeFromSuperview() }
-        for h in [trayHost, listHost, previewHost, sheetHost] { Backdrop.release(h) }
+        for v in [rowView, ringFill, ringLine, listStack, previewStack, sheet, strip, side] { v.removeFromSuperview() }
+        for h in [trayHost, listHost, previewHost, sheetHost, stripHost, sideHost] { Backdrop.release(h) }
         let fx = backdrop.content
         let tray = Backdrop.surface(radius: Shell.trayRadius(t), theme: t)
         let list = Backdrop.surface(radius: Shell.listRadius(t), theme: t)
         let preview = Backdrop.surface(radius: Shell.listRadius(t), theme: t)
         let sheetSurface = Backdrop.surface(radius: Shell.listRadius(t), theme: t)
-        for h in [tray.host, list.host, preview.host, sheetSurface.host] { fx.addSubview(h) }
-        trayHost = tray.host; listHost = list.host; previewHost = preview.host; sheetHost = sheetSurface.host
+        let stripSurface = Backdrop.surface(radius: Shell.listRadius(t), theme: t)
+        let sideSurface = Backdrop.surface(radius: Shell.listRadius(t), theme: t)
+        for h in [tray.host, list.host, preview.host, sheetSurface.host, stripSurface.host, sideSurface.host] { fx.addSubview(h) }
+        trayHost = tray.host; listHost = list.host; previewHost = preview.host; sheetHost = sheetSurface.host; stripHost = stripSurface.host; sideHost = sideSurface.host
         // The list's rows sit on its surface; a surface smaller than its rows (while it grows or shrinks) cuts them off at its edge.
         list.body.clipsToBounds = true
         tray.body.addSubview(ringFill)
@@ -331,6 +372,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         list.body.addSubview(listStack)
         preview.body.addSubview(previewStack)
         sheetSurface.body.addSubview(sheet)
+        stripSurface.body.addSubview(strip)
+        sideSurface.body.addSubview(side)
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        side.translatesAutoresizingMaskIntoConstraints = false
         let tw = tray.host.widthAnchor.constraint(equalToConstant: trayWidth)
         let lw = list.host.widthAnchor.constraint(equalToConstant: listWidth)
         let lh = list.host.heightAnchor.constraint(equalToConstant: 0)
@@ -354,11 +399,22 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             sheetSurface.host.widthAnchor.constraint(equalToConstant: 380),
             sheet.topAnchor.constraint(equalTo: sheetSurface.body.topAnchor), sheet.leadingAnchor.constraint(equalTo: sheetSurface.body.leadingAnchor),
             sheet.trailingAnchor.constraint(equalTo: sheetSurface.body.trailingAnchor), sheet.bottomAnchor.constraint(equalTo: sheetSurface.body.bottomAnchor),
+            stripSurface.host.topAnchor.constraint(equalTo: tray.host.bottomAnchor, constant: Shell.listGap), stripSurface.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
+            stripSurface.host.widthAnchor.constraint(equalToConstant: Shell.stripWidth),
+            stripSurface.host.heightAnchor.constraint(equalToConstant: Shell.stripHeight),
+            strip.topAnchor.constraint(equalTo: stripSurface.body.topAnchor), strip.leadingAnchor.constraint(equalTo: stripSurface.body.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: stripSurface.body.trailingAnchor), strip.bottomAnchor.constraint(equalTo: stripSurface.body.bottomAnchor),
+            sideSurface.host.topAnchor.constraint(equalTo: list.host.topAnchor), sideSurface.host.leadingAnchor.constraint(equalTo: list.host.trailingAnchor, constant: Shell.sideGap),
+            sideSurface.host.widthAnchor.constraint(equalToConstant: Shell.sideWidth),
+            side.topAnchor.constraint(equalTo: sideSurface.body.topAnchor), side.leadingAnchor.constraint(equalTo: sideSurface.body.leadingAnchor),
+            side.trailingAnchor.constraint(equalTo: sideSurface.body.trailingAnchor), side.bottomAnchor.constraint(equalTo: sideSurface.body.bottomAnchor),
         ]
         NSLayoutConstraint.activate(surfaceConstraints)
         preview.host.isHidden = true
         sheetSurface.host.isHidden = true
         sheetSurface.host.alphaValue = 0
+        stripSurface.host.isHidden = true
+        sideSurface.host.isHidden = true
         sheetVisible = false
     }
 
@@ -398,6 +454,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         levels = []
         pendingAlias = nil
         menu = nil
+        confirming = nil
+        pulsing = false
+        panes.forEach { $0.clearPulse() }
+        resetActionFilter()
         recording = false
         openWithPath = ""
         pendingAnswers = 0
@@ -470,6 +530,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         hideToken += 1
         let mine = hideToken
         endSheet()
+        confirming = nil
+        pulsing = false
         guard animates else { panel.orderOut(nil); return }
         hiding = true
         // 140 ms to 96% with a light blur; Reduce Motion fades over 100 ms and does not scale or blur.
@@ -784,11 +846,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let actionVisible = hit != nil
         let acts = actionList(for: pluginHit ? nil : hit)
         actionIdx = max(0, min(actionIdx, acts.count - 1))
-        let act = acts[actionIdx].act
+        // A filter that matches nothing leaves no action; the tile then says so and Return does nothing.
+        let row = acts.indices.contains(actionIdx) ? acts[actionIdx] : ActionRow(act: .open, title: "No action", keys: nil, symbol: "magnifyingglass", group: nil)
+        let act = row.act
         let targetVisible = actionVisible && !pluginHit && Self.needsTarget(act)
         if focus == 2 && !targetVisible { focus = actionVisible ? 1 : 0 }
         if focus == 1 && !actionVisible { focus = 0 }
-        if !actionVisible || pluginHit { menu = nil }
+        if !actionVisible || pluginHit {
+            menu = nil
+            // A clipboard entry is asked about while no Action tile shows.
+            if case .clip = confirming {} else { confirming = nil }
+        }
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
         switch mode {
         case .leader: panes[0].set(icon: nil, text: leaderTrail, showsField: false, symbol: "keyboard")
@@ -796,16 +864,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", query: subject, hint: subjectHint, showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
         default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
         }
-        panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts[actionIdx].title, showsField: false, symbol: pluginHit ? "doc.on.doc" : "bolt.fill")
+        // Quit and Move to Trash turn the Action tile and its ring red from the moment they are chosen, and while they wait for a second Return.
+        var waiting = false
+        switch confirming { case .quit, .trash: waiting = true; default: break }
+        tileRed = actionVisible && !pluginHit && row.destructive && (focus == 1 || waiting)
+        panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts.isEmpty ? "No match" : row.title, query: actionField.stringValue,
+                     hint: focus == 1 ? "type to filter" : (row.keys.map { $0 + " to run" } ?? ""), showsField: !pluginHit, symbol: pluginHit ? "doc.on.doc" : acts.isEmpty ? "magnifyingglass" : row.symbol,
+                     tint: tileRed ? Shell.destructiveInk(theme) : nil)
         switch act {
         case .openWith where targetVisible && openWithApps.indices.contains(owIdx):
             panes[2].set(icon: Self.small(NSWorkspace.shared.icon(forFile: openWithApps[owIdx].path)), text: Self.appName(openWithApps[owIdx]), showsField: false)
         case .openWith where targetVisible:
             panes[2].set(icon: nil, text: "No app", showsField: false, symbol: "questionmark.app")
-        case .quit where targetVisible:
-            panes[2].set(icon: nil, text: "Quit \(hit?.name ?? "")?", showsField: false, symbol: "power")
         default:
-            panes[2].set(icon: nil, text: "", query: aliasField.stringValue, hint: aliasField.placeholderAttributedString?.string ?? "", showsField: true, symbol: "character.cursor.ibeam")
+            panes[2].set(icon: nil, text: "Alias", query: aliasField.stringValue, hint: "type an alias", showsField: true, symbol: "tag", underlines: false)
         }
         // Action leaves with its result, so it returns with the default action, never a leftover choice.
         if !actionVisible { actionIdx = 0 }
@@ -820,8 +892,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         var selectedRow: RowView?
-        func add(icon: NSImage? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool) {
-            let row = RowView(theme: theme, icon: icon, title: title, badge: badge, trailing: trailing, keycap: keycap, query: query, twoLines: twoLines, selected: selected)
+        func add(icon: NSImage? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool) {
+            let row = RowView(theme: theme, icon: icon, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, query: query, twoLines: twoLines, selected: selected)
             listStack.addArrangedSubview(row)
             if selected { selectedRow = row }
         }
@@ -830,12 +902,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let c = CaptionView(text, theme: theme, color: color, wraps: wraps, weight: weight, head: head, width: listWidth - 28)
             listStack.addArrangedSubview(c)
         }
-        let warning = ([themeWarning] + pluginWarnings.suffix(3).map { Optional($0) }).compactMap { $0 }.joined(separator: "\n")
+        let warning = confirming != nil ? "" : ([themeWarning] + pluginWarnings.suffix(3).map { Optional($0) }).compactMap { $0 }.joined(separator: "\n")
         if !warning.isEmpty, focus != 1 {
             note(warning, color: theme.accent, wraps: true)
         }
         // The result list drops under the active pane; with the action pane focused it lists actions.
-        if mode == .leader {
+        if confirming != nil {
+            // The strip takes the list's place until Return or Esc.
+        } else if mode == .leader {
             let level = leaderLevel
             if !leaderProblems.isEmpty {
                 note(leaderProblems.prefix(2).joined(separator: "\n") + " Edit leader.txt in the data folder.", color: theme.accent, wraps: true)
@@ -845,21 +919,32 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if mode == .emoji {
             emojiGrid.set(emojiItems, selected: emojiSel)
             listStack.addArrangedSubview(emojiGrid)
-        } else if let rows = menu, let h = hit {
-            note("Actions for “\(h.name)”", color: theme.secondary)
-            for (i, r) in rows.enumerated() { add(title: r.title, badge: r.badge, selected: i == menuIdx) }
         } else if recording {
             note("Press the shortcut for “\(recordingFor?.name ?? "")” (it needs ⌘, ⌃ or ⌥). Esc cancels.", color: theme.text, wraps: true)
         } else if focus == 1 && pluginHit {
             add(title: "Copy", selected: true)
         } else if focus == 1 {
-            for (i, a) in acts.enumerated() { add(title: a.title, badge: a.keys, selected: i == actionIdx) }
+            if let h = hit, !h.isText { note("Actions for “\(h.name)”", color: theme.secondary) }
+            if acts.isEmpty { note("No actions match “\(actionFilter)”", color: theme.secondary) }
+            var last: Group?
+            for (i, a) in acts.enumerated() {
+                if let g = a.group, g != last {
+                    listStack.addArrangedSubview(SectionView(g == .suggested ? "Suggested" : g == .item ? (hit?.name ?? "This item") : "Can’t be undone", theme: theme, danger: g == .danger))
+                }
+                last = a.group
+                let glyph = NSImage(systemSymbolName: a.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+                add(icon: glyph, title: a.title, keys: a.keys.map(KeycapStack.split) ?? [], danger: a.destructive, query: actionFilter, selected: i == actionIdx)
+            }
         } else if focus == 2 && act == .openWith {
-            for (i, u) in openWithApps.enumerated() { add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "default" : nil, selected: i == owIdx) }
+            if let h = hit { note("Open “\(h.name)” with", color: theme.secondary) }
+            for (i, u) in openWithApps.enumerated() {
+                add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "Default for this file" : Self.shortPath(u.path), twoLines: true, selected: i == owIdx)
+            }
             if openWithApps.isEmpty { add(title: "No app can open this file", selected: false) }
-        } else if focus == 2 && act == .quit, let h = hit {
-            note(quitQuestion(h), color: theme.text)
-            add(title: "Quit \(h.name)", badge: "↵ confirm · esc cancel", selected: true)
+        } else if focus == 2 && act == .alias, let h = hit {
+            let typed = aliasField.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+            note(typed.isEmpty ? "Type the word that should open “\(h.name)”." : "Typing “\(typed)” in Search will open “\(h.name)” first.", color: theme.secondary, wraps: true)
+            note("↵ to save · esc goes back to the action", color: theme.secondary)
         } else {
             func caption(_ text: String, wraps: Bool = false, head: Bool = false) { note(text, color: theme.secondary, wraps: wraps, head: head) }
             func emptyState(_ title: String, _ detail: String, symbol: String = "magnifyingglass") {
@@ -926,7 +1011,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel)
             }
         }
-        let previewEntry = mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
+        let previewEntry = confirming == nil && mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
         fillPreview(previewEntry)
         let hasRows = !listStack.arrangedSubviews.isEmpty
         // Full-width rows by constraint: an NSStackView has no width alignment for a vertical stack.
@@ -940,6 +1025,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listCenterC?.constant = previewEntry == nil ? 0 : -(Self.previewW + 12) / 2
         listHost?.isHidden = !hasRows
         previewHost?.isHidden = previewEntry == nil
+        if let c = confirming { fillStrip(c) }
+        setShown(stripHost, confirming != nil, slide: CGPoint(x: 0, y: 8), duration: Shell.stripDuration)
+        if let rows = menu, let h = hit {
+            side.set(name: h.name, lines: rows.map { SidePanelView.Line(symbol: $0.symbol, title: $0.title, value: $0.value, danger: $0.danger, separated: $0.separated) }, selected: menuIdx, theme: theme, mode: mode)
+        }
+        setShown(sideHost, menu != nil && hit != nil, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
         listStack.layoutSubtreeIfNeeded()
         // The list is as tall as its rows (and, beside the preview, as tall as the preview needs); the window is sized for a full list so
         // it never changes height between keys.
@@ -953,7 +1044,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let m2 = 2 * backdrop.margin
         windowMargin = backdrop.margin
         f.size.height = trayHeight + Shell.listGap + max(Shell.listMaxHeight, listH) + m2
-        f.size.width = max(trayWidth, pairW) + m2
+        // The side panel hangs off the list's right edge; the window grows by its width on both sides so the tray stays where it was.
+        f.size.width = max(trayWidth, pairW) + m2 + (menu != nil ? 2 * (Shell.sideWidth + Shell.sideGap) : 0)
         f.origin = NSPoint(x: mid - f.width / 2, y: top + windowMargin - f.height)
         let chosen = selectedRow
         // The window takes its new size at once; only the tray's width, the list's own surface and the ring glide.
@@ -964,6 +1056,49 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         ringGlides = false
         for (i, p) in panes.enumerated() { p.setFocused(i == focus) }
         moveHighlight(to: chosen)
+        highlight.layer?.backgroundColor = ((chosen?.isDanger ?? false) ? Shell.destructiveFill(theme) : Shell.rowFill(mode, theme)).cgColor
+        // The ⌘K filter holds the keyboard only while the side panel shows; when it goes, the typing returns to the tile that had it.
+        if menu == nil, side.filter.currentEditor() != nil { panel.makeFirstResponder(focus == 2 ? aliasField : focus == 1 ? actionField : field) }
+    }
+
+    /// Shows or hides one of the surfaces that come and go (the confirmation strip, the ⌘K panel); a first showing slides in from `slide` while fading.
+    private func setShown(_ host: NSView?, _ on: Bool, slide: CGPoint, duration: CFTimeInterval) {
+        guard let host else { return }
+        let was = !host.isHidden
+        host.isHidden = !on
+        guard on, !was, animates, panel.isVisible, let layer = host.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let group = CAAnimationGroup()
+        if Motion.reduced {
+            group.animations = [fade]
+            group.duration = Shell.reducedDuration
+            group.timingFunction = CAMediaTimingFunction(name: .linear)
+        } else {
+            let move = CABasicAnimation(keyPath: "transform.translation")
+            move.fromValue = NSValue(size: NSSize(width: slide.x, height: slide.y))
+            move.toValue = NSValue(size: .zero)
+            move.isAdditive = true
+            group.animations = [fade, move]
+            group.duration = duration
+            group.timingFunction = Shell.settleCurve
+        }
+        layer.add(group, forKey: "enter")
+    }
+
+    /// The strip's words for what is waiting for a second Return.
+    private func fillStrip(_ c: Confirm) {
+        switch c {
+        case .quit(let h):
+            strip.set(title: "Quit \(h.name)?", reason: quitReason(h), theme: theme)
+        case .trash(let h):
+            strip.set(title: "Move \(h.name) to the Trash?", reason: "You can restore it from the Trash", theme: theme)
+        case .forget(let h):
+            strip.set(title: "Forget what was learned about \(h.name)?", reason: "Typed shortcuts stop ranking it first. Aliases stay.", theme: theme)
+        case .clip(_, let label):
+            strip.set(title: "Delete \(label)?", reason: "It leaves the clipboard history for good", theme: theme)
+        }
     }
 
     /// Narrows the tray when tiles leave (a search with nothing to act on shows the Subject tile alone) over 220 ms; it never glides wider,
@@ -1020,7 +1155,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// The ring and its tint sit on the focused tile, in the mode's colour (a glass theme) or the theme's own accent.
     private func paintRing(animated: Bool) {
-        let c = Shell.color(mode, theme)
+        let c = tileRed ? Shell.destructive : Shell.color(mode, theme)
         let r = Shell.tileRadius(theme)
         let frame = NSRect(x: Shell.inset + CGFloat(focus) * (tile + Shell.gap), y: Shell.inset, width: tile, height: tile)
         ringFill.layer?.backgroundColor = c.withAlphaComponent(Shell.ringFillAlpha).cgColor
@@ -1125,7 +1260,19 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func debugSetCaret(_ n: Int) { fieldEditor?.setSelectedRange(NSRange(location: n, length: 0)) }
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
-    var debugListWithBadges: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? CaptionView)?.text ?? (v as? EmptyStateView).map { $0.title + " | " + $0.detail } ?? (v as? RowView).map { $0.title + ($0.badge.map { " | " + $0 } ?? "") } } }
+    var debugListWithBadges: [String] {
+        listStack.arrangedSubviews.compactMap { v -> String? in
+            if let f = v as? NSTextField { return f.stringValue }
+            if let c = v as? CaptionView { return c.text }
+            if let e = v as? EmptyStateView { return e.title + " | " + e.detail }
+            if let g = v as? SectionView { return "# " + g.text }
+            guard let r = v as? RowView else { return nil }
+            var line = r.title
+            if let b = r.badge { line += " | " + b }
+            if !r.keyCaps.isEmpty { line += " | " + r.keyCaps.joined() }
+            return line
+        }
+    }
     /// The preview pane's copy (its text, or "[picture WxH]" as drawn) and the line saying where and when it was copied.
     var debugPreview: String {
         guard previewHost?.isHidden == false else { return "" }
@@ -1166,7 +1313,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         func walk(_ v: NSView) {
             guard !v.isHidden, v.alphaValue > 0 else { return }
             if let f = v as? NSTextField, !f.stringValue.isEmpty,
-               same(f.textColor, t.secondary) || same(f.textColor, t.text.withAlphaComponent(Shell.focusedSecondaryAlpha)) || f.identifier?.rawValue == "row-badge" || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
+               same(f.textColor, t.secondary) || same(f.textColor, t.text.withAlphaComponent(Shell.focusedSecondaryAlpha)) || f.identifier?.rawValue == "row-badge" || f.identifier?.rawValue == "danger" || (f.identifier?.rawValue == "keycap" && same(f.textColor, t.text)) { out.append((f.stringValue, f.convert(f.bounds, to: nil))) }
             if let g = v as? EmojiGrid { let f = g.debugFoot; if !f.text.isEmpty { out.append((f.text, g.convert(f.rect, to: nil))) } }
             v.subviews.forEach(walk)
         }
@@ -1218,6 +1365,21 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let t = listStack.arrangedSubviews.compactMap({ ($0 as? RowView)?.titleField }).first else { return false }
         return t.frame.width < t.fittingSize.width - 0.5
     }
+    /// The strip's words and keys while it shows, nil otherwise.
+    var debugConfirm: (title: String, reason: String, foot: [String])? { confirming != nil && stripHost?.isHidden == false ? strip.debugText : nil }
+    /// The ⌘K panel: its rows with their values, its box and the list's box in window coordinates, and whether the filter holds the keyboard.
+    var debugSide: (rows: [(title: String, value: String)], frame: NSRect, list: NSRect, filterFocused: Bool)? {
+        guard menu != nil, let host = sideHost, !host.isHidden, let list = listHost else { return nil }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        return (side.lines, host.convert(host.bounds, to: nil), list.convert(list.bounds, to: nil), side.filter.currentEditor() != nil)
+    }
+    var debugStripFrame: NSRect? { stripHost?.isHidden == false ? stripHost.map { $0.convert($0.bounds, to: nil) } : nil }
+    var debugTrayFrame: NSRect? { trayHost.map { $0.convert($0.bounds, to: nil) } }
+    var debugConfirmOpen: Bool { confirming != nil }
+    /// The ring's outline colour and the Action tile's text colour, as drawn.
+    var debugRingColor: NSColor? { ringLine.layer?.borderColor.flatMap { NSColor(cgColor: $0) } }
+    var debugActionFilter: String { actionFilter }
+    var debugPulsing: Bool { pulsing }
     var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? CaptionView)?.text ?? (v as? EmptyStateView)?.title ?? (v as? RowView)?.title } }
 
     /// The panel's alpha as the window has it now.
@@ -1284,7 +1446,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Esc goes back one layer at a time: the ⌘K menu, a chosen alias target, the Target tile (a confirmation or an app list), the Action tile,
     /// a Leader group, the typed words, a folder, then any mode but Search; only then it closes the panel.
     private func stepBack() {
-        if menu != nil { menu = nil; refresh() }
+        if confirming != nil { confirming = nil; refresh() }
+        else if menu != nil { menu = nil; refresh() }
+        else if focus == 1 && !actionFilter.isEmpty { resetActionFilter(); actionIdx = 0; refresh(animated: false) }
         else if pendingAlias != nil { pendingAlias = nil; setPlaceholder(field, mode.placeholder); refresh() }
         else if focus > 0 { setFocus(focus - 1) }
         else if mode == .leader && !leaderPath.isEmpty { leaderPath.removeLast(); refresh() }
@@ -1310,9 +1474,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func setFocus(_ n: Int) {
         focus = n
+        if n == 0 { resetActionFilter() }
         ringGlides = true
         refresh(animated: false)
-        panel.makeFirstResponder(n == 2 ? aliasField : field)
+        panel.makeFirstResponder(n == 2 ? aliasField : n == 1 ? actionField : field)
+    }
+
+    private func resetActionFilter() {
+        actionFilter = ""
+        actionField.stringValue = ""
     }
 
     // MARK: modes
@@ -1327,6 +1497,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         levels = []
         pendingAlias = nil
         menu = nil
+        confirming = nil
+        resetActionFilter()
         recording = false
         focus = 0
         actionIdx = 0
@@ -1373,13 +1545,21 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         update(query: field.stringValue, keeping: text)
     }
 
+    /// ⌘⌫ asks first; the entry goes when Return answers the strip.
     private func deleteClipboard() {
-        guard results.indices.contains(sel), let h = history else { return }
-        h.delete(results[sel].path)
+        guard results.indices.contains(sel), let e = clipEntry(results[sel]) else { return }
+        confirming = .clip(key: e.key, label: e.image == nil ? "“\(ClipboardHistory.preview(e.text).prefix(24))”" : "the picture")
+        refresh()
+    }
+
+    private func performClipDelete(key: String, label: String) {
+        guard let h = history else { return }
+        h.delete(key)
         // The next entry takes the place, so a second ⌘⌫ deletes the one after, not the top one.
         let at = sel
         update(query: field.stringValue)
         sel = max(0, min(at, results.count - 1))
+        notify("Deleted \(label) from the history", typed: "", path: key)
         refresh()
     }
 
@@ -1584,12 +1764,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         openWithApps = Array(NSWorkspace.shared.urlsForApplications(toOpen: URL(fileURLWithPath: h.path)).prefix(Self.maxRows))
     }
 
-    /// "Quit Safari? 3 windows open." Windows are those on screen, counted by the window server; it needs no permission to count them.
-    private func quitQuestion(_ h: Hit) -> String {
-        guard let app = runningApp(h) else { return "Quit \(h.name)?" }
+    /// Why Quit asks: "3 windows open". Windows are those on screen, counted by the window server; it needs no permission to count them.
+    private func quitReason(_ h: Hit) -> String {
+        guard let app = runningApp(h) else { return "Unsaved changes may be lost" }
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         let n = list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0 }.count
-        return n == 0 ? "Quit \(h.name)?" : "Quit \(h.name)? \(n) \(n == 1 ? "window" : "windows") open."
+        return n == 0 ? "Unsaved changes may be lost" : "\(n) \(n == 1 ? "window" : "windows") open"
     }
 
     static func openItem(_ path: String) {
@@ -1599,7 +1779,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// Chooses `act` for the shown item, as its shortcut does; false when this item has no such action (⌘H on a file).
     @discardableResult private func trigger(_ act: Act) -> Bool {
-        guard let i = actionList(for: shownHit).firstIndex(where: { $0.act == act }) else { return false }
+        guard let i = allActions(for: shownHit).firstIndex(where: { $0.act == act }) else { return false }
+        resetActionFilter()
         actionIdx = i
         run()
         return true
@@ -1666,7 +1847,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func handleKey(_ e: NSEvent) -> Bool {
         guard e.type == .keyDown, !hiding else { return false }
         endSheet()
+        if pulsing { return true }
         let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if confirming != nil {
+            // The strip answers to Return and Esc alone; any other key waits.
+            if e.keyCode == 36 || e.keyCode == 76 { performConfirm() } else if e.keyCode == 53 { confirming = nil; refresh() }
+            return true
+        }
         if recording {
             if e.keyCode == 53 { recording = false; refresh(); return true }
             let mods = Hotkey.mask(flags)
@@ -1697,15 +1884,25 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return trigger(.copyPath)
         case 4: return trigger(.hide)
         case 37:
-            guard actionList(for: hit).contains(where: { $0.act == .alias }) else { return false }
+            guard let i = allActions(for: hit).firstIndex(where: { $0.act == .alias }) else { return false }
             menu = nil
-            actionIdx = actionList(for: hit).firstIndex { $0.act == .alias }!
+            resetActionFilter()
+            actionIdx = i
             setFocus(2)
         case 12:
-            guard actionList(for: hit).contains(where: { $0.act == .quit }) else { return false }
+            guard let i = allActions(for: hit).firstIndex(where: { $0.act == .quit }) else { return false }
             menu = nil
-            actionIdx = actionList(for: hit).firstIndex { $0.act == .quit }!
-            setFocus(2)
+            resetActionFilter()
+            actionIdx = i
+            confirming = .quit(hit)
+            setFocus(1)
+        case 51:
+            guard let i = allActions(for: hit).firstIndex(where: { $0.act == .trash }) else { return false }
+            menu = nil
+            resetActionFilter()
+            actionIdx = i
+            confirming = .trash(hit)
+            setFocus(1)
         default: return false
         }
         return true
@@ -1716,15 +1913,28 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func toggleMenu(_ h: Hit) {
         if menu != nil { menu = nil; refresh(); return }
         let mine = items.hotkeys.first { $0.path == h.path }
-        var rows = [MenuRow(act: .shortcut, title: mine == nil ? "Set global shortcut…" : "Change global shortcut…", badge: mine?.hotkey.text)]
-        if mine != nil { rows.append(MenuRow(act: .removeShortcut, title: "Remove global shortcut", badge: nil)) }
-        rows.append(MenuRow(act: .alias, title: "Set alias…", badge: nil))
-        rows.append(MenuRow(act: .pin, title: items.pinned.contains(h.path) ? "Unpin from top" : "Pin to top", badge: nil))
-        rows.append(MenuRow(act: .hide, title: "Hide from results", badge: nil))
-        rows.append(MenuRow(act: .forget, title: "Forget what was learned about this item", badge: nil))
+        let alias = core.aliases.first { $0.path == h.path }?.alias
+        var rows = [MenuRow(act: .alias, title: "Set alias…", value: alias ?? "none", symbol: "tag")]
+        rows.append(MenuRow(act: .shortcut, title: mine == nil ? "Assign hotkey" : "Change hotkey", value: mine?.hotkey.text ?? "none", symbol: "keyboard"))
+        if mine != nil { rows.append(MenuRow(act: .removeShortcut, title: "Remove hotkey", value: "", symbol: "xmark.circle")) }
+        let pinned = items.pinned.contains(h.path)
+        rows.append(MenuRow(act: .pin, title: pinned ? "Unpin from top" : "Pin to top", value: pinned ? "on" : "off", symbol: pinned ? "pin.slash" : "pin"))
+        rows.append(MenuRow(act: .hide, title: "Hide from results", value: "", symbol: "eye.slash"))
+        rows.append(MenuRow(act: .forget, title: "Forget what was learned", value: field.stringValue, symbol: "trash", danger: true, separated: true))
+        menuAll = rows
+        menuFilter = ""
+        side.filter.stringValue = ""
         menu = rows
         menuIdx = 0
         refresh()
+        panel.makeFirstResponder(side.filter)
+    }
+
+    /// The ⌘K rows whose names hold the typed letters in order.
+    private func filterMenu() {
+        menu = menuFilter.isEmpty ? menuAll : menuAll.filter { ActionFilter.matches(menuFilter, $0.title) }
+        menuIdx = 0
+        refresh(animated: false)
     }
 
     private func commit(_ next: ItemPrefs) -> Bool {
@@ -1757,24 +1967,69 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .removeShortcut:
             next.hotkeys.removeAll { $0.path == h.path }
             _ = commit(next)
-            notify("Shortcut removed from \(h.name)", typed: "", path: h.path)
+            notify("Removed the shortcut from \(h.name)", typed: "", path: h.path)
             refresh()
         case .alias:
-            actionIdx = actionList(for: h).firstIndex { $0.act == .alias } ?? 0
+            resetActionFilter()
+            actionIdx = allActions(for: h).firstIndex { $0.act == .alias } ?? 0
             setFocus(2)
         case .pin:
+            let wasPinned = next.pinned.contains(h.path)
             if let i = next.pinned.firstIndex(of: h.path) { next.pinned.remove(at: i) } else { next.pinned.append(h.path) }
             _ = commit(next)
+            notify(wasPinned ? "Unpinned \(h.name)" : "Pinned \(h.name) to the top", typed: "", path: h.path)
             update(query: field.stringValue, keeping: h.path)
         case .hide:
             next.hidden.append(h.path)
             _ = commit(next)
-            notify("Hidden “\(h.name)”. Show it again in Settings › Shortcuts & aliases", typed: "", path: h.path)
+            notify("Hid \(h.name) from results. Show it again in Settings › Shortcuts & aliases", typed: "", path: h.path)
             update(query: field.stringValue)
         case .forget:
+            confirming = .forget(h)
+            refresh()
+        }
+    }
+
+    private func performConfirm() {
+        guard let c = confirming else { return }
+        confirming = nil
+        switch c {
+        case .quit(let h):
+            runningApp(h)?.terminate()
+            notify("Quit \(h.name)", typed: "", path: h.path)
+            finish()
+        case .trash(let h):
+            let name = h.name
+            // recycle keeps Finder's Put Back; the notice waits for the move so a failure is not reported as done.
+            NSWorkspace.shared.recycle([URL(fileURLWithPath: h.path)]) { [weak self] _, error in
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    self?.notify(error == nil ? "Moved \(name) to the Trash" : "Couldn’t move \(name) to the Trash", typed: "", path: h.path)
+                } }
+            }
+            finish()
+        case .forget(let h):
             core.forgetItem(h.path)
             notify("Forgot what was learned about \(h.name)", typed: "", path: h.path)
             update(query: field.stringValue, keeping: h.path)
+        case .clip(let key, let label):
+            performClipDelete(key: key, label: label)
+        }
+    }
+
+    /// The tile that was used gives a short press, then the panel closes; Reduce Motion closes at once.
+    private func finish() {
+        guard animates, !Motion.reduced, panel.isVisible, !hiding else { hide(); return }
+        pulsing = true
+        panes[min(max(focus, 0), 2)].pulse()
+        hideToken += 1
+        let mine = hideToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Shell.pulseDuration) { [weak self] in
+            MainActor.assumeIsolated {
+                // A show during the pulse owns the panel again.
+                guard let self, self.hideToken == mine else { return }
+                self.pulsing = false
+                self.hide()
+            }
         }
     }
 
@@ -1829,7 +2084,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let hit = results[sel]
         if let alias = pendingAlias, !hit.isPlugin {
             core.setAlias(alias, path: hit.path)
-            notify("Alias “\(alias)” → \(hit.name)", typed: "", path: hit.path)
+            notify("Typing “\(alias.lowercased())” now opens \(hit.name)", typed: "", path: hit.path)
             hide()
             return
         }
@@ -1841,6 +2096,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         let url = URL(fileURLWithPath: hit.path)
+        guard actionList(for: shownHit).indices.contains(actionIdx) else { return }
         let act = actionNow.act
         if Self.needsTarget(act) && focus != 2 { setFocus(2); return }
         switch act {
@@ -1872,17 +2128,22 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let alias = aliasField.stringValue.trimmingCharacters(in: .whitespaces)
             guard !alias.isEmpty else { return }
             core.setAlias(alias, path: hit.path)
-            notify("Alias “\(alias.lowercased())” → \(hit.name)", typed: "", path: hit.path)
+            notify("Typing “\(alias.lowercased())” now opens \(hit.name)", typed: "", path: hit.path)
         case .hide:
             runningApp(hit)?.hide()
             notify("Hid \(hit.name)", typed: "", path: hit.path)
         case .quit:
-            runningApp(hit)?.terminate()
-            notify("Quit \(hit.name)", typed: "", path: hit.path)
+            confirming = .quit(hit)
+            refresh()
+            return
+        case .trash:
+            confirming = .trash(hit)
+            refresh()
+            return
         case .copyText, .paste, .useSubject, .upper:
             return
         }
-        hide()
+        finish()
     }
 
     /// Only a command run from the main list is repeated at the next opening; one run inside a folder would reopen without that folder.
@@ -1907,8 +2168,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func controlTextDidChange(_ obj: Notification) {
         guard !hiding else { return }
-        if (obj.object as? NSTextField) === field { menu = nil; actionIdx = 0; update(query: field.stringValue); scheduleReveal() }
-        else if (obj.object as? NSTextField) === aliasField { refresh(animated: false) }
+        let f = obj.object as? NSTextField
+        if f === field { menu = nil; resetActionFilter(); actionIdx = 0; update(query: field.stringValue); scheduleReveal() }
+        else if f === aliasField { refresh(animated: false) }
+        else if f === actionField { actionFilter = actionField.stringValue; actionIdx = 0; refresh(animated: false) }
+        else if f === side.filter { menuFilter = side.filter.stringValue; filterMenu() }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
@@ -1932,10 +2196,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // The first arrow only shows the list; it does not also move the highlight.
             if listHeld && focus == 0 && menu == nil && !results.isEmpty { revealList(); return true }
             if let m = menu {
-                menuIdx = (menuIdx + d + m.count) % m.count
+                if !m.isEmpty { menuIdx = (menuIdx + d + m.count) % m.count }
             } else if focus == 1 {
                 let n = actionList(for: shownHit).count
-                actionIdx = (actionIdx + d + n) % n
+                if n > 0 { actionIdx = (actionIdx + d + n) % n }
             } else if focus == 2 && actionNow.act == .openWith {
                 if !openWithApps.isEmpty { owIdx = (owIdx + d + openWithApps.count) % openWithApps.count }
             } else if focus != 2 && !results.isEmpty {
@@ -2138,6 +2402,25 @@ final class PaneView: NSView {
         layer.add(group, forKey: "enter")
     }
 
+    /// A press: the tile shrinks to 96% about its centre over 120 ms, easing out, and stays there until the panel closes.
+    func pulse() {
+        guard let layer else { return }
+        let c = CGPoint(x: bounds.midX - layer.anchorPoint.x * bounds.width, y: bounds.midY - layer.anchorPoint.y * bounds.height)
+        var m = CATransform3DMakeTranslation(c.x, c.y, 0)
+        m = CATransform3DScale(m, Shell.pulseScale, Shell.pulseScale, 1)
+        m = CATransform3DTranslate(m, -c.x, -c.y, 0)
+        let press = CABasicAnimation(keyPath: "transform")
+        press.fromValue = CATransform3DIdentity
+        press.toValue = m
+        press.duration = Shell.pulseDuration
+        press.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        press.fillMode = .forwards
+        press.isRemovedOnCompletion = false
+        layer.add(press, forKey: "pulse")
+    }
+
+    func clearPulse() { layer?.removeAnimation(forKey: "pulse") }
+
     func setField(_ f: NSTextField) {
         field = f
         f.translatesAutoresizingMaskIntoConstraints = false
@@ -2151,18 +2434,18 @@ final class PaneView: NSView {
 
     /// `query` is what the tile's text field holds and `hint` what to say while it is empty; both only when `showsField`.
     /// The letters of `query` that the name contains, in order, are underlined in it.
-    func set(icon: NSImage?, text: String, query: String = "", hint: String = "", showsField: Bool, symbol: String? = nil) {
+    func set(icon: NSImage?, text: String, query: String = "", hint: String = "", showsField: Bool, symbol: String? = nil, tint: NSColor? = nil, underlines: Bool = true) {
         field?.isHidden = !showsField
         if let icon { iconView.image = icon; iconView.contentTintColor = nil }
         else if let symbol {
             iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 34 * edge / 148, weight: .light))
-            iconView.contentTintColor = theme?.text.withAlphaComponent(0.88)
+            iconView.contentTintColor = tint ?? theme?.text.withAlphaComponent(0.88)
         } else { iconView.image = nil }
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         centered.lineBreakMode = .byTruncatingTail
-        let name = NSMutableAttributedString(string: text, attributes: [.font: nameLabel.font as Any, .foregroundColor: nameLabel.textColor as Any, .paragraphStyle: centered])
-        if showsField && !query.isEmpty { Self.underline(query, in: name) }
+        let name = NSMutableAttributedString(string: text, attributes: [.font: nameLabel.font as Any, .foregroundColor: tint ?? nameLabel.textColor as Any, .paragraphStyle: centered])
+        if showsField && underlines && !query.isEmpty { Self.underline(query, in: name) }
         nameLabel.attributedStringValue = name
         hintShown = showsField && query.isEmpty && !hint.isEmpty
         queryLabel.maximumNumberOfLines = hintShown ? 2 : 1
@@ -2261,6 +2544,12 @@ final class RowView: NSView {
     private(set) var subtitleField: NSTextField?
     private(set) var titleField: NSTextField?
     private(set) var trailingField: NSTextField?
+    /// Whether the row does something that cannot be undone: its text is red, and when chosen its fill is.
+    let isDanger: Bool
+    /// The keycaps at the right, one per key.
+    let keyCaps: [String]
+    /// A selection ink that is light reads best as white on the deepened fill; a dark one (phosphor on amber) stays as the theme has it.
+    static func keycapInk(_ c: NSColor) -> NSColor { (c.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) > 0.5 ? .white : c }
     static let minWidth: CGFloat = 300
     /// The badge of a leader key that opens a group of keys.
     static let groupChevron = "›"
@@ -2269,27 +2558,32 @@ final class RowView: NSView {
     static let selectedSecondaryAlpha: CGFloat = 0.82
 
     /// `query` underlines the letters of the title that it matches, in order.
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
+    init(theme: Theme, icon: NSImage?, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
         self.title = title
         self.badge = badge
         self.trailing = trailing
         self.keycap = keycap
+        self.isDanger = danger
+        self.keyCaps = keys
         super.init(frame: .zero)
         wantsLayer = true
         let glass = theme.material == "glass"
         let ink: (text: NSColor, secondary: NSColor)? = selected
-            ? (glass ? (NSColor.white, NSColor.white.withAlphaComponent(Self.selectedSecondaryAlpha)) : (theme.selection.text, theme.selection.secondary))
+            ? (glass || danger ? (NSColor.white, NSColor.white.withAlphaComponent(Self.selectedSecondaryAlpha)) : (theme.selection.text, theme.selection.secondary))
             : nil
         let side: CGFloat = twoLines ? 24 : 22
         let img = NSImageView(image: icon ?? NSImage())
         // Template symbols (Clipboard's text and link icons, the fallbacks') take the row's secondary ink, so they stay readable on reverse-video
         // highlights and follow the theme's grey elsewhere instead of AppKit's default.
         if icon?.isTemplate == true { img.contentTintColor = ink?.secondary ?? theme.secondary }
+        // An action's symbol takes the title's ink: white when chosen, red for what cannot be undone.
+        if !keys.isEmpty || danger { img.contentTintColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text) }
         img.widthAnchor.constraint(equalToConstant: side).isActive = true
         img.heightAnchor.constraint(equalToConstant: side).isActive = true
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
-        t.textColor = ink?.text ?? theme.text
+        t.textColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text)
+        if danger && ink == nil { t.identifier = NSUserInterfaceItemIdentifier("danger") }
         if !query.isEmpty {
             let a = NSMutableAttributedString(string: title, attributes: [.font: t.font as Any, .foregroundColor: t.textColor as Any])
             PaneView.underline(query, in: a)
@@ -2339,7 +2633,13 @@ final class RowView: NSView {
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
             widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minWidth),
         ]
-        if let trailing {
+        if !keys.isEmpty {
+            let k = KeycapStack(keys: keys, theme: theme, selected: selected && glass, ink: selected && !glass ? Self.keycapInk(theme.selection.text) : nil)
+            k.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(k)
+            pins += [k.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9), k.centerYAnchor.constraint(equalTo: centerYAnchor),
+                     s.trailingAnchor.constraint(lessThanOrEqualTo: k.leadingAnchor, constant: -10)]
+        } else if let trailing {
             let r = NSTextField(labelWithString: trailing)
             r.font = .systemFont(ofSize: 11.5, weight: .regular)
             r.textColor = ink?.secondary ?? theme.secondary

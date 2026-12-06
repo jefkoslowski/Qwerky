@@ -165,6 +165,8 @@ extension AppDelegate {
                 ("search-learned", { await open(.search); await type("safa") }),
                 ("search-actions", { await open(.search); await type("saf"); await key("\t", 48) }),
                 ("search-menu", { await open(.search); await type("saf"); await key("k", 40, .command) }),
+                ("search-alias", { await open(.search); await type("saf"); await key("l", 37, .command) }),
+                ("search-forget-confirm", { await open(.search); await type("saf"); await key("k", 40, .command); await key("\u{F700}", 126); await key("\r", 36) }),
                 ("search-nothing", { await open(.search); await type("zqxj") }),
                 ("text", { await open(.text) }),
                 ("text-answer", { await open(.text); await type("100 usd to eur") }),
@@ -173,6 +175,18 @@ extension AppDelegate {
                 ("clipboard-off", { await open(.clipboard, history: false) }),
                 ("emoji", { await open(.emoji) }),
             ]
+            // A file in the scratch index shows the red group (Move to Trash), its selected row, the third tile and the strip; it needs LAUNCHER_INDEX_DIRS.
+            if let root = core.indexRoots.first, ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil {
+                FileManager.default.createFile(atPath: root + "/zzcontrast.txt", contents: Data("x".utf8))
+                for _ in 0..<50 where core.searchAll("zzcontrast").isEmpty { await pause(0.2) }
+                let fileStates: [(name: String, setUp: @MainActor () async -> Void)] = [
+                    ("file-actions", { await open(.search); await type("zzcontrast"); await key("\t", 48) }),
+                    ("file-trash-selected", { await open(.search); await type("zzcontrast"); await key("\t", 48); await key("\u{F700}", 126) }),
+                    ("file-trash-confirm", { await open(.search); await type("zzcontrast"); await key("\u{7F}", 51, .command) }),
+                    ("file-open-with", { await open(.search); await type("zzcontrast"); await key("\t", 48); await key("\u{F701}", 125) }),
+                ]
+                allStates.append(contentsOf: fileStates)
+            }
             allStates.append(contentsOf: rowStates)
             let states: [(name: String, setUp: @MainActor () async -> Void)]
             let includeToast: Bool
@@ -265,6 +279,7 @@ extension AppDelegate {
             }
             backdrop.orderOut(nil)
             panel.hide()
+            if let root = core.indexRoots.first { try? FileManager.default.removeItem(atPath: root + "/zzcontrast.txt") }
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED")
             exit(failed == 0 ? 0 : 1)
         }

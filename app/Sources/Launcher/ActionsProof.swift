@@ -33,36 +33,99 @@ extension AppDelegate {
             let pb = NSPasteboard(name: NSPasteboard.Name("launcher-actions-proof"))
             panel.pasteboard = pb
             try? fm.createDirectory(atPath: root + "/Viagem", withIntermediateDirectories: true)
-            for n in ["foto.png", "foto-extra.png", "Viagem/praia.txt"] { fm.createFile(atPath: root + "/" + n, contents: Data("x".utf8)) }
+            try? fm.createDirectory(atPath: root + "/Entulho", withIntermediateDirectories: true)
+            for n in ["foto.png", "foto-extra.png", "Viagem/praia.txt", "lixo.txt", "Entulho/resto.txt"] { fm.createFile(atPath: root + "/" + n, contents: Data("x".utf8)) }
             await pause(2)
             let appPath = core.search("textedit").first?.path ?? "?"
 
-            // Actions by type.
+            // Actions by type, grouped: Suggested, the item's own, then what cannot be undone.
             await fresh("textedit"); await tab()
-            check("app not running: Open, Show in Finder, Copy path, Set alias…", panel.debugListWithBadges == ["Open | ↵", "Show in Finder | ⌘↵", "Copy path | ⌘C", "Set alias…"], "\(panel.debugListWithBadges)")
+            check("app not running: Suggested Open, Show in Finder, Copy path; the item's Set alias…", Array(panel.debugListWithBadges.dropFirst()) == ["# Suggested", "Open | ↵", "Show in Finder | ⌘↵", "Copy path | ⌘C", "# TextEdit", "Set alias… | ⌘L"], "\(panel.debugListWithBadges)")
             shot("1-app-actions")
             await fresh("foto.png"); await tab()
-            check("file: Open, Open with…, Show in Finder, Copy path, Set alias…", panel.debugListWithBadges == ["Open | ↵", "Open with…", "Show in Finder | ⌘↵", "Copy path | ⌘C", "Set alias…"], "\(panel.debugListWithBadges)")
+            check("file: Open, Open with…; Show in Finder, Copy path, Set alias…; Can’t be undone: Move to Trash", Array(panel.debugListWithBadges.dropFirst()) == ["# Suggested", "Open | ↵", "Open with…", "# foto.png", "Show in Finder | ⌘↵", "Copy path | ⌘C", "Set alias… | ⌘L", "# Can’t be undone", "Move to Trash | ⌘⌫"], "\(panel.debugListWithBadges)")
+            shot("1b-file-actions")
             await fresh("viagem"); await tab()
-            check("folder: Open, Browse →, Show in Finder, Copy path, Set alias…", panel.debugListWithBadges == ["Open | ↵", "Browse | →", "Show in Finder | ⌘↵", "Copy path | ⌘C", "Set alias…"], "\(panel.debugListWithBadges)")
+            check("folder: Open, Browse contents →, Show in Finder; Copy path, Set alias…; Move to Trash", Array(panel.debugListWithBadges.dropFirst()) == ["# Suggested", "Open | ↵", "Browse contents | →", "Show in Finder | ⌘↵", "# Viagem", "Copy path | ⌘C", "Set alias… | ⌘L", "# Can’t be undone", "Move to Trash | ⌘⌫"], "\(panel.debugListWithBadges)")
             await down(); await enter()
-            check("Browse in the Action pane lists the folder's children", panel.debugList.contains("praia.txt") && panel.debugList.first?.hasSuffix("Viagem") == true, "\(panel.debugList)")
+            check("Browse contents lists the folder's children", panel.debugList.contains("praia.txt") && panel.debugList.first?.hasSuffix("Viagem") == true, "\(panel.debugList)")
             panel.debugKey("\u{F702}", code: 123); await pause()
+
+            // Typing filters the actions; ⌘L sets an alias from the subject.
+            await fresh("foto.png"); await tab()
+            await type("cop")
+            check("typing “cop” leaves only Copy path", panel.debugListWithBadges.filter { $0.contains(" | ") } == ["Copy path | ⌘C"], "\(panel.debugListWithBadges)")
+            await type("zz")
+            check("a filter that matches nothing says so", panel.debugListWithBadges.contains { $0.hasPrefix("No actions match") }, "\(panel.debugListWithBadges)")
+            pb.clearContents()
+            await enter()
+            check("Return does nothing while no action matches", panel.isVisible && pb.string(forType: .string) == nil, "\(panel.debugSummary) \(pb.string(forType: .string) ?? "nil")")
+            await esc()
+            check("Esc clears the filter first", panel.debugActionFilter.isEmpty && panel.isVisible && panel.debugListWithBadges.contains("Open | ↵"), "\(panel.debugListWithBadges) filter=\(panel.debugActionFilter) visible=\(panel.isVisible)")
+            await fresh("foto.png"); await tab(); await type("cop"); await enter()
+            check("Return runs the first match: Copy path", pb.string(forType: .string) == root + "/foto.png" && panel.debugToast.contains("Copied the path of foto.png"), "\(pb.string(forType: .string) ?? "nil") \(panel.debugToast)")
+            await pause(0.5)
+            check("the panel closed after the tile's pulse", !panel.isVisible)
+            await fresh("foto.png")
+            await key("l", 37, .command)
+            check("⌘L opens the alias tile from the subject", panel.debugSummary.contains("focus=2") && panel.debugSummary.contains("action=Set alias…"), panel.debugSummary)
+            check("the list is a hint, not rows", panel.debugListWithBadges.contains { $0.hasPrefix("Type the word") } && panel.debugListWithBadges.contains { $0.contains("↵ to save") }, "\(panel.debugListWithBadges)")
+            shot("1c-alias-tile")
+            await enter()
+            check("an empty alias is not saved and the tile stays", panel.isVisible && panel.debugSummary.contains("focus=2") && !core.aliases.contains { $0.path == root + "/foto.png" }, panel.debugSummary)
+            await type("  "); await enter()
+            check("spaces alone are not saved either", panel.isVisible && !core.aliases.contains { $0.path == root + "/foto.png" })
+            await type("Web")
+            check("typing shows what it will open", panel.debugListWithBadges.contains { $0.contains("“web”") }, "\(panel.debugListWithBadges)")
+            await enter()
+            check("↵ saves the alias in lower case", core.aliases.contains { $0.alias == "web" && $0.path == root + "/foto.png" }, "\(core.aliases)")
+            check("the notice says what typing it does", panel.debugToast.contains("Typing “web” now opens foto.png"), panel.debugToast)
+            core.removeAlias("web")
+            await pause(0.5)
 
             // ⌘C, ⌘↵ and Open with on a file.
             await fresh("foto.png")
             await key("c", 8, .command)
             check("⌘C copies the item's path", pb.string(forType: .string) == root + "/foto.png", "\(pb.string(forType: .string) ?? "nil")")
-            check("⌘C shows a notice", panel.debugToast.contains("Copied the path of foto.png"), panel.debugToast)
-            await fresh("foto.png"); await tab(); await down(); await tab()
-            check("Open with…: Target pane opens, listing apps", panel.debugSummary.contains("subject+action+target") && panel.debugSummary.contains("focus=2") && panel.debugList.count >= 1, "\(panel.debugSummary) \(panel.debugList)")
+            check("⌘C shows a past-tense notice", panel.debugToast.contains("Copied the path of foto.png"), panel.debugToast)
+            await fresh("foto.png"); await tab()
+            let narrow = panel.debugTrayFrame?.width ?? 0
+            await down(); await pause(0.4)
+            let wide = panel.debugTrayFrame?.width ?? 0
+            check("choosing Open with… slides in the third tile and widens the tray", wide > narrow + 100 && panel.debugSummary.contains("subject+action+target"), "\(narrow) → \(wide) \(panel.debugSummary)")
+            await tab()
+            check("Open with…: the Target tile takes the keys, listing apps with the default first", panel.debugSummary.contains("focus=2") && panel.debugListWithBadges.contains { $0.hasPrefix("Open “foto.png” with") } && panel.debugListWithBadges.contains { $0.contains("Default for this file") }, "\(panel.debugSummary) \(panel.debugListWithBadges)")
             shot("2-open-with")
             await esc()
-            check("Esc leaves the Target pane for Action, the panel stays", panel.isVisible && panel.debugSummary.contains("focus=1"), panel.debugSummary)
+            check("Esc leaves the Target tile for Action, the panel stays", panel.isVisible && panel.debugSummary.contains("focus=1"), panel.debugSummary)
             await fresh("foto.png")
             await key("\r", 36, .command); await pause(0.5)
             check("⌘↵ shows the file in Finder", panel.debugToast.contains("Showed foto.png in Finder"), panel.debugToast)
-            for a in NSWorkspace.shared.runningApplications where a.bundleIdentifier == "com.apple.finder" { _ = a }
+
+            // Move to Trash asks first, for a file and for a folder.
+            await fresh("lixo.txt")
+            await key("\u{7F}", 51, .command)
+            check("⌘⌫ asks in the strip: Move lixo.txt to the Trash?", panel.debugConfirm?.title == "Move lixo.txt to the Trash?" && panel.debugConfirm?.reason == "You can restore it from the Trash", "\(String(describing: panel.debugConfirm))")
+            check("the strip offers Press again ↵ and Cancel esc", (panel.debugConfirm?.foot ?? []).joined(separator: " ").contains("Press again") && (panel.debugConfirm?.foot ?? []).joined(separator: " ").contains("Cancel"), "\(String(describing: panel.debugConfirm))")
+            let ring = panel.debugRingColor?.usingColorSpace(.sRGB)
+            check("the ring turns red for Move to Trash", (ring?.redComponent ?? 0) > 0.9 && (ring?.greenComponent ?? 1) < 0.4, "\(String(describing: ring))")
+            check("the list gives way to the strip", panel.debugListHidden, "")
+            shot("3b-trash-confirm")
+            await type("a")
+            check("any other key waits", panel.debugConfirm != nil && fm.fileExists(atPath: root + "/lixo.txt"))
+            await esc()
+            check("Esc cancels: the file stays and the panel stays", panel.isVisible && panel.debugConfirm == nil && fm.fileExists(atPath: root + "/lixo.txt"), "\(panel.debugSummary)")
+            await key("\u{7F}", 51, .command); await enter()
+            check("Return moves the file to the Trash", await waitFor(6) { !fm.fileExists(atPath: root + "/lixo.txt") })
+            check("the notice says it was moved", await waitFor(3) { panel.debugToast.contains("Moved lixo.txt to the Trash") }, panel.debugToast)
+            await fresh("entulho"); await tab()
+            await key("\u{7F}", 51, .command)
+            check("a folder asks the same way", panel.debugConfirm?.title == "Move Entulho to the Trash?", "\(String(describing: panel.debugConfirm))")
+            await enter()
+            check("Return moves the folder to the Trash", await waitFor(6) { !fm.fileExists(atPath: root + "/Entulho") })
+            // Finder's Put Back needs Finder's own record of where the item was; the Trash's folder holds the scratch copies, which are removed.
+            let trash = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+            for n in ["lixo.txt", "Entulho"] { try? fm.removeItem(at: trash.appendingPathComponent(n)) }
 
             // A running app: Hide, Quit confirmation.
             _ = try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: appPath), configuration: NSWorkspace.OpenConfiguration())
@@ -70,38 +133,68 @@ extension AppDelegate {
             await pause(1.5)
             check("TextEdit started for the proof", up)
             await fresh("textedit"); await tab()
-            check("running app adds Hide ⌘H and Quit ⌘Q", panel.debugListWithBadges.suffix(2) == ["Hide | ⌘H", "Quit | ⌘Q"], "\(panel.debugListWithBadges)")
+            check("running app adds Hide ⌘H and the red group's Quit ⌘Q", Array(panel.debugListWithBadges.suffix(3)) == ["Hide | ⌘H", "# Can’t be undone", "Quit | ⌘Q"], "\(panel.debugListWithBadges)")
             await key("h", 4, .command); await pause(0.6)
             check("⌘H hides the app", edit()?.isHidden == true)
+            check("the notice says it was hidden", panel.debugToast.contains("Hid TextEdit"), panel.debugToast)
             edit()?.unhide()
             await fresh("textedit")
             await key("q", 12, .command)
-            check("⌘Q asks in the Target pane first", panel.debugSummary.contains("focus=2") && edit() != nil && (panel.debugList.first ?? "").hasPrefix("Quit TextEdit?"), "\(panel.debugList) \(panel.debugSummary)")
-            print("     question: \(panel.debugList.first ?? "")")
+            check("⌘Q asks in the strip first", edit() != nil && (panel.debugConfirm?.title ?? "") == "Quit TextEdit?" && !(panel.debugConfirm?.reason ?? "").isEmpty, "\(String(describing: panel.debugConfirm))")
+            print("     reason: \(panel.debugConfirm?.reason ?? "")")
+            let strip = panel.debugStripFrame, tray = panel.debugTrayFrame
+            check("the strip is 340 pt wide, centred, 10 pt under the tray", strip != nil && tray != nil && abs(strip!.width - 340) < 0.5 && abs(strip!.midX - tray!.midX) < 1 && abs((tray!.minY - strip!.maxY) - 10) < 1, "\(String(describing: strip)) \(String(describing: tray))")
+            let red = panel.debugRingColor?.usingColorSpace(.sRGB)
+            check("Quit turns the tile and ring red", (red?.redComponent ?? 0) > 0.9 && (red?.greenComponent ?? 1) < 0.4, "\(String(describing: red))")
             shot("3-quit-confirm")
+            await type("a"); await key("\t", 48)
+            check("other keys do nothing while it asks", panel.debugConfirm != nil && edit() != nil)
             await esc()
-            check("Esc gives up: the app keeps running and the panel stays", edit() != nil && panel.isVisible && panel.debugSummary.contains("focus=1"), panel.debugSummary)
-            await key("q", 12, .command); await enter()
-            check("Enter confirms: the app quits", await waitFor(6) { edit() == nil })
+            check("Esc gives up: the app keeps running and the panel stays on the Action tile", edit() != nil && panel.isVisible && panel.debugConfirm == nil && panel.debugSummary.contains("focus=1"), "\(panel.debugSummary) \(String(describing: panel.debugRingColor))")
+            await key("q", 12, .command)
+            panel.animates = true
+            let pressed = Date()
+            panel.debugKey("\r", code: 36)
+            check("Return starts the tile's pulse before the panel closes", panel.debugPulsing && panel.isVisible)
+            let held = await waitFor(1) { !panel.debugPulsing }
+            let pulseTime = Date().timeIntervalSince(pressed)
+            check("the pulse lasts about 120 ms", held && pulseTime > 0.1 && pulseTime < 0.35, "\(pulseTime)")
+            await pause(0.4)
+            panel.animates = false
+            check("Return confirms: the app quits", await waitFor(6) { edit() == nil })
+            check("the notice says it quit", panel.debugToast.contains("Quit TextEdit"), panel.debugToast)
+            check("the panel closes after the pulse", await waitFor(2) { !panel.isVisible && !panel.debugPulsing })
 
-            // ⌘K.
+            // ⌘K, the glass side panel.
             await fresh("foto"); 
             let both = panel.debugRows
             await key("k", 40, .command)
-            check("⌘K lists the item actions", panel.debugListWithBadges == ["Actions for “foto.png”", "Set global shortcut…", "Set alias…", "Pin to top", "Hide from results", "Forget what was learned about this item"], "\(panel.debugListWithBadges) rows=\(both)")
+            let side = panel.debugSide
+            check("⌘K lists the item's settings with what they are now", side?.rows.map { $0.title } == ["Set alias…", "Assign hotkey", "Pin to top", "Hide from results", "Forget what was learned"] && side?.rows.map { $0.value } == ["none", "none", "off", "", "foto"], "\(String(describing: side)) rows=\(both)")
+            check("the panel is 290 pt wide, 10 pt right of the list, and its filter has the keyboard", side != nil && abs(side!.frame.width - 290) < 0.5 && abs(side!.frame.minX - side!.list.maxX - 10) < 1 && side!.filterFocused, "\(String(describing: side?.frame)) \(String(describing: side?.list))")
+            check("the tray and list stay while it is open", panel.debugTrayFrame != nil && !panel.debugListHidden)
             shot("4-command-k")
+            await type("pi")
+            check("typing filters the side panel", panel.debugSide?.rows.map { $0.title } == ["Pin to top"], "\(String(describing: panel.debugSide?.rows))")
+            await type("zz")
+            check("a filter with no match leaves no row", panel.debugSide?.rows.isEmpty == true, "\(String(describing: panel.debugSide?.rows))")
             await esc()
-            check("Esc closes the menu, not the panel", panel.isVisible && !panel.debugList.contains("Pin to top"))
+            check("Esc closes only the panel", panel.isVisible && panel.debugSide == nil && panel.debugTrayFrame != nil && panel.debugSubject == "foto", "\(panel.debugSummary)")
+            await key("k", 40, .command)
+            await key("k", 40, .command)
+            check("⌘K again closes it too", panel.isVisible && panel.debugSide == nil && panel.debugSubject == "foto")
             await down()
             let second = panel.debugSelected
             await key("k", 40, .command); await down(); await down(); await enter()
             check("Pin to top moves \(second) first", panel.debugSelected == second && panel.debugRows.first?.contains(second) == true, "\(panel.debugRows)")
+            check("the notice says it pinned", panel.debugToast.contains("Pinned \(second) to the top"), panel.debugToast)
             check("the pin is saved in config.toml", ((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("pinned_items = [\"\(root)/\(second)\"]"))
             await key("k", 40, .command)
-            check("a pinned item offers Unpin", panel.debugList.contains("Unpin from top"), "\(panel.debugList)")
+            check("a pinned item offers Unpin, valued on", panel.debugSide?.rows.contains { $0.title == "Unpin from top" && $0.value == "on" } == true, "\(String(describing: panel.debugSide?.rows))")
             await esc()
             await key("k", 40, .command); await down(); await down(); await down(); await enter()
             check("Hide from results removes it from the list", !panel.debugRows.contains { $0.contains(second) }, "\(panel.debugRows)")
+            check("the notice says it hid it and where to find it again", panel.debugToast.contains("Hid \(second) from results"), panel.debugToast)
             check("the hidden item is saved", ((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("hidden_items"))
             check("search no longer returns it (after reopening)", await { await fresh("foto"); return !panel.debugRows.contains { $0.contains(second) } }(), "\(panel.debugRows)")
 
@@ -111,17 +204,23 @@ extension AppDelegate {
             check("learned badge reads “tex” used 3×", panel.debugListWithBadges.contains { $0.contains("“tex” used 3×") }, "\(panel.debugListWithBadges)")
             shot("5-learned-badge")
             await key("k", 40, .command); await down(); await down(); await down(); await down(); await enter()
-            check("Forget what was learned about this item", core.uses("tex", path: appPath) == 0, "\(core.uses("tex", path: appPath))")
+            check("Forget asks first: the strip names the item and nothing is forgotten yet", panel.debugConfirm?.title.hasPrefix("Forget what was learned about") == true && core.uses("tex", path: appPath) == 3, "\(String(describing: panel.debugConfirm)) \(core.uses("tex", path: appPath))")
+            shot("5b-forget-confirm")
+            await esc()
+            check("Esc keeps what was learned", core.uses("tex", path: appPath) == 3 && panel.debugConfirm == nil)
+            await key("k", 40, .command); await down(); await down(); await down(); await down(); await enter(); await enter()
+            check("Return forgets what was learned about the item", core.uses("tex", path: appPath) == 0, "\(core.uses("tex", path: appPath))")
+            check("the notice says it forgot", panel.debugToast.contains("Forgot what was learned about"), panel.debugToast)
 
             // Alias from ⌘K, then a global shortcut for an item.
             await fresh("textedit")
-            await key("k", 40, .command); await down(); await enter()
-            check("⌘K › Set alias… moves to the Target pane", panel.debugSummary.contains("focus=2"), panel.debugSummary)
+            await key("k", 40, .command); await enter()
+            check("⌘K › Set alias… moves to the alias tile", panel.debugSummary.contains("focus=2"), panel.debugSummary)
             await type("txe"); await enter(); await pause(0.4)
             check("the alias is made", core.aliases.contains { $0.alias == "txe" && $0.path == appPath }, "\(core.aliases)")
             await fresh("textedit")
-            await key("k", 40, .command); await enter()
-            check("Set global shortcut… waits for a key", panel.recording && panel.debugList.first?.hasPrefix("Press the shortcut") == true, "\(panel.debugList)")
+            await key("k", 40, .command); await down(); await enter()
+            check("Assign hotkey waits for a key", panel.recording && panel.debugList.first?.hasPrefix("Press the shortcut") == true, "\(panel.debugList)")
             shot("6-record")
             await key("a", 0, [])
             check("a key with no ⌘, ⌃ or ⌥ is ignored", panel.recording)
@@ -145,17 +244,20 @@ extension AppDelegate {
             edit()?.terminate()
             _ = await waitFor(5) { edit() == nil }
             await fresh("textedit"); await key("k", 40, .command)
-            check("the menu shows the current shortcut and a Remove row", panel.debugListWithBadges.contains("Change global shortcut… | ⌃ ⌥ ⌘ J") && panel.debugList.contains("Remove global shortcut"), "\(panel.debugListWithBadges)")
-            await down(); await enter()
+            let rows = panel.debugSide?.rows ?? []
+            check("the panel shows the current alias and shortcut and a Remove row", rows.contains { $0.title == "Set alias…" && $0.value == "txe" } && rows.contains { $0.title == "Change hotkey" && $0.value == "⌃ ⌥ ⌘ J" } && rows.contains { $0.title == "Remove hotkey" }, "\(rows)")
+            await down(); await down(); await enter()
+            check("the notice says it removed the shortcut", panel.debugToast.contains("Removed the shortcut from TextEdit"), panel.debugToast)
             check("Remove drops it from the list and the file", prefs.items.hotkeys.isEmpty && !((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("item_hotkeys"))
 
-            // LAUN-45 lesson 9: the next opening shows the last command run, ready for Enter.
-            await fresh("foto.png")
+            // LAUN-45 lesson 9: the next opening shows the last command run, ready for Enter. One of the two photos was hidden above.
+            let visible = second == "foto.png" ? "foto-extra.png" : "foto.png"
+            await fresh(visible)
             await key("\r", 36, .command); await pause(0.5)
             panel.hide(); await pause(0.3); panel.toggle(); await pause(0.5)
-            check("reopening shows the last command: its text typed and its row chosen", panel.debugSubject == "foto.png" && panel.debugSelected == "foto.png", "\(panel.debugSubject) \(panel.debugSelected)")
+            check("reopening shows the last command: its text typed and its row chosen", panel.debugSubject == visible && panel.debugSelected == visible, "\(panel.debugSubject) \(panel.debugSelected)")
             check("the Action pane is open on it, ready to run", panel.debugSummary.contains("subject+action"), panel.debugSummary)
-            check("the restored text is selected, so a key replaces it", panel.debugCaretSelection == NSRange(location: 0, length: 8), "\(panel.debugCaretSelection)")
+            check("the restored text is selected, so a key replaces it", panel.debugCaretSelection == NSRange(location: 0, length: visible.count), "\(panel.debugCaretSelection)")
             shot("7-reopen-last-command")
             await type("v"); await pause(0.4)
             check("typing replaces the restored text", panel.debugSubject == "v", panel.debugSubject)
@@ -165,13 +267,13 @@ extension AppDelegate {
             panel.reopensLastCommand = true
             var off = Prefs(); off.reopenLastCommand = false
             check("reopen_last_command is saved in config.toml and read back", { if case .success(let q) = Prefs.parse(off.toml()) { return q.reopenLastCommand == false && off.toml().contains("reopen_last_command = false") }; return false }())
-            try? fm.removeItem(atPath: root + "/foto.png")
-            _ = await waitFor(10) { !core.searchAll("foto.png").contains { $0.path == root + "/foto.png" } }
+            try? fm.removeItem(atPath: root + "/" + visible)
+            _ = await waitFor(10) { !core.searchAll(visible).contains { $0.path == root + "/" + visible } }
             panel.hide(); await pause(0.3); panel.toggle(); await pause(0.5)
             check("a command whose item is gone leaves the empty opening", panel.debugSubject.isEmpty, panel.debugSubject)
 
             edit()?.terminate()
-            for n in ["foto.png", "foto-extra.png"] { try? fm.removeItem(atPath: root + "/" + n) }
+            for n in ["foto.png", "foto-extra.png", "lixo.txt", "Entulho"] { try? fm.removeItem(atPath: root + "/" + n) }
             try? fm.removeItem(atPath: root + "/Viagem")
             print(failed == 0 ? "all checks held" : "\(failed) check(s) failed"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
