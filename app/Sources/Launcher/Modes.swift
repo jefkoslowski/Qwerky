@@ -30,13 +30,84 @@ struct TextAnswer: Equatable, Sendable {
     let copy: String
 }
 
-/// Currency and time zones, answered here; sums and units come from the built-in plugins.
+/// A secondary representation listed under "Also understood" in Text mode (hex, in words, rounded, text changes).
+struct TextAlternative: Equatable, Sendable {
+    let symbol: String
+    let label: String
+    let value: String
+    let copy: String
+}
+
+/// Currency, time zones and text changes, answered here; sums and units come from the built-in plugins.
 enum TextEngine {
     private static let amount = #"(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)"#
 
     static func quick(_ query: String, now: Date = Date(), local: TimeZone = .current) -> [TextAnswer] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return currency(q) + zones(q, now: now, local: local)
+        return currency(q) + zones(q, now: now, local: local) + textTransforms(q)
+    }
+
+    /// Explicit text transformations ("upper hello", "lower HELLO", "title hello world", "reverse hello", "length hello").
+    static func textTransforms(_ q: String) -> [TextAnswer] {
+        guard let sp = q.firstIndex(of: " ") else { return [] }
+        let cmd = q[..<sp].lowercased()
+        let body = q[q.index(after: sp)...].trimmingCharacters(in: .whitespaces)
+        guard !body.isEmpty else { return [] }
+        switch cmd {
+        case "upper", "uppercase":
+            let out = body.uppercased()
+            return [TextAnswer(title: out, detail: "UPPERCASE", copy: out)]
+        case "lower", "lowercase":
+            let out = body.lowercased()
+            return [TextAnswer(title: out, detail: "lowercase", copy: out)]
+        case "title", "capitalize":
+            let out = body.capitalized
+            return [TextAnswer(title: out, detail: "Title Case", copy: out)]
+        case "reverse":
+            let out = String(body.reversed())
+            return [TextAnswer(title: out, detail: "Reversed", copy: out)]
+        case "length", "count":
+            let words = body.split(whereSeparator: \.isWhitespace).count
+            let out = "\(body.count)"
+            return [TextAnswer(title: out, detail: "\(body.count) \(body.count == 1 ? "char" : "chars") · \(words) \(words == 1 ? "word" : "words")", copy: out)]
+        default:
+            return []
+        }
+    }
+
+    /// Builds the "Also understood" rows for a Text mode primary answer: hex, in words, rounded and text changes.
+    static func alsoUnderstood(for hit: Hit) -> [TextAlternative] {
+        let display = hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name
+        let rawCopy = hit.copy ?? display
+        var rows: [TextAlternative] = []
+        if let n = Double(rawCopy.replacingOccurrences(of: ",", with: "")), n.isFinite {
+            let rounded = n.rounded()
+            if abs(rounded) <= Double(Int64.max / 2) {
+                let i = Int64(rounded)
+                let hex = (i < 0 ? "-0x" : "0x") + String(abs(i), radix: 16, uppercase: true)
+                rows.append(TextAlternative(symbol: "number", label: "In hex", value: hex, copy: hex))
+            }
+            let speller = NumberFormatter()
+            speller.locale = Locale(identifier: "en_US")
+            speller.numberStyle = .spellOut
+            if let words = speller.string(from: NSNumber(value: n)) {
+                rows.append(TextAlternative(symbol: "textformat", label: "In words", value: words, copy: words))
+            }
+            if abs(rounded) <= Double(Int64.max / 2) {
+                let r = String(Int64(rounded))
+                rows.append(TextAlternative(symbol: "number.square", label: "Rounded", value: r, copy: r))
+            }
+        }
+        // Text changes for answers containing letters (units, currencies, times, or text transforms).
+        if display.contains(where: \.isLetter) {
+            let up = display.uppercased()
+            if up != display { rows.append(TextAlternative(symbol: "textformat.size.larger", label: "UPPERCASE", value: up, copy: up)) }
+            let lo = display.lowercased()
+            if lo != display { rows.append(TextAlternative(symbol: "textformat.size.smaller", label: "lowercase", value: lo, copy: lo)) }
+            let ti = display.capitalized
+            if ti != display && ti != up && ti != lo { rows.append(TextAlternative(symbol: "textformat.abc", label: "Title Case", value: ti, copy: ti)) }
+        }
+        return rows
     }
 
     // MARK: currency
@@ -164,6 +235,14 @@ final class LeaderNode {
     var children: [LeaderNode] = []
     init(key: Character, label: String, target: String? = nil) { self.key = key; self.label = label; self.target = target }
     var isGroup: Bool { target == nil }
+    /// Second line shown under the label: key count for groups, "Open app" for apps, or the target address/path.
+    var subtitle: String {
+        if isGroup { return "\(children.count) \(children.count == 1 ? "key" : "keys")" }
+        guard let t = target else { return "" }
+        if t.hasSuffix(".app") { return "Open app" }
+        if t.hasPrefix("http://") || t.hasPrefix("https://") { return t }
+        return (t as NSString).abbreviatingWithTildeInPath
+    }
 }
 
 enum Leader {
@@ -434,10 +513,52 @@ enum EmojiCatalog {
         return out
     }()
 
-    /// Items whose name holds every word typed; the whole catalog for an empty query.
-    static func search(_ q: String) -> [EmojiItem] {
+    /// Default frequently used emojis shown first when no query is typed, matching the canvas prototype.
+    static let defaultFrequent: [String] = ["😀", "😂", "❤️", "👍", "🔥", "✨", "🎉", "🚀", "👀", "🤔", "👋", "👏", "✅", "☕", "☀️", "⭐"]
+    private static func stripVS16(_ s: String) -> String { s.replacingOccurrences(of: "\u{FE0F}", with: "") }
+    private static let recentFile = "emoji-recent.json"
+    private static let maxRecent = 24
+
+    @MainActor private static var recentGlyphs: [String] = []
+    @MainActor private static var loadedDir: String?
+
+    @MainActor static func loadRecent(dir: String?) {
+        guard let dir, loadedDir != dir else { return }
+        loadedDir = dir
+        let path = dir + "/" + recentFile
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let list = try? JSONDecoder().decode([String].self, from: data) {
+            recentGlyphs = list
+        } else {
+            recentGlyphs = []
+        }
+    }
+
+    @MainActor static func recordUse(_ glyph: String, dir: String?) {
+        loadRecent(dir: dir)
+        recentGlyphs.removeAll { $0 == glyph }
+        recentGlyphs.insert(glyph, at: 0)
+        if recentGlyphs.count > maxRecent { recentGlyphs = Array(recentGlyphs.prefix(maxRecent)) }
+        guard let dir, let data = try? JSONEncoder().encode(recentGlyphs) else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? data.write(to: URL(fileURLWithPath: dir + "/" + recentFile), options: .atomic)
+    }
+
+    /// Items whose name holds every word typed; for an empty query, Frequently used come first followed by the rest of the catalog.
+    @MainActor static func search(_ q: String, dir: String? = nil) -> [EmojiItem] {
         let words = q.lowercased().split(separator: " ").map(String.init)
-        guard !words.isEmpty else { return all }
+        guard !words.isEmpty else {
+            loadRecent(dir: dir)
+            let byGlyph = Dictionary(all.map { (stripVS16($0.glyph), $0) }, uniquingKeysWith: { first, _ in first })
+            var seen = Set<String>()
+            var head: [EmojiItem] = []
+            for g in recentGlyphs + defaultFrequent {
+                let key = stripVS16(g)
+                guard seen.insert(key).inserted, let item = byGlyph[key] else { continue }
+                head.append(item)
+            }
+            return head + all.filter { !seen.contains(stripVS16($0.glyph)) }
+        }
         let hits = all.filter { e in words.allSatisfy { e.name.contains($0) } }
         // Names that start with the word come first: “heart” before “broken heart”.
         let first = words[0]
@@ -468,55 +589,48 @@ enum EmojiCatalog {
     }
 }
 
-/// The emoji grid: a few rows that follow the selection, the selected emoji lit by a glow in its own colour.
+/// The emoji grid: 6 columns, Frequently used first, with the chosen emoji highlighted in pink (or the solid theme's accent).
 @MainActor
 final class EmojiGrid: NSView {
-    static let columns = 8
+    static let columns = 6
     static let visibleRows = 4
-    static let cell: CGFloat = 40
+    static let cellWidth: CGFloat = 58
+    static let cellHeight: CGFloat = 48
     var items: [EmojiItem] = []
     var selected = 0
     var theme: Theme?
     var firstRow = 0
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.columns) * Self.cell, height: CGFloat(Self.visibleRows) * Self.cell + 26) }
+    private var shownRows: Int { max(1, min(Self.visibleRows, (items.count + Self.columns - 1) / Self.columns)) }
+    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.columns) * Self.cellWidth, height: CGFloat(shownRows) * Self.cellHeight + 26) }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    /// The grid is centred in the list, whose width is more than its eight columns.
-    private var originX: CGFloat { max(0, (bounds.width - CGFloat(Self.columns) * Self.cell) / 2) }
+    /// The grid is centred in the list.
+    private var originX: CGFloat { max(0, (bounds.width - CGFloat(Self.columns) * Self.cellWidth) / 2) }
 
     func set(_ items: [EmojiItem], selected: Int) {
         self.items = items
         self.selected = max(0, min(selected, max(items.count - 1, 0)))
         let row = self.selected / Self.columns
         if row < firstRow { firstRow = row } else if row >= firstRow + Self.visibleRows { firstRow = row - Self.visibleRows + 1 }
+        if items.isEmpty { firstRow = 0 }
+        invalidateIntrinsicContentSize()
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let t = theme
-        let font = NSFont(name: "Apple Color Emoji", size: 26) ?? .systemFont(ofSize: 26)
+        let font = NSFont(name: "Apple Color Emoji", size: 28) ?? .systemFont(ofSize: 28)
+        let fillColor: NSColor = t.map { Shell.rowFill(.emoji, $0) } ?? Theme.color("#FF375F")
         for i in (firstRow * Self.columns)..<min(items.count, (firstRow + Self.visibleRows) * Self.columns) {
             let col = i % Self.columns, row = i / Self.columns - firstRow
-            let r = NSRect(x: originX + CGFloat(col) * Self.cell, y: CGFloat(row) * Self.cell, width: Self.cell, height: Self.cell)
+            let r = NSRect(x: originX + CGFloat(col) * Self.cellWidth, y: CGFloat(row) * Self.cellHeight, width: Self.cellWidth, height: Self.cellHeight)
             let g = items[i].glyph as NSString
             let size = g.size(withAttributes: [.font: font])
             let at = NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2)
             if i == selected {
-                let glow = EmojiCatalog.glow(items[i].glyph)
-                NSGraphicsContext.saveGraphicsState()
-                let pill = NSBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10)
-                glow.withAlphaComponent(0.28).setFill()
+                let pill = NSBezierPath(roundedRect: r.insetBy(dx: 5, dy: 2), xRadius: 10, yRadius: 10)
+                fillColor.setFill()
                 pill.fill()
-                let sh = NSShadow()
-                sh.shadowColor = glow.withAlphaComponent(0.95)
-                sh.shadowBlurRadius = 14
-                sh.shadowOffset = .zero
-                sh.set()
-                g.draw(at: at, withAttributes: [.font: font])
-                NSGraphicsContext.restoreGraphicsState()
-                (t?.accent ?? glow).withAlphaComponent(0.8).setStroke()
-                pill.lineWidth = 1.5
-                pill.stroke()
             }
             g.draw(at: at, withAttributes: [.font: font])
         }
@@ -528,7 +642,7 @@ final class EmojiGrid: NSView {
         let name = items.indices.contains(selected) ? items[selected].name : (items.isEmpty ? "No emoji for that name" : "")
         return NSAttributedString(string: name + (items.isEmpty ? "" : "  ·  ↵ Copy  ·  ⌘↵ Paste"), attributes: [.font: theme?.font(-3, weight: .medium) ?? .systemFont(ofSize: 10), .foregroundColor: theme?.secondary ?? .secondaryLabelColor])
     }
-    private var footOrigin: NSPoint { NSPoint(x: originX + 6, y: CGFloat(Self.visibleRows) * Self.cell + 6) }
+    private var footOrigin: NSPoint { NSPoint(x: originX + 6, y: CGFloat(shownRows) * Self.cellHeight + 6) }
     /// The footer's text and box in this view, for the contrast proof.
     var debugFoot: (text: String, rect: NSRect) { let f = foot; return (f.string, NSRect(origin: footOrigin, size: f.size())) }
 }

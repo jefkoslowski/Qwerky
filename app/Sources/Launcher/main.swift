@@ -225,9 +225,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
         // --real-downloads-proof is the one proof that reads the real folders, and should run only with the consent of the person whose folders it reads, since it writes a file in their Downloads.
-        // The contrast proof reads the scratch folders only when it is given them, for the file states.
-        let contrastIndex = args.contains("--contrast-proof") && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil
-        readsIndex = indexProof || contrastIndex || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
+        // The contrast and modes proofs read the scratch folders only when given them, for file and folder states.
+        let optionalIndex = (args.contains("--contrast-proof") || args.contains("--modes-proof")) && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil
+        readsIndex = indexProof || optionalIndex || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
         // A person starting for the first time chooses the folders first, so macOS asks for them only after that.
         let firstRunPending = !args.contains { $0.hasPrefix("--") } && !FileManager.default.fileExists(atPath: Prefs.path(in: dataDir))
         if readsIndex && !firstRunPending && !args.contains("--first-run-proof") { watchIndexRoots() }

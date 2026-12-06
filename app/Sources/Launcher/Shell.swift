@@ -18,6 +18,15 @@ enum Shell {
     static let captionHeight: CGFloat = 30
     static let listPadBottom: CGFloat = 6
     static let listMinWidth: CGFloat = 380
+    /// Subject tile width in Text mode (260 pt at Regular size, scaled with PanelSize).
+    static let textTileWidth: CGFloat = 260
+    /// Clipboard Preview loose side panel width (matches ⌘K side panel).
+    static let previewWidth: CGFloat = 290
+    /// Leader first-column keycap side in points.
+    static let leaderKeycapSide: CGFloat = 24
+    /// Leader wrong-key horizontal tray shake (260 ms, −6, +5, −2 pt).
+    static let leaderShakeDuration: CFTimeInterval = 0.26
+    static let leaderShakeOffsets: [CGFloat] = [0, -6, 5, -2, 0]
     /// Rows the list shows at most; the window is sized for them so it never changes height between keys.
     static let maxRows = 8
     static let ringWidth: CGFloat = 1.5

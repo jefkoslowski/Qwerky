@@ -21,10 +21,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let aliasField = NSTextField()
     private let panes: [PaneView]
     private let listStack = NSStackView()
-    /// Clipboard mode's preview pane, to the right of the list: the whole copy, where and when it was made, and the keys.
+    /// Clipboard mode's loose glass preview side panel, 10 pt to the right of the list.
     private let previewStack = NSStackView()
     private var previewHost: NSView?
-    private static let previewW: CGFloat = 300
     /// The tray (one surface holding the tiles), the list under it, and the shortcut sheet that takes the list's place while ⌘ is held.
     private var trayHost: NSView?
     private var listHost: NSView?
@@ -147,6 +146,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let emojiGrid = EmojiGrid()
     private var emojiItems: [EmojiItem] = []
     private var emojiSel = 0
+    /// Text mode's "Also understood" rows (hex, in words, rounded, text changes) and which one is highlighted, if any (nil = primary answer).
+    private var textAlso: [TextAlternative] = []
+    private var textAlsoSel: Int?
+    /// Number of wrong-key tray shakes in Leader mode, for proof verification.
+    private(set) var debugShakeCount = 0
     /// What the shown row is, whether or not it takes the item actions: the row a person sees chosen.
     private var shownHit: Hit? {
         mode != .clipboard && (!field.stringValue.isEmpty || !levels.isEmpty) && results.indices.contains(sel) && !results[sel].isPlugin ? results[sel] : nil
@@ -160,7 +164,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Every action the shown item has; `actionList` is what is left after the Action tile's filter.
     private func allActions(for h: Hit?) -> [ActionRow] {
         if h?.isText == true {
-            return [ActionRow(act: .copyText, title: "Copy", keys: "↵", symbol: "doc.on.doc", group: nil), ActionRow(act: .paste, title: "Paste", keys: "⌘↵", symbol: "doc.on.clipboard", group: nil),
+            return [ActionRow(act: .copyText, title: "Copy answer", keys: "↵", symbol: "doc.on.doc", group: nil), ActionRow(act: .paste, title: "Paste", keys: "⌘↵", symbol: "doc.on.clipboard", group: nil),
                     ActionRow(act: .useSubject, title: "Use as subject", keys: "→", symbol: "arrow.right", group: nil), ActionRow(act: .upper, title: "UPPERCASE", keys: "⌘U", symbol: "textformat", group: nil)]
         }
         guard let h, !h.isPlugin else { return [ActionRow(act: .open, title: "Open", keys: "↵", symbol: "arrow.up.forward.app", group: .suggested)] }
@@ -231,7 +235,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var tile: CGFloat { 148 * scale }
     /// Tiles showing at the last layout.
     private var shownTiles = 1
-    private var trayWidth: CGFloat { Shell.inset * 2 + tile * CGFloat(shownTiles) + Shell.gap * CGFloat(shownTiles - 1) }
+    /// Width of the Subject tile: 260 pt (scaled) in Text mode, `tile` in every other mode.
+    private var subjectWidth: CGFloat { mode == .text ? Shell.textTileWidth * scale : tile }
+    private var trayWidth: CGFloat { Shell.inset * 2 + subjectWidth + (shownTiles > 1 ? CGFloat(shownTiles - 1) * (tile + Shell.gap) : 0) }
     private var trayHeight: CGFloat { tile + Shell.inset * 2 }
     /// The list is as wide as the tray, and never narrower than 380 pt.
     private var listWidth: CGFloat { max(Shell.listMinWidth, trayWidth) }
@@ -397,11 +403,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             list.host.topAnchor.constraint(equalTo: tray.host.bottomAnchor, constant: Shell.listGap), lc, lw, lh,
             listStack.topAnchor.constraint(equalTo: list.body.topAnchor), listStack.leadingAnchor.constraint(equalTo: list.body.leadingAnchor),
             listStack.trailingAnchor.constraint(equalTo: list.body.trailingAnchor),
-            preview.host.topAnchor.constraint(equalTo: list.host.topAnchor), preview.host.leadingAnchor.constraint(equalTo: list.host.trailingAnchor, constant: 12),
-            preview.host.widthAnchor.constraint(equalToConstant: Self.previewW), preview.host.bottomAnchor.constraint(equalTo: list.host.bottomAnchor),
+            preview.host.topAnchor.constraint(equalTo: list.host.topAnchor), preview.host.leadingAnchor.constraint(equalTo: list.host.trailingAnchor, constant: Shell.sideGap),
+            preview.host.widthAnchor.constraint(equalToConstant: Shell.previewWidth),
             previewStack.topAnchor.constraint(equalTo: preview.body.topAnchor, constant: 12),
             previewStack.leadingAnchor.constraint(equalTo: preview.body.leadingAnchor, constant: 12),
             previewStack.trailingAnchor.constraint(equalTo: preview.body.trailingAnchor, constant: -12),
+            previewStack.bottomAnchor.constraint(equalTo: preview.body.bottomAnchor, constant: -12),
             sheetSurface.host.topAnchor.constraint(equalTo: list.host.topAnchor), sheetSurface.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
             sheetSurface.host.widthAnchor.constraint(equalToConstant: 380),
             sheet.topAnchor.constraint(equalTo: sheetSurface.body.topAnchor), sheet.leadingAnchor.constraint(equalTo: sheetSurface.body.leadingAnchor),
@@ -456,8 +463,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         setPlaceholder(field, mode.placeholder)
         leaderPath = []
         emojiSel = 0
+        textAlso = []
+        textAlsoSel = nil
         if mode == .leader { loadLeader() }
-        if mode == .emoji { emojiItems = EmojiCatalog.search("") }
+        if mode == .emoji { emojiItems = EmojiCatalog.search("", dir: leaderDir) }
         levels = []
         pendingAlias = nil
         menu = nil
@@ -656,7 +665,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if query.isEmpty { resetReveal() }
         switch mode {
         case .text: updateText(query, generation: gen, waitForPlugins: waitForPlugins); return
-        case .emoji: emojiItems = EmojiCatalog.search(query); emojiSel = 0; refresh(); return
+        case .emoji: emojiItems = EmojiCatalog.search(query, dir: leaderDir); emojiSel = 0; refresh(); return
         case .leader: refresh(); return
         case .clipboard: loadClipboard(query: query, keeping: keeping); refresh(); return
         case .search: break
@@ -710,12 +719,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
-    /// Text mode: currency and time zones answer at once; sums and units come from the plugins a moment later.
+    /// Text mode: currency, time zones and text changes answer at once; sums and units come from the plugins a moment later.
     private func updateText(_ query: String, generation gen: Int, waitForPlugins: Bool) {
         let q = query.trimmingCharacters(in: .whitespaces)
         coreHits = q.isEmpty ? [] : TextEngine.quick(q).map { Hit(name: $0.title, path: "", score: 0, reason: "text", subtitle: $0.detail, copy: $0.copy) }
         results = coreHits
         sel = 0
+        textAlsoSel = nil
+        textAlso = results.first.map { TextEngine.alsoUnderstood(for: $0) } ?? []
         guard !q.isEmpty else { refresh(); return }
         if waitForPlugins {
             refresh()
@@ -761,6 +772,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 ? answer.hits.filter { $0.subtitle?.hasPrefix("Emoji") != true }.map { Hit(name: $0.name, path: "", score: 0, reason: "text", subtitle: $0.subtitle, copy: $0.copy) }
                 : answer.hits
             results = coreHits + pluginHits
+            if mode == .text { textAlso = results.first.map { TextEngine.alsoUnderstood(for: $0) } ?? [] }
         }
         refresh()
     }
@@ -841,33 +853,51 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let leading = mode == .leader || mode == .emoji || mode == .clipboard
         let hit = !leading && (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
         let pluginHit = hit?.isPlugin == true
-        let actionVisible = hit != nil
+        let clipHasEntry = mode == .clipboard && confirming == nil && !results.isEmpty
+        let emojiHasEntry = mode == .emoji && emojiItems.indices.contains(emojiSel)
+        let actionVisible = hit != nil || clipHasEntry || emojiHasEntry
         let acts = actionList(for: pluginHit ? nil : hit)
         actionIdx = max(0, min(actionIdx, acts.count - 1))
         // A filter that matches nothing leaves no action; the tile then says so and Return does nothing.
         let row = acts.indices.contains(actionIdx) ? acts[actionIdx] : ActionRow(act: .open, title: "No action", keys: nil, symbol: "magnifyingglass", group: nil)
         let act = row.act
-        let targetVisible = actionVisible && !pluginHit && Self.needsTarget(act)
-        if focus == 2 && !targetVisible { focus = actionVisible ? 1 : 0 }
-        if focus == 1 && !actionVisible { focus = 0 }
-        if !actionVisible || pluginHit {
+        let targetVisible = hit != nil && !pluginHit && Self.needsTarget(act)
+        if focus == 2 && !targetVisible { focus = hit != nil ? 1 : 0 }
+        if focus == 1 && hit == nil { focus = 0 }
+        if hit == nil || pluginHit {
             menu = nil
-            // A clipboard entry is asked about while no Action tile shows.
+            // A clipboard entry is asked about while no item Action tile shows.
             if case .clip = confirming {} else { confirming = nil }
         }
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
+        panes[0].setWidth(subjectWidth)
         switch mode {
-        case .leader: panes[0].set(icon: nil, text: leaderTrail, showsField: false, symbol: "keyboard")
-        case .clipboard: panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", query: subject, hint: subjectHint, showsField: true, symbol: "doc.on.clipboard")
-        case .emoji: panes[0].set(icon: nil, text: emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph + " " + emojiItems[emojiSel].name : "", query: subject, hint: subjectHint, showsField: true, symbol: emojiItems.isEmpty ? "face.smiling" : nil)
-        default: panes[0].set(icon: pluginHit || hit?.isText == true ? nil : hit.map { icon($0) }, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: hit?.isText == true ? "equal.square" : pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
+        case .text:
+            let primary = hit.map { $0.name.hasPrefix("= ") ? String($0.name.dropFirst(2)) : $0.name }
+            panes[0].setTextMode(query: subject, hint: subjectHint, answer: primary, detail: hit?.subtitle)
+        case .leader:
+            let g = leaderCurrentGroup
+            let sub = leaderPath.isEmpty ? "Press a key" : leaderPath.map(String.init).joined(separator: " › ")
+            panes[0].set(icon: nil, text: g.map { $0.label + "…" } ?? "Leader", subline: sub, showsField: false, symbol: "keyboard")
+        case .clipboard:
+            panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", query: subject, hint: subjectHint, showsField: true, symbol: "doc.on.clipboard")
+        case .emoji:
+            panes[0].setEmojiTile(glyph: emojiHasEntry ? emojiItems[emojiSel].glyph : nil, query: subject, hint: subjectHint)
+        default:
+            panes[0].set(icon: pluginHit ? nil : hit.map { icon($0) }, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
         }
         // Quit and Move to Trash turn the Action tile and its ring red from the moment they are chosen, and while they wait for a second Return.
         var waiting = false
         switch confirming { case .quit, .trash: waiting = true; default: break }
-        tileRed = actionVisible && !pluginHit && row.destructive && (focus == 1 || waiting)
-        panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts.isEmpty ? "No match" : row.title, query: actionField.stringValue,
-                     hint: focus == 1 ? "type to filter" : (row.keys.map { $0 + " to run" } ?? ""), showsField: !pluginHit, symbol: pluginHit ? "doc.on.doc" : acts.isEmpty ? "magnifyingglass" : row.symbol)
+        tileRed = hit != nil && !pluginHit && row.destructive && (focus == 1 || waiting)
+        if clipHasEntry {
+            panes[1].set(icon: nil, text: "Paste", subline: "↵", showsField: false, symbol: "arrow.up.forward")
+        } else if emojiHasEntry {
+            panes[1].set(icon: nil, text: "Copy", subline: "↵", showsField: false, symbol: "doc.on.doc")
+        } else {
+            panes[1].set(icon: nil, text: pluginHit ? (hit?.copy == nil ? "—" : "Copy") : acts.isEmpty ? "No match" : row.title, query: actionField.stringValue,
+                         hint: focus == 1 ? "type to filter" : (row.keys.map { mode == .text ? $0 : $0 + " to run" } ?? ""), showsField: !pluginHit, symbol: pluginHit ? "doc.on.doc" : acts.isEmpty ? "magnifyingglass" : row.symbol)
+        }
         switch act {
         case .openWith where targetVisible && openWithApps.indices.contains(owIdx):
             panes[2].set(icon: Self.small(NSWorkspace.shared.icon(forFile: openWithApps[owIdx].path)), text: Self.appName(openWithApps[owIdx]), showsField: false)
@@ -877,7 +907,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             panes[2].set(icon: nil, text: "Alias", query: aliasField.stringValue, hint: "↵ to save", showsField: true, symbol: "character.cursor.ibeam", underlines: false)
         }
         // Action leaves with its result, so it returns with the default action, never a leftover choice.
-        if !actionVisible { actionIdx = 0 }
+        if hit == nil { actionIdx = 0 }
         let shown = [true, actionVisible, targetVisible]
         shownTiles = shown.filter { $0 }.count
         panes[0].setChip(mode.title, color: Shell.color(mode, theme))
@@ -889,8 +919,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         var selectedRow: RowView?
-        func add(icon: NSImage? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool) {
-            let row = RowView(theme: theme, icon: icon, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+        func add(icon: NSImage? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool) {
+            let row = RowView(theme: theme, icon: icon, leadingKeycap: leadingKeycap, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
             listStack.addArrangedSubview(row)
             if selected { selectedRow = row }
         }
@@ -907,13 +937,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if confirming != nil {
             // The strip takes the list's place until Return or Esc.
         } else if mode == .leader {
+            note(leaderTrail, color: theme.secondary)
             let level = leaderLevel
             if !leaderProblems.isEmpty {
                 note(leaderProblems.prefix(2).joined(separator: "\n") + " Edit leader.txt in the data folder.", color: theme.accent, wraps: true)
             }
             if level.isEmpty { add(title: "No leader keys. Add some to leader.txt.", selected: false) }
-            for n in level { add(title: "\(n.key)   \(n.label)", badge: n.isGroup ? RowView.groupChevron : n.target, selected: false) }
+            for n in level { add(leadingKeycap: String(n.key), title: n.label, badge: n.subtitle, trailing: n.isGroup ? RowView.groupChevron : nil, twoLines: true, selected: false) }
         } else if mode == .emoji {
+            let head = !hasQuery ? "Frequently used" : emojiItems.isEmpty ? "No emoji for “\(field.stringValue)”" : "\(emojiItems.count) \(emojiItems.count == 1 ? "emoji" : "emojis") · “\(field.stringValue)”"
+            note(head, color: theme.secondary)
             emojiGrid.set(emojiItems, selected: emojiSel)
             listStack.addArrangedSubview(emojiGrid)
         } else if recording {
@@ -938,7 +971,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "Default for this file" : Self.shortPath(u.path), twoLines: true, selected: i == owIdx)
             }
             if openWithApps.isEmpty { add(title: "No app can open this file", selected: false) }
-        } else if focus == 2 && act == .alias, let h = hit {
+        } else if focus == 2 && act == .alias, hit != nil {
             let typed = aliasField.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
             listStack.addArrangedSubview(CenteredHint(theme: theme, lines: [typed.isEmpty ? "Type the word that should open this item." : "Typing “\(typed)” in Search will open this item first.", "↵ saves · esc goes back to the action"], width: listWidth - 28))
         } else {
@@ -958,6 +991,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 else if results.isEmpty {
                     if hasQuery { emptyState("No results", "Nothing copied matches “\(field.stringValue)”") }
                     else { caption("Nothing copied yet. What you copy appears here.", wraps: true) }
+                } else {
+                    caption(hasQuery ? "\(results.count) \(results.count == 1 ? "result" : "results") · “\(field.stringValue)”" : "\(results.count) \(results.count == 1 ? "copy" : "copies") · newest first")
                 }
             } else if browsing {
                 caption(trail(), head: true)
@@ -972,13 +1007,26 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             if mode == .text && results.isEmpty && hasQuery && pendingAnswers == 0 {
                 caption("No answer for “\(field.stringValue)”")
+            } else if mode == .text && !results.isEmpty {
+                if !textAlso.isEmpty {
+                    caption("Also understood")
+                    for (i, alt) in textAlso.enumerated() {
+                        let glyph = NSImage(systemSymbolName: alt.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+                        glyph?.isTemplate = true
+                        add(icon: glyph, title: alt.label, trailing: alt.value, selected: textAlsoSel == i)
+                    }
+                }
             } else if mode != .clipboard && results.isEmpty && !browsing && hasQuery && pendingAnswers > 0 {
                 // The searches have not answered yet. A blank line keeps the list's surface drawn at the height the caption will have,
                 // instead of hiding it for the frame or two before "Nothing found" appears.
                 caption(" ")
             } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
-                if browsing { emptyState("Empty folder", "Nothing inside to show", symbol: "folder") }
-                else { emptyState("No results", "Nothing matches “\(field.stringValue)”") }
+                if browsing {
+                    if hasQuery { emptyState("No results", "Nothing in this folder matches “\(field.stringValue)”", symbol: "folder") }
+                    else { emptyState("Empty folder", "Nothing inside to show", symbol: "folder") }
+                } else {
+                    emptyState("No results", "Nothing matches “\(field.stringValue)”")
+                }
                 let rows = fallbackRows
                 fallbackIdx = min(fallbackIdx, max(rows.count - 1, 0))
                 if !rows.isEmpty {
@@ -989,22 +1037,25 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 }
             }
             // A long list (a folder's children) shows a window of rows that follows the selection.
-            if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
-            scroll = max(0, min(scroll, results.count - Self.maxRows))
-            for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows && !listHeld {
-                if h.isClip {
-                    let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
-                    // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
-                    let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
-                    add(icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true, selected: i == sel)
-                    continue
+            if mode != .text {
+                if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
+                scroll = max(0, min(scroll, results.count - Self.maxRows))
+                for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows && !listHeld {
+                    if h.isClip {
+                        let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
+                        // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
+                        let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
+                        add(icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true, selected: i == sel)
+                        continue
+                    }
+                    if h.isPlugin {
+                        add(title: h.name, badge: h.subtitle, selected: i == sel)
+                        continue
+                    }
+                    let trailText = h.reason == "alias" ? "alias \(field.stringValue.trimmingCharacters(in: .whitespaces))" : h.isFolder ? RowView.groupChevron : nil
+                    add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), trailing: trailText,
+                        query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel)
                 }
-                if h.isPlugin || h.isText {
-                    add(title: h.name, badge: h.subtitle, selected: i == sel)
-                    continue
-                }
-                add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), trailing: h.reason == "alias" ? "alias \(field.stringValue.trimmingCharacters(in: .whitespaces))" : nil,
-                    query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel)
             }
         }
         let previewEntry = confirming == nil && mode == .clipboard && results.indices.contains(sel) ? clipEntry(results[sel]) : nil
@@ -1014,13 +1065,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let inner = listStack.edgeInsets.left + listStack.edgeInsets.right
         for v in listStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -inner).isActive = true }
         listStack.edgeInsets.top = listStack.arrangedSubviews.first is CaptionView ? 0 : Shell.listPadBottom
-        let pairW = listWidth + (previewEntry == nil ? 0 : Self.previewW + 12)
-        setTrayWidth(trayWidth, animated: animated && moves && panel.isVisible && max(trayWidth, pairW) >= (trayWidthC?.constant ?? 0))
+        setTrayWidth(trayWidth, animated: animated && moves && panel.isVisible && max(trayWidth, listWidth) >= (trayWidthC?.constant ?? 0))
         trayHeightC?.constant = trayHeight
         listWidthC?.constant = listWidth
-        listCenterC?.constant = previewEntry == nil ? 0 : -(Self.previewW + 12) / 2
+        listCenterC?.constant = 0
         listHost?.isHidden = !hasRows
-        previewHost?.isHidden = previewEntry == nil
+        setShown(previewHost, previewEntry != nil, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
         if let c = confirming { fillStrip(c) }
         setShown(stripHost, confirming != nil, slide: CGPoint(x: 0, y: 8), duration: Shell.stripDuration)
         if let rows = menu, let h = hit {
@@ -1028,9 +1078,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         setShown(sideHost, menu != nil && hit != nil, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
         listStack.layoutSubtreeIfNeeded()
-        // The list is as tall as its rows (and, beside the preview, as tall as the preview needs); the window is sized for a full list so
-        // it never changes height between keys.
-        let listH = hasRows ? max(listStack.fittingSize.height, previewEntry == nil ? 0 : previewStack.fittingSize.height + 24) : 0
+        // The list is as tall as its rows; the loose preview panel sizes to its own content beside it; the window stays tall enough for both.
+        let listH = hasRows ? listStack.fittingSize.height : 0
+        let previewH = previewEntry == nil ? 0 : previewStack.fittingSize.height + 24
         let grows = animated && moves && panel.isVisible
         setListHeight(listH, animated: grows, appearing: hasRows && !listWasShown)
         listWasShown = hasRows
@@ -1039,9 +1089,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let top = f.maxY - windowMargin, mid = f.midX
         let m2 = 2 * backdrop.margin
         windowMargin = backdrop.margin
-        f.size.height = trayHeight + Shell.listGap + max(Shell.listMaxHeight, listH) + m2
-        // The side panel hangs off the list's right edge; the window grows by its width on both sides so the tray stays where it was.
-        f.size.width = max(trayWidth, pairW) + m2 + (menu != nil ? 2 * (Shell.sideWidth + Shell.sideGap) : 0)
+        f.size.height = trayHeight + Shell.listGap + max(Shell.listMaxHeight, listH, previewH) + m2
+        // A side panel (⌘K or Clipboard Preview) hangs off the list's right edge; the window grows symmetrically so the tray and list stay centred.
+        let sideW = menu != nil ? (Shell.sideWidth + Shell.sideGap) : previewEntry != nil ? (Shell.previewWidth + Shell.sideGap) : 0
+        f.size.width = max(trayWidth, listWidth) + m2 + 2 * sideW
         f.origin = NSPoint(x: mid - f.width / 2, y: top + windowMargin - f.height)
         let chosen = selectedRow
         // The window takes its new size at once; only the tray's width, the list's own surface and the ring glide.
@@ -1154,7 +1205,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func paintRing(animated: Bool) {
         let c = tileRed ? Shell.destructive : Shell.color(mode, theme)
         let r = Shell.tileRadius(theme)
-        let frame = NSRect(x: Shell.inset + CGFloat(focus) * (tile + Shell.gap), y: Shell.inset, width: tile, height: tile)
+        let x: CGFloat = focus == 0 ? Shell.inset : Shell.inset + subjectWidth + Shell.gap + CGFloat(focus - 1) * (tile + Shell.gap)
+        let w: CGFloat = focus == 0 ? subjectWidth : tile
+        let frame = NSRect(x: x, y: Shell.inset, width: w, height: tile)
         ringFill.layer?.backgroundColor = c.withAlphaComponent(Shell.ringFillAlpha).cgColor
         ringFill.layer?.cornerRadius = r
         ringFill.layer?.cornerCurve = .continuous
@@ -1188,10 +1241,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private static func shortPath(_ p: String) -> String { (p as NSString).abbreviatingWithTildeInPath }
 
-    /// "~/Downloads › Viagem": the first folder entered in full, then each level's name.
+    /// "Documents › Projects › launcher": path components separated by › (dropping a leading ~/ or /).
     private func trail() -> String {
-        guard let first = levels.first else { return "" }
-        return ([Self.shortPath(first.dir)] + levels.dropFirst().map { ($0.dir as NSString).lastPathComponent }).joined(separator: " › ")
+        guard let dir = levels.last?.dir else { return "" }
+        let short = Self.shortPath(dir)
+        let trimmed = short.hasPrefix("~/") ? String(short.dropFirst(2)) : short.hasPrefix("/") ? String(short.dropFirst()) : short
+        let parts = trimmed.split(separator: "/").map(String.init)
+        return parts.isEmpty ? short : parts.joined(separator: " › ")
     }
 
     /// The highlight lands on the chosen row within one frame: it glides for no key, so a held arrow never trails behind.
@@ -1265,8 +1321,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if let h = v as? CenteredHint { return h.lines.joined(separator: " | ") }
             if let g = v as? SectionView { return "# " + g.text }
             guard let r = v as? RowView else { return nil }
-            var line = r.title
+            var line = (r.leadingKeycap.map { "[\($0)] " } ?? "") + r.title
             if let b = r.badge { line += " | " + b }
+            if let tr = r.trailing { line += " | " + tr }
             if !r.keyCaps.isEmpty { line += " | " + r.keyCaps.joined() }
             return line
         }
@@ -1283,11 +1340,26 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.contentView?.layoutSubtreeIfNeeded()
         return last.convert(last.bounds, to: host).minY
     }
-    /// The keys listed under the preview, as "key title".
+    /// The keys listed under the preview, as "title key".
     var debugPreviewKeys: [String] {
         guard let k = previewStack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "clip-keys" }) as? NSStackView else { return [] }
-        return k.arrangedSubviews.map { ($0 as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ") ?? "" }
+        return k.arrangedSubviews.map { row in
+            guard let s = row as? NSStackView else { return "" }
+            let title = s.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.first ?? ""
+            let caps = s.arrangedSubviews.compactMap { ($0 as? KeycapStack)?.debugText }.first ?? ""
+            return title + (caps.isEmpty ? "" : " " + caps)
+        }
     }
+    /// Preview and list frames in window coordinates, for verifying the loose side panel geometry.
+    var debugPreviewFrame: NSRect? { previewHost?.isHidden == false ? previewHost.map { $0.convert($0.bounds, to: nil) } : nil }
+    var debugListFrame: NSRect? { listHost?.isHidden == false ? listHost.map { $0.convert($0.bounds, to: nil) } : nil }
+    /// Whether the Leader wrong-key shake animation is currently running on the tray.
+    var debugShaking: Bool { trayHost?.layer?.animation(forKey: "shake") != nil }
+    /// Subject tile's 36-pt Text mode answer text and font size, and large Emoji tile glyph.
+    var debugTextAnswer: (text: String, fontSize: CGFloat)? { panes[0].debugAnswer }
+    var debugEmojiTile: (glyph: String, fontSize: CGFloat)? { panes[0].debugEmojiGlyph }
+    var debugSubjectTileWidth: CGFloat { panes[0].frame.width }
+    var debugActionTitle: String { panes[1].debugName?.text ?? "" }
     /// Whether every clipboard row draws its "type · age" whole.
     var debugSubtitlesWhole: Bool {
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -1434,6 +1506,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard focus == 0, results.indices.contains(sel), results[sel].isFolder else { return }
         levels.append(Level(dir: results[sel].path, backQuery: field.stringValue))
         field.stringValue = ""
+        setPlaceholder(field, "filter this folder")
         readListing()
     }
 
@@ -1461,7 +1534,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         else if focus == 1 && !actionFilter.isEmpty { resetActionFilter(); actionIdx = 0; refresh(animated: false) }
         else if pendingAlias != nil { pendingAlias = nil; setPlaceholder(field, mode.placeholder); refresh() }
         else if focus > 0 { setFocus(focus - 1) }
-        else if mode == .leader && !leaderPath.isEmpty { leaderPath.removeLast(); refresh() }
+        else if mode == .leader && !leaderPath.isEmpty { leaderPath.removeAll(); refresh() }
         else if !field.stringValue.isEmpty {
             field.stringValue = ""
             actionIdx = 0
@@ -1476,6 +1549,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func leaveFolder() {
         guard let l = levels.popLast() else { return }
         field.stringValue = l.backQuery
+        if levels.isEmpty { setPlaceholder(field, mode.placeholder) }
         // Setting the text leaves the caret at the start; typing and → must continue from the end.
         field.currentEditor()?.selectedRange = NSRange(location: (l.backQuery as NSString).length, length: 0)
         // The row it was entered from is found again by its path; the list may have changed meanwhile.
@@ -1517,6 +1591,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         sel = 0
         leaderPath = []
         emojiSel = 0
+        textAlso = []
+        textAlsoSel = nil
         coreHits = suggestions()
         pluginHits = []
         results = coreHits
@@ -1587,7 +1663,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         h.put(e, on: pasteboard)
         h.markSeen()
         notify(e.image == nil ? "Copied “\(ClipboardHistory.preview(e.text).prefix(24))” again" : "Copied the picture again", typed: "", path: "")
-        hide()
+        finish()
     }
 
     private func clipEntry(_ h: Hit) -> ClipEntry? { h.isClip ? history?.entries.first { $0.key == h.path } : nil }
@@ -1601,11 +1677,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return i
     }
 
-    /// Fills the preview pane for the chosen entry, or hides it. The list beside it is made at least as tall, so both surfaces end together.
+    /// Fills the loose glass preview side panel for the chosen entry, sized to its own content.
     private func fillPreview(_ e: ClipEntry?) {
         previewStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let e else { return }
-        let inner = Self.previewW - 24
+        let inner = Shell.previewWidth - 24
         let heading = NSTextField(labelWithString: "PREVIEW")
         heading.font = theme.font(-4, weight: .semibold)
         heading.textColor = theme.secondary
@@ -1632,28 +1708,22 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             t.preferredMaxLayoutWidth = inner
             body = t
         }
-        let keys = NSStackView(views: [("↵", "Paste", false), ("⌘C", "Copy again", false), ("⌘P", e.pinned ? "Unpin" : "Pin", false), ("⌘⌫", "Delete item", true)].map { key, title, danger in
-            // The key is drawn as a small keycap before its title, as the prototype does.
-            let cap = NSTextField(labelWithString: key)
-            cap.font = theme.font(-3, weight: .medium)
-            // The cap's own fill sits behind the letters and lightens the glass, so they take the text colour.
-            cap.textColor = danger ? .systemRed : theme.text
-            cap.identifier = NSUserInterfaceItemIdentifier("keycap")
-            cap.alignment = .center
-            cap.wantsLayer = true
-            cap.layer?.cornerRadius = 4
-            cap.layer?.backgroundColor = (danger ? NSColor.systemRed : theme.text).withAlphaComponent(0.12).cgColor
-            cap.widthAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
+        let keys = NSStackView(views: [("Paste", "↵", false), ("Copy again", "⌘C", false), (e.pinned ? "Unpin" : "Pin", "⌘P", false), ("Delete", "⌘⌫", true)].map { title, key, danger in
             let l = NSTextField(labelWithString: title)
             l.font = theme.font(-2)
-            l.textColor = danger ? .systemRed : theme.text
-            let r = NSStackView(views: [cap, l])
+            l.textColor = danger ? Shell.destructiveInk(theme) : theme.text
+            if danger { l.identifier = NSUserInterfaceItemIdentifier("danger") }
+            let cap = KeycapStack(keys: KeycapStack.split(key), theme: theme, selected: false, ink: danger ? Shell.destructiveInk(theme) : nil)
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let r = NSStackView(views: [l, spacer, cap])
             r.spacing = 8
+            r.widthAnchor.constraint(equalToConstant: inner).isActive = true
             return r
         })
         keys.orientation = .vertical
         keys.alignment = .leading
-        keys.spacing = 4
+        keys.spacing = 6
         keys.identifier = NSUserInterfaceItemIdentifier("clip-keys")
         let divider = NSBox()
         divider.boxType = .separator
@@ -1674,13 +1744,36 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The keys pressed so far, as the Subject pane shows them: "Leader" or "Leader › g".
     private var leaderTrail: String { (["Leader"] + leaderPath.map { String($0) }).joined(separator: " › ") }
 
+    private var leaderCurrentGroup: LeaderNode? {
+        var level = leaderRoots
+        var cur: LeaderNode?
+        for k in leaderPath {
+            guard let n = level.first(where: { $0.key == k }) else { return cur }
+            cur = n
+            level = n.children
+        }
+        return cur
+    }
+
     private var leaderLevel: [LeaderNode] {
         var level = leaderRoots
         for k in leaderPath { level = level.first { $0.key == k }?.children ?? [] }
         return level
     }
 
-    /// A key in Leader mode: a group opens its keys, a leaf opens its place and closes the panel, Backspace goes up one level.
+    /// Shakes the tray horizontally for 260 ms (−6, +5, −2 pt) on an unbound Leader key; Reduce Motion skips motion.
+    private func shakeTray() {
+        debugShakeCount += 1
+        guard moves, let layer = trayHost?.layer else { return }
+        let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        anim.values = Shell.leaderShakeOffsets
+        anim.keyTimes = [0, 0.25, 0.55, 0.8, 1]
+        anim.duration = Shell.leaderShakeDuration
+        anim.isAdditive = true
+        layer.add(anim, forKey: "shake")
+    }
+
+    /// A key in Leader mode: a group opens its keys, a leaf opens its place and closes the panel, Backspace goes up one level, Esc goes to root.
     private func leaderKey(_ e: NSEvent) -> Bool {
         if e.keyCode == 53 { stepBack(); return true }
         if e.keyCode == 51 {
@@ -1689,13 +1782,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         guard let c = e.charactersIgnoringModifiers?.lowercased().first, e.charactersIgnoringModifiers?.count == 1 else { return true }
         guard let node = leaderLevel.first(where: { $0.key == c }) else {
+            shakeTray()
             notify("No key “\(c)” here", typed: "", path: "")
             return true
         }
         if node.isGroup { leaderPath.append(c); refresh(); return true }
         let opened = node.target.map { leaderOpen($0) } ?? false
         notify(opened ? "Opened \(node.label)" : "Could not open \(node.label)", typed: "", path: "")
-        if opened { hide() }
+        if opened { finish() }
         return true
     }
 
@@ -1721,14 +1815,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         write(pasteboard)
         guard pasteGate(true) else {
             notify("Copied \(what). Allow Launcher in Privacy & Security › Accessibility to paste", typed: "", path: "")
-            hide()
+            finish()
             return
         }
-        hide()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { self.sendPaste() } }
+        notify("Pasted \(what)", typed: "", path: "")
+        finish()
+        let delay = (animates && !Motion.reduced ? Shell.pulseDuration : 0) + 0.2
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { self.sendPaste() } }
     }
 
     private func runText() {
+        if focus == 0, let i = textAlsoSel, textAlso.indices.contains(i) {
+            let alt = textAlso[i]
+            pasteboard.clearContents()
+            pasteboard.setString(alt.copy, forType: .string)
+            notify("Copied \(alt.value)", typed: "", path: "")
+            finish()
+            return
+        }
         guard results.indices.contains(sel), let text = results[sel].copy, !actionList(for: shownHit).isEmpty else { return }
         let hit = results[sel]
         switch actionNow.act {
@@ -1753,17 +1857,18 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             pasteboard.setString(text, forType: .string)
             notify("Copied \(hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name)", typed: "", path: "")
         }
-        hide()
+        finish()
     }
 
     private func runEmoji(paste doPaste: Bool) {
         guard emojiItems.indices.contains(emojiSel) else { return }
         let e = emojiItems[emojiSel]
+        EmojiCatalog.recordUse(e.glyph, dir: leaderDir)
         if doPaste { paste(e.glyph, what: e.glyph); return }
         pasteboard.clearContents()
         pasteboard.setString(e.glyph, forType: .string)
         notify("Copied \(e.glyph) \(e.name)", typed: "", path: "")
-        hide()
+        finish()
     }
 
     // MARK: actions
@@ -2225,6 +2330,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if n > 0 { actionIdx = (actionIdx + d + n) % n }
             } else if focus == 2 && actionNow.act == .openWith {
                 if !openWithApps.isEmpty { owIdx = (owIdx + d + openWithApps.count) % openWithApps.count }
+            } else if mode == .text && focus == 0 && !textAlso.isEmpty {
+                if d > 0 {
+                    textAlsoSel = textAlsoSel.map { $0 + 1 < textAlso.count ? $0 + 1 : nil } ?? 0
+                } else {
+                    textAlsoSel = textAlsoSel.map { $0 > 0 ? $0 - 1 : nil } ?? (textAlso.count - 1)
+                }
             } else if focus != 2 && !results.isEmpty {
                 self.sel = (self.sel + d + results.count) % results.count
                 actionIdx = 0
@@ -2291,6 +2402,13 @@ final class PaneView: NSView {
     private let nameLabel = NSTextField(labelWithString: "")
     /// What was typed (the field itself is not drawn), or the mode's hint while nothing is typed.
     private let queryLabel = NSTextField(labelWithString: "")
+    /// Text mode's top query line, optional detail (rate date / timezone), and 36-pt bottom-right answer.
+    private let textQueryLabel = NSTextField(labelWithString: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+    private let answerLabel = NSTextField(labelWithString: "")
+    /// Emoji mode's large chosen emoji centred in the Subject tile.
+    private let emojiLabel = NSTextField(labelWithString: "")
+    private var isTextLayout = false
     /// Holds the text field that takes the typing. It stays in the window, so the field editor, caret and input methods work, but draws nothing.
     private let fieldHolder = NSView()
     private var hintShown = false
@@ -2301,7 +2419,8 @@ final class PaneView: NSView {
     private let chipLabel = NSTextField(labelWithString: "")
     private var hasChip = false
     private var theme: Theme?
-    private var sizeConstraints: [NSLayoutConstraint] = []
+    private var widthC: NSLayoutConstraint?
+    private var heightC: NSLayoutConstraint?
     private var iconSize: [NSLayoutConstraint] = []
     private var edge: CGFloat = 148
 
@@ -2316,6 +2435,21 @@ final class PaneView: NSView {
         queryLabel.alignment = .center
         queryLabel.maximumNumberOfLines = 1
         queryLabel.lineBreakMode = .byTruncatingHead
+        textQueryLabel.alignment = .left
+        textQueryLabel.maximumNumberOfLines = 1
+        textQueryLabel.lineBreakMode = .byTruncatingHead
+        textQueryLabel.isHidden = true
+        detailLabel.alignment = .left
+        detailLabel.maximumNumberOfLines = 1
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.isHidden = true
+        answerLabel.alignment = .right
+        answerLabel.maximumNumberOfLines = 1
+        answerLabel.lineBreakMode = .byTruncatingTail
+        answerLabel.isHidden = true
+        emojiLabel.alignment = .center
+        emojiLabel.maximumNumberOfLines = 1
+        emojiLabel.isHidden = true
         iconView.imageScaling = .scaleProportionallyUpOrDown
         chip.wantsLayer = true
         chip.isHidden = true
@@ -2323,13 +2457,15 @@ final class PaneView: NSView {
         chipDot.layer?.cornerRadius = 3
         chipLabel.alignment = .center
         for v in [chipDot, chipLabel] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; chip.addSubview(v) }
-        for v in [fieldHolder, iconView, nameLabel, queryLabel, chip] as [NSView] {
+        for v in [fieldHolder, iconView, nameLabel, queryLabel, textQueryLabel, detailLabel, answerLabel, emojiLabel, chip] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
         iconSize = [iconView.widthAnchor.constraint(equalToConstant: 58), iconView.heightAnchor.constraint(equalToConstant: 58)]
-        sizeConstraints = [widthAnchor.constraint(equalToConstant: 148), heightAnchor.constraint(equalToConstant: 148)]
-        NSLayoutConstraint.activate(iconSize + sizeConstraints + [
+        let w = widthAnchor.constraint(equalToConstant: 148)
+        let h = heightAnchor.constraint(equalToConstant: 148)
+        widthC = w; heightC = h
+        NSLayoutConstraint.activate(iconSize + [w, h,
             fieldHolder.topAnchor.constraint(equalTo: topAnchor),
             fieldHolder.leadingAnchor.constraint(equalTo: leadingAnchor),
             fieldHolder.widthAnchor.constraint(equalToConstant: 1),
@@ -2352,6 +2488,17 @@ final class PaneView: NSView {
             queryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             queryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             queryHeight,
+            textQueryLabel.topAnchor.constraint(equalTo: chip.bottomAnchor, constant: 8),
+            textQueryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            textQueryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            detailLabel.topAnchor.constraint(equalTo: textQueryLabel.bottomAnchor, constant: 2),
+            detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            answerLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 14),
+            answerLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            answerLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            emojiLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            emojiLabel.topAnchor.constraint(equalTo: chip.bottomAnchor, constant: 8),
         ])
         iconTop = iconView.topAnchor.constraint(equalTo: topAnchor, constant: 30)
         iconTop?.isActive = true
@@ -2365,10 +2512,16 @@ final class PaneView: NSView {
     /// The tile's edge in points (128, 148 or 172); the icon follows it.
     func setEdge(_ e: CGFloat) {
         edge = e
-        sizeConstraints.forEach { $0.constant = e }
+        widthC?.constant = e
+        heightC?.constant = e
         let k = e / 148
         iconSize.forEach { $0.constant = 58 * k }
         placeIcon()
+    }
+
+    /// Sets the tile's width independently of its height (260 pt scaled in Text mode, `edge` elsewhere).
+    func setWidth(_ w: CGFloat) {
+        widthC?.constant = w
     }
 
     /// The icon sits under the chip, which does not scale: its bottom is at 26 pt in every tile size. The text line under the name shrinks
@@ -2392,6 +2545,8 @@ final class PaneView: NSView {
         guard let t = theme else { return }
         let c = on ? t.text.withAlphaComponent(Shell.focusedSecondaryAlpha) : t.secondary
         queryLabel.textColor = c
+        textQueryLabel.textColor = on ? (hintShown ? c : t.text) : t.secondary
+        detailLabel.textColor = c
         chipLabel.textColor = c
     }
 
@@ -2402,6 +2557,12 @@ final class PaneView: NSView {
         layer?.backgroundColor = t.pane.cgColor
         queryLabel.font = t.font(-2, weight: .regular)
         queryLabel.textColor = t.secondary
+        textQueryLabel.font = t.font(0, weight: .medium)
+        textQueryLabel.textColor = t.text
+        detailLabel.font = t.font(-3, weight: .regular)
+        detailLabel.textColor = t.secondary
+        answerLabel.font = .systemFont(ofSize: 36, weight: .semibold)
+        answerLabel.textColor = t.text
         nameLabel.font = t.font(0, weight: .semibold)
         nameLabel.textColor = t.text
         iconView.contentTintColor = t.secondary
@@ -2459,8 +2620,17 @@ final class PaneView: NSView {
     }
 
     /// `query` is what the tile's text field holds and `hint` what to say while it is empty; both only when `showsField`.
+    /// `subline` shows a quiet line under the name when `showsField` is false (Leader path, Action keycap hint).
     /// The letters of `query` that the name contains, in order, are underlined in it.
-    func set(icon: NSImage?, text: String, query: String = "", hint: String = "", showsField: Bool, symbol: String? = nil, underlines: Bool = true) {
+    func set(icon: NSImage?, text: String, query: String = "", hint: String = "", subline: String? = nil, showsField: Bool, symbol: String? = nil, underlines: Bool = true) {
+        isTextLayout = false
+        textQueryLabel.isHidden = true
+        detailLabel.isHidden = true
+        answerLabel.isHidden = true
+        emojiLabel.isHidden = true
+        iconView.isHidden = false
+        nameLabel.isHidden = false
+        queryLabel.isHidden = false
         field?.isHidden = !showsField
         if let icon { iconView.image = icon; iconView.contentTintColor = nil }
         else if let symbol {
@@ -2476,18 +2646,80 @@ final class PaneView: NSView {
         hintShown = showsField && query.isEmpty && !hint.isEmpty
         queryLabel.maximumNumberOfLines = hintShown ? 2 : 1
         queryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
-        queryLabel.stringValue = !showsField ? "" : hintShown ? hint : query
+        queryLabel.stringValue = showsField ? (hintShown ? hint : query) : (subline ?? "")
+    }
+
+    /// Text mode Subject tile: 260-pt field with the typed expression at top and the answer at 36 pt in the bottom right.
+    func setTextMode(query: String, hint: String, answer: String?, detail: String?) {
+        isTextLayout = true
+        field?.isHidden = false
+        iconView.isHidden = true
+        nameLabel.isHidden = true
+        queryLabel.isHidden = true
+        emojiLabel.isHidden = true
+        textQueryLabel.isHidden = false
+        hintShown = query.isEmpty && !hint.isEmpty
+        textQueryLabel.alignment = hintShown ? .center : .left
+        textQueryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
+        textQueryLabel.stringValue = hintShown ? hint : query
+        let showDetail = detail != nil && !detail!.isEmpty && answer != nil
+        detailLabel.isHidden = !showDetail
+        detailLabel.stringValue = detail ?? ""
+        if let answer, !answer.isEmpty {
+            answerLabel.isHidden = false
+            let maxW = max(120, (widthC?.constant ?? Shell.textTileWidth) - 28)
+            var pt: CGFloat = 36 * edge / 148
+            for candidate in [36, 28, 22, 18] as [CGFloat] {
+                let s = candidate * edge / 148
+                let w = (answer as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: s, weight: .semibold)]).width
+                pt = s
+                if w <= maxW { break }
+            }
+            answerLabel.font = .systemFont(ofSize: pt, weight: .semibold)
+            answerLabel.stringValue = answer
+        } else {
+            answerLabel.isHidden = true
+            answerLabel.stringValue = ""
+        }
+    }
+
+    /// Emoji mode Subject tile: chosen emoji large in the tile, search hint or typed query below.
+    func setEmojiTile(glyph: String?, query: String, hint: String) {
+        isTextLayout = false
+        field?.isHidden = false
+        textQueryLabel.isHidden = true
+        detailLabel.isHidden = true
+        answerLabel.isHidden = true
+        nameLabel.isHidden = true
+        queryLabel.isHidden = false
+        if let glyph {
+            iconView.isHidden = true
+            emojiLabel.isHidden = false
+            emojiLabel.font = NSFont(name: "Apple Color Emoji", size: 54 * edge / 148) ?? .systemFont(ofSize: 54 * edge / 148)
+            emojiLabel.stringValue = glyph
+        } else {
+            emojiLabel.isHidden = true
+            iconView.isHidden = false
+            iconView.image = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 34 * edge / 148, weight: .light))
+            iconView.contentTintColor = theme?.text.withAlphaComponent(0.88)
+        }
+        hintShown = query.isEmpty && !hint.isEmpty
+        queryLabel.maximumNumberOfLines = 1
+        queryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
+        queryLabel.stringValue = hintShown ? hint : query
     }
 
     var debugName: (text: String, rect: NSRect)? { nameLabel.isHidden || nameLabel.stringValue.isEmpty ? nil : (nameLabel.stringValue, nameLabel.convert(nameLabel.bounds, to: nil)) }
-    var debugQuery: (text: String, isHint: Bool) { (queryLabel.stringValue, hintShown) }
+    var debugQuery: (text: String, isHint: Bool) { (isTextLayout ? textQueryLabel.stringValue : queryLabel.stringValue, hintShown) }
+    var debugAnswer: (text: String, fontSize: CGFloat)? { answerLabel.isHidden || answerLabel.stringValue.isEmpty ? nil : (answerLabel.stringValue, answerLabel.font?.pointSize ?? 0) }
+    var debugEmojiGlyph: (glyph: String, fontSize: CGFloat)? { emojiLabel.isHidden || emojiLabel.stringValue.isEmpty ? nil : (emojiLabel.stringValue, emojiLabel.font?.pointSize ?? 0) }
     var debugFieldDrawn: Bool { fieldHolder.alphaValue > 0 && field?.isHidden == false }
     /// Whether the tile's drawn parts all lie inside it and the icon clears the chip above it.
     var debugFits: Bool {
         layoutSubtreeIfNeeded()
-        let parts = [iconView, nameLabel, queryLabel, chip].filter { !$0.isHidden }
+        let parts = [iconView, nameLabel, queryLabel, textQueryLabel, detailLabel, answerLabel, emojiLabel, chip].filter { !$0.isHidden }
         let inside = parts.allSatisfy { bounds.contains($0.frame) }
-        return inside && (chip.isHidden || iconView.frame.maxY <= chip.frame.minY)
+        return inside && (chip.isHidden || iconView.isHidden || iconView.frame.maxY <= chip.frame.minY)
     }
     var debugChip: (text: String, dot: NSColor?)? { chip.isHidden ? nil : (chipLabel.stringValue, chipDot.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }) }
     var debugEdge: CGFloat { edge }
@@ -2563,7 +2795,9 @@ final class RowView: NSView {
     static let titleResistance = NSLayoutConstraint.Priority(490)
     let title: String
     let badge: String?
-    /// The right-hand column, such as "alias sf".
+    /// Optional 24-pt keycap in the first column (Leader mode).
+    let leadingKeycap: String?
+    /// The right-hand column, such as "alias sf", "0x26" or "›".
     let trailing: String?
     /// Whether the trailing text is a key, drawn on a small rounded cap; other trailing text (an alias row's "alias sf") stays plain.
     let keycap: Bool
@@ -2585,9 +2819,10 @@ final class RowView: NSView {
     static let selectedSecondaryAlpha: CGFloat = 0.82
 
     /// `query` underlines the letters of the title that it matches, in order.
-    init(theme: Theme, icon: NSImage?, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
+    init(theme: Theme, icon: NSImage?, leadingKeycap: String? = nil, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
         self.title = title
         self.badge = badge
+        self.leadingKeycap = leadingKeycap
         self.trailing = trailing
         self.keycap = keycap
         self.isDanger = danger
@@ -2598,15 +2833,41 @@ final class RowView: NSView {
         let ink: (text: NSColor, secondary: NSColor)? = selected
             ? (glass || danger ? (NSColor.white, NSColor.white.withAlphaComponent(Self.selectedSecondaryAlpha)) : (theme.selection.text, theme.selection.secondary))
             : nil
-        let side: CGFloat = twoLines ? 24 : 22
-        let img = NSImageView(image: icon ?? NSImage())
-        // Template symbols (Clipboard's text and link icons, the fallbacks') take the row's secondary ink, so they stay readable on reverse-video
-        // highlights and follow the theme's grey elsewhere instead of AppKit's default.
-        if icon?.isTemplate == true { img.contentTintColor = ink?.secondary ?? theme.secondary }
-        // An action's symbol takes the title's ink: white when chosen, red for what cannot be undone.
-        if action || !keys.isEmpty || danger { img.contentTintColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text) }
-        img.widthAnchor.constraint(equalToConstant: side).isActive = true
-        img.heightAnchor.constraint(equalToConstant: side).isActive = true
+        let leadingView: NSView?
+        if let key = leadingKeycap {
+            let box = NSView()
+            box.wantsLayer = true
+            box.layer?.cornerRadius = 6
+            box.layer?.cornerCurve = .continuous
+            box.layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.07)).cgColor
+            let kl = NSTextField(labelWithString: key)
+            kl.font = .monospacedSystemFont(ofSize: 12, weight: .semibold)
+            kl.alignment = .center
+            kl.textColor = theme.text
+            kl.identifier = NSUserInterfaceItemIdentifier("keycap")
+            kl.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(kl)
+            NSLayoutConstraint.activate([
+                box.widthAnchor.constraint(equalToConstant: Shell.leaderKeycapSide),
+                box.heightAnchor.constraint(equalToConstant: Shell.leaderKeycapSide),
+                kl.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                kl.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            ])
+            leadingView = box
+        } else if let icon {
+            let side: CGFloat = twoLines ? 24 : 22
+            let img = NSImageView(image: icon)
+            // Template symbols (Clipboard's text and link icons, the fallbacks', Text alternatives') take the row's secondary ink, so they stay readable on reverse-video
+            // highlights and follow the theme's grey elsewhere instead of AppKit's default.
+            if icon.isTemplate { img.contentTintColor = ink?.secondary ?? theme.secondary }
+            // An action's symbol takes the title's ink: white when chosen, red for what cannot be undone.
+            if action || !keys.isEmpty || danger { img.contentTintColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text) }
+            img.widthAnchor.constraint(equalToConstant: side).isActive = true
+            img.heightAnchor.constraint(equalToConstant: side).isActive = true
+            leadingView = img
+        } else {
+            leadingView = nil
+        }
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
         t.textColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text)
@@ -2621,7 +2882,7 @@ final class RowView: NSView {
         t.lineBreakMode = .byTruncatingTail
         t.setContentCompressionResistancePriority(Self.titleResistance, for: .horizontal)
         titleField = t
-        var views: [NSView] = icon == nil ? [t] : [img, t]
+        var views: [NSView] = leadingView.map { [$0, t] } ?? [t]
         if twoLines {
             // Prototype rows: the title is cut at its end over a "type · age" line that always shows.
             t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -2637,7 +2898,7 @@ final class RowView: NSView {
             col.orientation = .vertical
             col.alignment = .leading
             col.spacing = 1
-            views = icon == nil ? [col] : [img, col]
+            views = leadingView.map { [$0, col] } ?? [col]
         } else if let badge {
             let b = NSTextField(labelWithString: badge)
             // The chevron is one thin stroke: at the badges' small size its antialiased stem never darkens to the grey (3.8:1 over a white
@@ -2668,7 +2929,7 @@ final class RowView: NSView {
                      s.trailingAnchor.constraint(lessThanOrEqualTo: k.leadingAnchor, constant: -10)]
         } else if let trailing {
             let r = NSTextField(labelWithString: trailing)
-            r.font = .systemFont(ofSize: 11.5, weight: .regular)
+            r.font = trailing == Self.groupChevron ? theme.font(weight: .medium) : .systemFont(ofSize: 11.5, weight: .regular)
             r.textColor = ink?.secondary ?? theme.secondary
             r.identifier = NSUserInterfaceItemIdentifier("row-badge")
             r.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)

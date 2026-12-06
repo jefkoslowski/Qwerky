@@ -74,6 +74,8 @@ final class KeycapStack: NSStackView {
     }
     required init?(coder: NSCoder) { fatalError() }
     static func split(_ keys: String) -> [String] { keys.map(String.init) }
+    /// The concatenated keycap glyphs, for proof inspection.
+    var debugText: String { arrangedSubviews.compactMap { ($0.subviews.first as? NSTextField)?.stringValue }.joined() }
 }
 
 /// A group's name above its actions ("Suggested", the item's name, "Can't be undone" in red).

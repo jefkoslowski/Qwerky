@@ -187,13 +187,14 @@ extension AppDelegate {
             check("⌘4 switches to Clipboard", panel.debugMode == .clipboard)
             check("right after ⌘4 the highlight reaches the row's right edge", abs(panel.debugHighlightShort) < 1.5, "\(panel.debugHighlightShort)")
             check("no outline around the panels: the window adds no shadow of its own and leaves the surfaces room for theirs", panel.debugNoWindowShadow())
-            check("rows show the newest first with their type and age, and no key hint above them", rows() == ["delta | text · just now", "gamma line one line two | text · just now", "alpha | text · just now", "beta | text · just now"], "\(rows())")
+            check("rows show the newest first with their count header, type and age", rows() == ["4 copies · newest first", "delta | text · just now", "gamma line one line two | text · just now", "alpha | text · just now", "beta | text · just now"], "\(rows())")
+            check("Clipboard shows Paste on the Action tile", panel.debugActionTitle == "Paste", panel.debugActionTitle)
             shot("1-clipboard")
             await type("gam"); await pause(0.3)
-            check("typing narrows the list to what holds the letters", rows().count == 1 && rows()[0].hasPrefix("gamma line one line two"), "\(rows())")
+            check("typing narrows the list to what holds the letters", rows().count == 2 && rows()[1].hasPrefix("gamma line one line two"), "\(rows())")
             await key("\u{7f}", 51); await key("\u{7f}", 51); await key("\u{7f}", 51)
             await key("\t", 48)
-            check("Tab opens no Action pane in Clipboard mode", panel.debugSummary.hasPrefix("panes=subject action="), panel.debugSummary)
+            check("Tab keeps focus on the Subject tile in Clipboard mode", panel.debugSummary.contains("focus=0"), panel.debugSummary)
             await type("zzzz"); await pause(0.3)
             check("a search with no match says so and offers no alias", rows() == ["No results | Nothing copied matches “zzzz”"], "\(rows())")
             for _ in 0..<4 { await key("\u{7f}", 51) }
@@ -201,7 +202,7 @@ extension AppDelegate {
             let longCopy = String(repeating: "a very long copied sentence ", count: 8)
             await copy(longCopy, app: "Safari", id: "com.apple.Safari")
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
-            check("a long copy is cut at the end of its title and its type and age still shows", panel.debugFirstTitleCut && panel.debugSubtitlesWhole && rows().first?.hasSuffix("| text · just now") == true, "\(rows())")
+            check("a long copy is cut at the end of its title and its type and age still shows", panel.debugFirstTitleCut && panel.debugSubtitlesWhole && rows().dropFirst().first?.hasSuffix("| text · just now") == true, "\(rows())")
             history.delete(longCopy)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
 
@@ -210,7 +211,9 @@ extension AppDelegate {
             let clock = DateFormatter(); clock.timeStyle = .short; clock.dateStyle = .none
             let gammaTime = clock.string(from: history.entries.first { $0.text.hasPrefix("gamma") }!.date)
             check("the preview pane has its PREVIEW heading and shows the whole copy with where it was made and the time of day under it", panel.debugPreview == "gamma line one\n   line two | Copied in Safari · \(gammaTime)" && panel.debugPreviewHeading == "PREVIEW", panel.debugPreview)
-            check("the preview pane lists the four keys, Delete last", panel.debugPreviewKeys == ["↵ Paste", "⌘C Copy again", "⌘P Pin", "⌘⌫ Delete item"], "\(panel.debugPreviewKeys)")
+            check("the preview pane lists the four keys, Delete last", panel.debugPreviewKeys == ["Paste ↵", "Copy again ⌘C", "Pin ⌘P", "Delete ⌘⌫"], "\(panel.debugPreviewKeys)")
+            let pf = panel.debugPreviewFrame, lf = panel.debugListFrame
+            check("the preview is a loose glass side panel 10 pt right of the list", pf != nil && lf != nil && abs(pf!.minX - lf!.maxX - Shell.sideGap) < 1.5 && abs(pf!.maxY - lf!.maxY) < 1.5, "preview=\(String(describing: pf)) list=\(String(describing: lf))")
             check("the last key row has at least 12 points under it on glass", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
             panel.animates = true
             let glassTop = panel.debugGlassTop
@@ -280,7 +283,7 @@ extension AppDelegate {
             check("a picture copied twice is one entry, with its size and the app", history.entries.filter { $0.image != nil }.count == 1 && history.listed.first?.width == 60 && history.listed.first?.app == "Preview", "\(history.entries.map(\.key))")
             check("its three files (picture, thumbnail, preview) are in clipboard-images, readable by their owner only", (try? FileManager.default.contentsOfDirectory(atPath: imageDir))?.count == 3 && (((try? FileManager.default.attributesOfItem(atPath: imageDir + "/" + history.listed[0].image!)[.posixPermissions]) as? Int) ?? 0) == 0o600)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
-            check("the picture is the newest row and the preview shows it", rows()[0] == "Image · 60 × 30 | image · just now" && panel.debugPreview.hasPrefix("[picture 60x30] | Copied in Preview · "), "\(rows()) \(panel.debugPreview)")
+            check("the picture is the newest row and the preview shows it", rows()[1] == "Image · 60 × 30 | image · just now" && panel.debugPreview.hasPrefix("[picture 60x30] | Copied in Preview · "), "\(rows()) \(panel.debugPreview)")
             shot("5-clipboard-picture")
             await copyPicture(wideFile); history.flush()
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
@@ -288,7 +291,7 @@ extension AppDelegate {
             let previewSide = wideEntry.flatMap { history.previewPath($0) }.flatMap { NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: $0))) ?? Data()) }
             let thumbSide = wideEntry.flatMap { history.thumbPath($0) }.flatMap { NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: $0))) ?? Data()) }
             check("a wide picture is kept shrunk: preview 560 wide, thumbnail 88 wide", previewSide?.pixelsWide == 560 && thumbSide?.pixelsWide == 88 && wideEntry?.height == 400, "\(previewSide?.pixelsWide ?? 0) \(thumbSide?.pixelsWide ?? 0)")
-            check("its preview never passes the pane (276 wide for a 1600 × 400 picture) and a small one is not scaled up", panel.debugPreview.hasPrefix("[picture 276x69] | "), panel.debugPreview)
+            check("its preview never passes the pane (266 wide for a 1600 × 400 picture) and a small one is not scaled up", panel.debugPreview.hasPrefix("[picture 266x66] | "), panel.debugPreview)
             history.delete(wideEntry!.key); history.flush()
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             await key("\r", 36); await pause(0.6)
@@ -321,7 +324,7 @@ extension AppDelegate {
             panel.pasteGate = { _ in true }
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             await key("\r", 36); await pause(0.6)
-            check("with the permission Paste sends ⌘V once", pb.string(forType: .string) == "delta" && pasteSent == 1, "\(pb.string(forType: .string) ?? "nil") \(pasteSent)")
+            check("with the permission Paste sends ⌘V once and shows a Pasted notice", pb.string(forType: .string) == "delta" && pasteSent == 1 && panel.debugToast.contains("text=Pasted "), "\(pb.string(forType: .string) ?? "nil") \(pasteSent) \(panel.debugToast)")
             await fresh()
             // A toggle can land while the panel is still closing; wait until it is really open, in Clipboard mode, before the key.
             for _ in 0..<5 where !panel.isVisible { panel.toggle(); await pause(0.4) }
@@ -335,7 +338,7 @@ extension AppDelegate {
             await key("\u{F701}", 125); await key("\u{F701}", 125); await key("\u{F701}", 125)
             check("the last row (beta) is chosen", panel.debugSelected == "beta", panel.debugSelected)
             await key("p", 35, .command)
-            check("⌘P pins it: it moves first and says Pinned", rows()[0] == "beta | Pinned · text · just now" && panel.debugSelected == "beta", "\(rows())")
+            check("⌘P pins it: it moves first and says Pinned", rows()[1] == "beta | Pinned · text · just now" && panel.debugSelected == "beta", "\(rows())")
             shot("2-clipboard-pinned")
             await copy("epsilon", app: "Mail", id: "com.apple.mail")
             check("a newer copy stays below the pinned entry", texts(history).first == "beta" && texts(history)[1] == "epsilon", "\(texts(history))")
