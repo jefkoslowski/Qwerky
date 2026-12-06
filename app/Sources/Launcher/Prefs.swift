@@ -51,6 +51,9 @@ struct Prefs: Equatable {
     var indexFolders: [String]? = nil
     var theme: String? = nil
     var items = ItemPrefs()
+    /// The rows a search with no result offers, in order; one left out is hidden.
+    var fallbacks: [Fallback] = Fallback.allCases
+    var webEngine = WebEngine.duckDuckGo
 
     static let clipboardChoices = ClipboardHistory.retentionChoices
     static let keepChoices: [(label: String, days: Int)] = [("30 days", 30), ("90 days", 90), ("1 year", 365), ("Forever", 0)]
@@ -82,6 +85,8 @@ struct Prefs: Equatable {
         out.append("update_channel = " + str(updateChannel.configName))
         if let f = indexFolders { out.append("index_folders = [" + f.map(str).joined(separator: ", ") + "]") }
         if let t = theme { out.append("theme = " + str(t)) }
+        out.append("fallbacks = [" + fallbacks.map { str($0.configName) }.joined(separator: ", ") + "]")
+        out.append("web_search = " + str(webEngine.configName))
         if !items.pinned.isEmpty { out.append("pinned_items = [" + items.pinned.map(str).joined(separator: ", ") + "]") }
         if !items.hidden.isEmpty { out.append("hidden_items = [" + items.hidden.map(str).joined(separator: ", ") + "]") }
         // "command+option:49:/path": modifiers, key code, then the item (a path may hold colons, so it is last).
@@ -129,6 +134,12 @@ struct Prefs: Equatable {
             case "update_channel": guard let s = v as? String, let c = UpdateChannel.allCases.first(where: { $0.configName == s }) else { return bad() }; p.updateChannel = c
             case "index_folders": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.indexFolders = a
             case "theme": guard let s = v as? String else { return bad() }; p.theme = s
+            case "fallbacks":
+                guard let a = v as? [String] else { return bad() }
+                let list = a.compactMap { n in Fallback.allCases.first { $0.configName == n } }
+                guard list.count == a.count, Set(list).count == list.count else { return bad() }
+                p.fallbacks = list
+            case "web_search": guard let s = v as? String, let e = WebEngine.allCases.first(where: { $0.configName == s }) else { return bad() }; p.webEngine = e
             case "pinned_items": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.items.pinned = a
             case "hidden_items": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.items.hidden = a
             case "item_hotkeys":

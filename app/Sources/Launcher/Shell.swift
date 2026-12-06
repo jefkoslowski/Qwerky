@@ -34,6 +34,8 @@ enum Shell {
     static let closeBlur: Double = 6
     static let listDuration: CFTimeInterval = 0.24
     static let ringDuration: CFTimeInterval = 0.18
+    /// The tray narrowing to the Subject tile when nothing matches.
+    static let trayShrinkDuration: CFTimeInterval = 0.22
     static let sheetDelay: TimeInterval = 0.35
     static let sheetDuration: CFTimeInterval = 0.15
     static let reducedDuration: CFTimeInterval = 0.1

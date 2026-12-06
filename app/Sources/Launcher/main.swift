@@ -143,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.opensOnMainDisplay = prefs.appearOn == .main
         panel.defaultMode = prefs.defaultMode
         panel.reopensLastCommand = prefs.reopenLastCommand
+        panel.fallbacks = prefs.fallbacks
+        panel.webEngine = prefs.webEngine
         pausesResults = !args.contains { $0.hasPrefix("--") } || args.contains("--pause-proof")
         panel.listPause = pausesResults && prefs.resultsAfterPause ? Self.resultsPause : 0
         panel.leaderDir = dataDir
@@ -731,6 +733,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Esc steps back one layer at a time; over a scratch data folder, through the panel window's key dispatch.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The Esc proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
             runEscProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--fallbacks-proof"), args.count > i + 1 {
+            // The no-result fallbacks; over scratch data and index folders, through the panel window's key dispatch, with the browser and Finder stood in for.
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The fallbacks proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            runFallbacksProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--sheet-proof"), args.count > i + 1 {
             // Holding ⌘ shows the shortcut sheet; over a scratch data folder, through the panel window's event dispatch.
             if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The sheet proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
@@ -949,6 +955,8 @@ extension AppDelegate: SettingsHost {
         panel.opensOnMainDisplay = next.appearOn == .main
         panel.defaultMode = next.defaultMode
         panel.reopensLastCommand = next.reopenLastCommand
+        panel.fallbacks = next.fallbacks
+        panel.webEngine = next.webEngine
         panel.listPause = pausesResults && next.resultsAfterPause ? Self.resultsPause : 0
         if old.items != next.items {
             panel.items = next.items

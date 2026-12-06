@@ -442,7 +442,46 @@ extension SettingsController {
                 row("Ignore hidden files and folders", "Names that start with a dot are left out.", control: toggle(p.ignoreHidden) { [unowned self] on in host.change { $0.ignoreHidden = on } }),
                 row("Index", "Only names are read, never what is inside a file.", control: label("\(count(total, "item", "items")) in \(count(roots.count, "folder", "folders"))", color: .secondaryLabelColor)),
             ]),
+            header("When nothing matches"),
+            group(fallbackRows(p)),
         ]
+    }
+
+    /// One row per fallback the list can offer: shown ones first in their order, with a switch and arrows to move them, then hidden ones;
+    /// and the engine "Search the web" uses.
+    func fallbackRows(_ p: Prefs) -> [NSView] {
+        let hidden = Fallback.allCases.filter { !p.fallbacks.contains($0) }
+        var rows: [NSView] = (p.fallbacks + hidden).map { f in
+            let shown = p.fallbacks.firstIndex(of: f)
+            @MainActor func move(_ symbol: String, _ label: String, by d: Int) -> NSButton {
+                let b = button("") { [unowned self] in
+                    host.change { n in
+                        guard let i = n.fallbacks.firstIndex(of: f), n.fallbacks.indices.contains(i + d) else { return }
+                        n.fallbacks.swapAt(i, i + d)
+                    }
+                    rebuildPage()
+                }
+                b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+                b.imagePosition = .imageOnly
+                b.bezelStyle = .texturedRounded
+                b.setAccessibilityLabel("\(label) \(f.label)")
+                b.isEnabled = shown.map { $0 + d >= 0 && $0 + d < p.fallbacks.count } ?? false
+                return b
+            }
+            let sw = toggle(shown != nil) { [unowned self] on in
+                host.change { n in
+                    if on { n.fallbacks.append(f) } else { n.fallbacks.removeAll { $0 == f } }
+                }
+                rebuildPage()
+            }
+            sw.setAccessibilityLabel("Show \(f.label) when nothing matches")
+            return row(f.label, nil, control: buttons([move("chevron.up", "Move up", by: -1), move("chevron.down", "Move down", by: 1), sw]))
+        }
+        let engines = WebEngine.allCases
+        let pick = popup(engines.map(\.label), selected: engines.firstIndex(of: p.webEngine) ?? 0) { [unowned self] i in host.change { $0.webEngine = engines[i] } }
+        pick.setAccessibilityLabel("Web search engine")
+        rows.append(row("Web search engine", "Search the web opens your default browser on this site.", control: pick))
+        return rows
     }
 
     private func addFolder() {

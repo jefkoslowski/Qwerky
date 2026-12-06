@@ -41,6 +41,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var sheetToken = 0
     /// Whether the list surface's height or the ring is mid-glide, so a key that moves them at once knows to replace the glide.
     private var listGliding = false
+    private var trayGliding = false
     private var ringGliding = false
     private(set) var sheetVisible = false
     /// Set by Tab and Shift-Tab: the ring glides to the next tile; every other change puts it where it belongs at once.
@@ -93,6 +94,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var defaultMode = Mode.search
     /// Whether a Search opening shows the last command run again; kept in memory only, so a restart starts clean.
     var reopensLastCommand = true
+    /// The rows a search with no result offers, in order, and the site "Search the web" opens (Settings).
+    var fallbacks: [Fallback] = Fallback.allCases
+    var webEngine = WebEngine.duckDuckGo
+    /// How the two outward fallbacks leave the app; the proofs replace them so no browser or Finder window opens.
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var searchInsideFiles: (String) -> Void = { _ = InsideFilesSearch.open(words: $0) }
+    /// The chosen fallback row of the empty state.
+    private var fallbackIdx = 0
     private var lastCommand: (typed: String, path: String)?
     /// Leader mode: the keys pressed so far and the tree they walk (read again at each open, so an edit to leader.txt shows at once).
     private var leaderPath: [Character] = []
@@ -565,6 +574,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         latest.set(gen)
         pendingAnswers = 0
         scroll = 0
+        fallbackIdx = 0
         pluginHits = []
         if query.isEmpty { resetReveal() }
         switch mode {
@@ -881,8 +891,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 if browsing { emptyState("Empty folder", "Nothing inside to show", symbol: "folder") }
                 else { emptyState("No results", "Nothing matches “\(field.stringValue)”") }
-                if !browsing && pendingAlias == nil {
-                    add(title: "Create alias “\(field.stringValue)”…", selected: true)
+                let rows = fallbackRows
+                if !rows.isEmpty {
+                    note("USE “\(words)” WITH", color: theme.secondary, weight: .semibold)
+                    for (i, f) in rows.enumerated() {
+                        add(icon: Self.fallbackIcon(f), title: f.title(words), trailing: i == fallbackIdx ? "↵" : nil, selected: i == fallbackIdx)
+                    }
                 }
             }
             // A long list (a folder's children) shows a window of rows that follows the selection.
@@ -912,7 +926,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         for v in listStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -inner).isActive = true }
         listStack.edgeInsets.top = listStack.arrangedSubviews.first is CaptionView ? 0 : Shell.listPadBottom
         let pairW = listWidth + (previewEntry == nil ? 0 : Self.previewW + 12)
-        trayWidthC?.constant = trayWidth
+        setTrayWidth(trayWidth, animated: animated && moves && panel.isVisible && max(trayWidth, pairW) >= (trayWidthC?.constant ?? 0))
         trayHeightC?.constant = trayHeight
         listWidthC?.constant = listWidth
         listCenterC?.constant = previewEntry == nil ? 0 : -(Self.previewW + 12) / 2
@@ -942,6 +956,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         ringGlides = false
         for (i, p) in panes.enumerated() { p.setFocused(i == focus) }
         moveHighlight(to: chosen)
+    }
+
+    /// Narrows the tray when tiles leave (a search with nothing to act on shows the Subject tile alone) over 220 ms; it never glides wider,
+    /// because a tile that arrives slides in by itself.
+    private func setTrayWidth(_ w: CGFloat, animated: Bool) {
+        guard let c = trayWidthC else { return }
+        guard animated, w < c.constant - 0.5 else {
+            if trayGliding { NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0; c.animator().constant = w } }
+            c.constant = w
+            return
+        }
+        trayGliding = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = Shell.trayShrinkDuration
+            ctx.timingFunction = Shell.settleCurve
+            ctx.allowsImplicitAnimation = true
+            c.animator().constant = w
+        }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.trayGliding = false } })
     }
 
     /// Sizes the list's surface to its rows. With `animated` it grows or shrinks over 240 ms; its first rows also fade in from slightly shorter.
@@ -1056,6 +1088,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The Subject tile's edge and whether its content fits inside it, for the tile-size proof.
     var debugTile: (edge: CGFloat, fits: Bool) { (panes[0].frame.width, panes[0].frame.height == panes[0].frame.width && panes[0].debugFits) }
     var debugDrawn: NSRect { drawnFrame }
+    var debugPlaceholder: String { field.placeholderAttributedString?.string ?? "" }
+    /// The tray's width now (it glides to the Subject tile's width when nothing matches) and the fallback row Return would run.
+    var debugTrayWidth: CGFloat { trayWidthC?.constant ?? 0 }
+    var debugFallback: Fallback? { fallbackRows.indices.contains(fallbackIdx) ? fallbackRows[fallbackIdx] : nil }
     var debugListHidden: Bool { listHost?.isHidden == true }
     var debugEmoji: (count: Int, selected: String) { (emojiItems.count, emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].name : "") }
     var debugTrail: String { leaderTrail }
@@ -1721,6 +1757,40 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
+    /// The typed words without the spaces around them.
+    private var words: String { field.stringValue.trimmingCharacters(in: .whitespaces) }
+
+    /// What a search with no result offers: the fallbacks from Settings, in their order, once every search has answered.
+    private var fallbackRows: [Fallback] {
+        guard mode == .search, results.isEmpty, levels.isEmpty, pendingAnswers == 0, pendingAlias == nil, !words.isEmpty else { return [] }
+        return fallbacks
+    }
+
+    private static func fallbackIcon(_ f: Fallback) -> NSImage? {
+        let img = NSImage(systemSymbolName: f.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+        img?.isTemplate = true
+        return img
+    }
+
+    private func runFallback(_ f: Fallback, words: String) {
+        switch f {
+        case .alias:
+            // The alias is made once the person picks what it opens.
+            pendingAlias = words
+            field.stringValue = ""
+            setPlaceholder(field, "What does “\(words)” open?")
+            update(query: "")
+        case .files:
+            searchInsideFiles(words)
+            notify("Searching inside files for “\(words)”", typed: "", path: "")
+            hide()
+        case .web:
+            if let url = webEngine.url(for: words) { openURL(url) }
+            notify("Searching the web for “\(words)”", typed: "", path: "")
+            hide()
+        }
+    }
+
     func run() {
         if let m = menu, m.indices.contains(menuIdx) { runMenu(m[menuIdx]); return }
         if mode == .text { runText(); return }
@@ -1729,11 +1799,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if mode == .leader { return }
         let typed = field.stringValue
         if results.isEmpty, !typed.isEmpty, levels.isEmpty, pendingAnswers == 0, pendingAlias == nil {
-            // Empty state: the alias is made once the person picks what it opens.
-            pendingAlias = typed
-            field.stringValue = ""
-            setPlaceholder(field, "What does “\(typed)” open?")
-            update(query: "")
+            let rows = fallbackRows
+            guard rows.indices.contains(fallbackIdx) else { return }
+            runFallback(rows[fallbackIdx], words: words)
             return
         }
         guard results.indices.contains(sel) else { return }
@@ -1852,6 +1920,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             } else if focus != 2 && !results.isEmpty {
                 self.sel = (self.sel + d + results.count) % results.count
                 actionIdx = 0
+            } else if focus == 0 && !fallbackRows.isEmpty {
+                fallbackIdx = (fallbackIdx + d + fallbackRows.count) % fallbackRows.count
             }
             // Moving the selection or choice must land in one frame; the highlight glide and window resize lag behind the keys.
             refresh(animated: false)

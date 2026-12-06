@@ -532,6 +532,21 @@ extension SettingsController {
         return true
     }
 
+    /// Presses the icon button in the row titled `title` whose accessibility label is `label` (the arrows that move a fallback have no title).
+    @discardableResult func debugPress(row title: String, label: String) -> Bool {
+        guard let r = debugRow(title), let b = allViews(r).compactMap({ $0 as? NSButton }).first(where: { $0.accessibilityLabel() == label }), b.isEnabled else { return false }
+        b.performClick(nil)
+        return true
+    }
+
+    /// Picks the pop-up item titled `item` in the row titled `title`.
+    @discardableResult func debugPick(row title: String, item: String) -> Bool {
+        guard let r = debugRow(title), let p = allViews(r).compactMap({ $0 as? NSPopUpButton }).first, p.itemTitles.contains(item) else { return false }
+        p.selectItem(withTitle: item)
+        p.sendAction(p.action, to: p.target)
+        return true
+    }
+
     /// Presses the sheet's button that starts with `prefix` (a title that carries a shortcut cannot be typed exactly).
     @discardableResult func debugClickSheet(startingWith prefix: String) -> Bool {
         guard let b = allViews(window?.attachedSheet?.contentView).compactMap({ $0 as? NSButton }).first(where: { $0.title.hasPrefix(prefix) }) else { return false }
