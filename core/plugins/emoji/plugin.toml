@@ -1,3 +1,4 @@
 name = "Emoji"
 version = "1.0.0"
 permissions = ["clipboard"]
+triggers = ["prefix::"]

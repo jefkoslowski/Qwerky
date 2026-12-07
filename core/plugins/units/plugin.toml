@@ -1,3 +1,4 @@
 name = "Unit converter"
 version = "1.0.0"
 permissions = ["clipboard"]
+triggers = ["contains: to ", "contains: in "]

@@ -30,6 +30,44 @@ struct Manifest {
     version: String,
     #[serde(default)]
     permissions: Vec<String>,
+    /// Queries the plugin answers; none declared means every query.
+    #[serde(default)]
+    triggers: Vec<String>,
+}
+
+/// A declared condition on the query text. Matching is case-insensitive; the text after the colon is used as written.
+#[derive(Clone, Debug, PartialEq)]
+enum Trigger {
+    /// The query starts with the text.
+    Prefix(String),
+    /// The query contains the text.
+    Contains(String),
+    /// The query is not empty and every character of it is in the set.
+    Chars(String),
+}
+
+impl Trigger {
+    fn parse(spec: &str) -> Result<Trigger, String> {
+        let (kind, text) = spec.split_once(':').unwrap_or((spec, ""));
+        if text.is_empty() {
+            return Err(format!("invalid trigger \"{spec}\" (use prefix:, contains: or chars: followed by text)"));
+        }
+        let text = text.to_lowercase();
+        match kind {
+            "prefix" => Ok(Trigger::Prefix(text)),
+            "contains" => Ok(Trigger::Contains(text)),
+            "chars" => Ok(Trigger::Chars(text)),
+            _ => Err(format!("unknown trigger kind \"{kind}\" (use prefix, contains or chars)")),
+        }
+    }
+
+    fn matches(&self, lowered_query: &str) -> bool {
+        match self {
+            Trigger::Prefix(t) => lowered_query.starts_with(t.as_str()),
+            Trigger::Contains(t) => lowered_query.contains(t.as_str()),
+            Trigger::Chars(set) => !lowered_query.is_empty() && lowered_query.chars().all(|c| set.contains(c)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -52,9 +90,13 @@ struct Plugin {
     name: String,
     version: String,
     permissions: Vec<String>,
+    triggers: Vec<String>,
+    parsed_triggers: Vec<Trigger>,
     /// "built-in" or the folder name under the user's plugins folder.
     origin: String,
     clipboard: bool,
+    /// Set once the plugin has been warned about an action it holds no permission for.
+    warned_permission: bool,
     /// Owns the VM; `query` and the interrupt closure are only valid while it lives.
     _lua: Lua,
     query: Function,
@@ -75,6 +117,7 @@ pub struct PluginInfo {
     pub name: String,
     pub version: String,
     pub permissions: Vec<String>,
+    pub triggers: Vec<String>,
     /// "built-in" or the plugin's folder name.
     pub origin: String,
     /// Turned off for this session after an error or a slow answer.
@@ -97,7 +140,7 @@ pub fn inspect(dir: &Path) -> serde_json::Value {
         return serde_json::json!({ "error": "main.luau must be under 256 KB." });
     }
     match PluginHost::with_limit(None, CALL_LIMIT).load("", &manifest, &script) {
-        Ok(p) => serde_json::json!({ "name": p.name, "version": p.version, "permissions": p.permissions }),
+        Ok(p) => serde_json::json!({ "name": p.name, "version": p.version, "permissions": p.permissions, "triggers": p.triggers }),
         Err(e) => serde_json::json!({ "error": e }),
     }
 }
@@ -137,7 +180,7 @@ impl PluginHost {
         PluginList {
             call_ms: self.limit.as_millis() as u64,
             memory_mb: MEMORY_LIMIT / (1024 * 1024),
-            plugins: self.plugins.iter().map(|p| PluginInfo { name: p.name.clone(), version: p.version.clone(), permissions: p.permissions.clone(), origin: p.origin.clone(), off: p.off }).collect(),
+            plugins: self.plugins.iter().map(|p| PluginInfo { name: p.name.clone(), version: p.version.clone(), permissions: p.permissions.clone(), triggers: p.triggers.clone(), origin: p.origin.clone(), off: p.off }).collect(),
         }
     }
 
@@ -172,6 +215,7 @@ impl PluginHost {
         if let Some(p) = m.permissions.iter().find(|p| p.as_str() != "clipboard") {
             return Err(format!("unknown permission \"{p}\""));
         }
+        let parsed_triggers = m.triggers.iter().map(|t| Trigger::parse(t)).collect::<Result<Vec<_>, _>>()?;
         if self.plugins.iter().any(|p| p.name == m.name) {
             return Err(format!("another plugin is already named {}", m.name));
         }
@@ -200,20 +244,31 @@ impl PluginHost {
         let table = loaded.map_err(|e| format!("could not load ({})", first_line(&e)))?;
         let query: Function = table.get("query").map_err(|_| "main.luau must return a table with a query function".to_string())?;
         let origin = origin.strip_prefix("built-in ").map_or(origin, |_| "built-in").to_string();
-        Ok(Plugin { name: m.name, version: m.version, clipboard: m.permissions.iter().any(|p| p == "clipboard"), permissions: m.permissions, origin, _lua: lua, query, deadline, off: false })
+        Ok(Plugin { name: m.name, version: m.version, clipboard: m.permissions.iter().any(|p| p == "clipboard"), permissions: m.permissions, triggers: m.triggers, parsed_triggers, warned_permission: false, origin, _lua: lua, query, deadline, off: false })
     }
 
     /// Asks every active plugin; a plugin that errors or exceeds the time limit is turned off.
     pub fn search(&mut self, query: &str) -> PluginResults {
         let mut out = PluginResults::default();
         let limit = self.limit;
+        let lowered = query.to_lowercase();
         for p in self.plugins.iter_mut().filter(|p| !p.off && !self.disabled.contains(&p.name)) {
+            // A plugin is not called at all for a query outside its triggers, so it costs nothing and sees nothing.
+            if !p.parsed_triggers.is_empty() && !p.parsed_triggers.iter().any(|t| t.matches(&lowered)) {
+                continue;
+            }
             p.deadline.set(Some(Instant::now() + limit));
             let answer = p.query.call::<Value>(query);
             let parsed = answer.and_then(|v| collect(&p.name, p.clipboard, v));
             p.deadline.set(None);
             match parsed {
-                Ok(mut hits) => out.hits.append(&mut hits),
+                Ok((mut hits, denied)) => {
+                    out.hits.append(&mut hits);
+                    if denied && !p.warned_permission {
+                        p.warned_permission = true;
+                        out.warnings.push(format!("Plugin {} asked to copy to the clipboard without declaring the \"clipboard\" permission; the action was ignored", p.name));
+                    }
+                }
                 Err(e) => {
                     p.off = true;
                     out.warnings.push(format!("Plugin {} turned off: {}", p.name, first_line(&e)));
@@ -233,11 +288,13 @@ fn clip(s: String) -> String {
     s.chars().take(MAX_TEXT).collect()
 }
 
-fn collect(plugin: &str, clipboard: bool, v: Value) -> mlua::Result<Vec<PluginHit>> {
+/// The hits, and whether any result asked for an action the plugin holds no permission for.
+fn collect(plugin: &str, clipboard: bool, v: Value) -> mlua::Result<(Vec<PluginHit>, bool)> {
     let Value::Table(list) = v else {
         return Err(mlua::Error::runtime("query must return a list of results"));
     };
     let mut hits = Vec::new();
+    let mut denied = false;
     for item in list.sequence_values::<Table>().take(MAX_HITS) {
         let item = item?;
         let title: String = item.get("title")?;
@@ -245,11 +302,15 @@ fn collect(plugin: &str, clipboard: bool, v: Value) -> mlua::Result<Vec<PluginHi
         let mut copy = None;
         if let Some(action) = item.get::<Option<Table>>("action")? {
             let kind: String = action.get("kind")?;
-            if kind == "copy" && clipboard {
-                copy = Some(clip(action.get::<String>("text")?));
+            if kind == "copy" {
+                if clipboard {
+                    copy = Some(clip(action.get::<String>("text")?));
+                } else {
+                    denied = true;
+                }
             }
         }
         hits.push(PluginHit { plugin: plugin.to_string(), title: clip(title), subtitle: clip(subtitle.unwrap_or_default()), copy });
     }
-    Ok(hits)
+    Ok((hits, denied))
 }

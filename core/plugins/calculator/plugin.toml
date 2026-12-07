@@ -1,3 +1,4 @@
 name = "Calculator"
 version = "1.0.0"
 permissions = ["clipboard"]
+triggers = ["chars:0123456789.+-*/%^() "]

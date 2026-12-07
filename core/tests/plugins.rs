@@ -197,3 +197,64 @@ fn disabled_plugin_returns_no_answers_and_re_enabling_restores_them() {
     h.set_disabled(std::collections::HashSet::new());
     assert_eq!(titles(&mut h, "12*3"), ["= 36"]);
 }
+
+#[test]
+fn plugin_is_only_called_for_queries_matching_its_triggers() {
+    // Intent: LAUN-107 RICE #14 - run each plugin only for queries matching its declared triggers.
+    let root = dir("triggers");
+    // Counts its own calls, so a skipped call is visible as a count that did not move.
+    let script = "local n = 0 return { query = function(q) n += 1 return { { title = 'calls=' .. n } } end }";
+    add(&root, "pre", "name = \"Pre\"\nversion = \"1\"\ntriggers = [\"prefix:>\"]\n", script);
+    add(&root, "has", "name = \"Has\"\nversion = \"1\"\ntriggers = [\"contains: TO \", \"prefix:xx\"]\n", script);
+    add(&root, "set", "name = \"Set\"\nversion = \"1\"\ntriggers = [\"chars:01\"]\n", script);
+    add(&root, "all", "name = \"All\"\nversion = \"1\"\n", script);
+    let mut h = PluginHost::new(Some(&root));
+    let by = |h: &mut PluginHost, q: &str| h.search(q).hits.into_iter().map(|x| format!("{}:{}", x.plugin, x.title)).collect::<Vec<_>>();
+    assert_eq!(by(&mut h, "safari"), ["All:calls=1"]);
+    assert_eq!(by(&mut h, ">run"), ["All:calls=2", "Pre:calls=1"]);
+    assert_eq!(by(&mut h, "5 To 3"), ["All:calls=3", "Has:calls=1"]);
+    assert_eq!(by(&mut h, "XXa"), ["All:calls=4", "Has:calls=2"]);
+    assert_eq!(by(&mut h, "0110"), ["All:calls=5", "Set:calls=1"]);
+    assert_eq!(by(&mut h, "012"), ["All:calls=6"]);
+    assert!(h.warnings().is_empty());
+}
+
+#[test]
+fn built_in_plugins_stay_quiet_outside_their_triggers() {
+    // Intent: LAUN-107 RICE #14 - the shipped plugins declare triggers and still answer what they did before.
+    let mut h = PluginHost::new(None);
+    assert!(titles(&mut h, "safari").is_empty());
+    assert_eq!(titles(&mut h, "12*3"), ["= 36"]);
+    assert_eq!(h.search(":heart").hits[0].plugin, "Emoji");
+    assert_eq!(h.search("10 km to m").hits[0].plugin, "Unit converter");
+    assert_eq!(h.search("10 km in m").hits[0].plugin, "Unit converter");
+    let list = h.list();
+    assert!(list.plugins.iter().all(|p| !p.triggers.is_empty()));
+}
+
+#[test]
+fn invalid_triggers_skip_the_plugin() {
+    let root = dir("badtrigger");
+    let script = "return { query = function() return {} end }";
+    add(&root, "a", "name = \"A\"\nversion = \"1\"\ntriggers = [\"regex:.*\"]\n", script);
+    add(&root, "b", "name = \"B\"\nversion = \"1\"\ntriggers = [\"prefix:\"]\n", script);
+    let h = PluginHost::new(Some(&root));
+    let w = h.warnings().join("\n");
+    assert!(w.contains("a skipped: unknown trigger kind \"regex\""), "{w}");
+    assert!(w.contains("b skipped: invalid trigger \"prefix:\""), "{w}");
+}
+
+#[test]
+fn copy_without_the_clipboard_permission_is_ignored_with_one_warning() {
+    // Intent: LAUN-107 RICE #14 - require declared permissions for actions a plugin performs.
+    let root = dir("denied");
+    let script = "return { query = function(q) return { { title = 'hello', action = { kind = 'copy', text = 'x' } } } end }";
+    add(&root, "nocopy", "name = \"NoCopy\"\nversion = \"1\"\n", script);
+    let mut h = PluginHost::new(Some(&root));
+    let r = h.search("a");
+    assert_eq!(r.hits.iter().find(|x| x.plugin == "NoCopy").unwrap().copy, None);
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.warnings[0].contains("NoCopy") && r.warnings[0].contains("clipboard"), "{:?}", r.warnings);
+    assert!(h.search("b").warnings.is_empty());
+    assert!(h.plugin_names().contains(&"NoCopy"));
+}
