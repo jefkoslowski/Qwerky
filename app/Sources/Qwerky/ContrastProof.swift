@@ -149,21 +149,9 @@ extension AppDelegate {
             }
             history.now = { Date() }
             history.togglePin("Meeting notes: ship the clipboard history on Friday")
-            // Search with every count of rows it can list, one to six. The window's size follows the count, and macOS draws all the glass
-            // lighter in some window sizes: over a white window Liquid Dark's read #45464A instead of #38383D with two rows (340 pt high).
-            // An abbreviation learned for n apps lists exactly n rows, whatever apps the Mac has.
-            let rowApps = core.search("", limit: 6)
-            var rowCounts: [String: Int] = [:]
-            var rowStates: [(name: String, setUp: @MainActor () async -> Void)] = []
-            for n in 1...6 {
-                let query = "qzj" + String(UnicodeScalar(UInt8(96 + n)))
-                for app in rowApps.prefix(n) { core.learn(query, path: app.path) }
-                let name = "search-\(n)-row" + (n == 1 ? "" : "s")
-                rowCounts[name] = n
-                rowStates.append((name, { await open(.search); await type(query) }))
-            }
-            // A learned abbreviation matching Safari alone so Search also tests a selected row's badge ("“safa” used 1×").
-            if let safari = core.search("saf").first { core.learn("safa", path: safari.path) }
+            // An abbreviation learned for Safari so Search also tests a selected row's badge ("“safa” used 2×"). An abbreviation lists its
+            // item as learned only after two picks of it in a row.
+            if let safari = core.search("saf").first { for _ in 0..<2 { core.learn("safa", path: safari.path) } }
 
             var allStates: [(name: String, setUp: @MainActor () async -> Void)] = [
                 ("search", { await open(.search); await type("saf") }),
@@ -199,7 +187,26 @@ extension AppDelegate {
                 ]
                 allStates.append(contentsOf: fileStates)
             }
-            allStates.append(contentsOf: rowStates)
+            // Search with every count of rows it can list, one to six. The window's size follows the count, and macOS draws all the glass
+            // lighter in some window sizes: over a white window Liquid Dark's read #45464A instead of #38383D with two rows (340 pt high).
+            // Learning cannot list n given apps: an abbreviation lists one item at most, the one picked for it twice in a row since any
+            // other was. So each count types the first two letters, alphabetically, that the core answers with n names (six or more for
+            // six, the most it lists), whatever apps the Mac has. This runs after the scratch files above are indexed, since Search lists
+            // them too, and proxy objects join a query only from three letters.
+            let letters = (UInt8(ascii: "a")...UInt8(ascii: "z")).map { String(UnicodeScalar($0)) }
+            var rowQueries: [Int: String] = [:]
+            for q in letters.flatMap({ a in letters.map { a + $0 } }) where rowQueries.count < 6 {
+                let n = core.searchAll(q).count
+                if n > 0, rowQueries[n] == nil { rowQueries[n] = q }
+            }
+            print("info Search row counts type " + (1...6).map { "\($0): “\(rowQueries[$0] ?? "none")”" }.joined(separator: ", ")); fflush(stdout)
+            var rowCounts: [String: (n: Int, query: String?)] = [:]
+            for n in 1...6 {
+                let name = "search-\(n)-row" + (n == 1 ? "" : "s")
+                let query = rowQueries[n]
+                rowCounts[name] = (n, query)
+                allStates.append((name, { await open(.search); await type(query ?? "") }))
+            }
             let states: [(name: String, setUp: @MainActor () async -> Void)]
             let includeToast: Bool
             if let wanted = stateNames {
@@ -227,9 +234,10 @@ extension AppDelegate {
                     backdrop.backgroundColor = b.color
                     for s in states {
                         await s.setUp()
-                        if let n = rowCounts[s.name], panel.debugRows.count != n {
+                        if let row = rowCounts[s.name], row.query == nil || panel.debugRows.count != row.n {
                             failed += 1
-                            print("FAIL \(id) \(b.name) \(s.name): Search listed \(panel.debugRows.count) rows, not \(n)"); fflush(stdout)
+                            print("FAIL \(id) \(b.name) \(s.name): " + (row.query.map { "Search listed \(panel.debugRows.count) rows for “\($0)”, not \(row.n)" }
+                                ?? "the core answers no two letters with \(row.n) names on this Mac")); fflush(stdout)
                             continue
                         }
                         // The glass draws what is behind it, so the backdrop covers the panel and well past its edges before the capture.
