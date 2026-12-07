@@ -154,7 +154,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         c.onLoaded = { [weak self] keys in self?.iconsArrived(keys) }
         return c
     }()
-    /// Rows the list drew before and can draw again, by `RowView.structure`; a refresh reconfigures one instead of building a view tree per row.
+    /// Rows the list drew before and can draw again, by `RowView.structure`, all built for the current `theme`; a refresh reconfigures one instead of building a view tree per row.
     var rowPool: [String: [RowView]] = [:]
     static let rowPoolLimit = 64
     /// Keeps a row that left the list for the next refresh. A row's `mouseRole` is cleared with it so the pointer never lands on a stale one.
@@ -302,8 +302,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Once the list has appeared it follows every key, until the field is emptied or the panel closes (Quicksilver's behaviour).
     var listRevealed = false
     var revealToken = 0
-    /// A new theme changes every row's colours and font, so the spare rows go with the old one.
-    var theme: Theme { didSet { rowPool.removeAll() } }
+    /// A new theme changes every row's colours and font, and `RowView.recycle` restyles nothing, so no row built for the old theme may be reused:
+    /// the spare rows go, and so do the rows on screen, which the next refresh would otherwise shelve into the emptied pool.
+    var theme: Theme {
+        didSet {
+            rowPool.removeAll()
+            for v in listStack.arrangedSubviews where v is RowView { v.removeFromSuperview() }
+        }
+    }
     /// Shown under the panes when the chosen theme was unusable.
     var themeWarning: String? { didSet { refresh() } }
 

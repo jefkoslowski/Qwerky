@@ -476,6 +476,17 @@ extension PanelController {
             return (ObjectIdentifier(r), r.title, r.currentIcon, underlined)
         }
     }
+    /// The list's rows as drawn: the title's font and ink and the second line's ink, read from what each label holds, for the rows proof.
+    var debugRowStyles: [(title: String, selected: Bool, font: NSFont?, ink: NSColor?, secondaryInk: NSColor?)] {
+        listStack.arrangedSubviews.compactMap { v in
+            guard let r = v as? RowView, let t = r.titleField else { return nil }
+            // A title with typed letters holds its font and ink in its attributed string, not in the label's own properties.
+            let a = t.attributedStringValue
+            let font = a.length > 0 ? a.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : t.font
+            let ink = a.length > 0 ? a.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor : t.textColor
+            return (r.title, r.isSelected, font, ink, r.subtitleField?.textColor)
+        }
+    }
     var debugRowFrames: [(title: String, rect: NSRect)] {
         listStack.arrangedSubviews.compactMap { v -> (String, NSRect)? in
             guard let r = v as? RowView else { return nil }

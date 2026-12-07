@@ -69,6 +69,45 @@ extension AppDelegate {
             check("a narrower query shows fewer rows, reusing the same views", narrowed.count < one.count && narrowed.allSatisfy { $0.title.contains("1") } && RowView.built == built, "\(narrowed.map(\.title)) built \(built) -> \(RowView.built)")
             check("the recycled titles still underline what was typed", narrowed.allSatisfy { $0.underlined })
 
+            // A theme change with rows on screen: those rows and the spare ones were built in the old theme's font and colours, and a recycled
+            // row only gets new text and a new icon, so none of them may come back. Retro Phosphor changes the font and Daylight turns the ink dark.
+            panel.debugKey("\u{7f}", code: 51); await pause(0.4)
+            @MainActor func misdrawn(_ t: Theme) -> [String] {
+                let glass = t.material == "glass"
+                let font = t.font()
+                func differs(_ a: NSColor?, _ b: NSColor) -> Bool {
+                    guard let a = a?.usingColorSpace(.sRGB), let b = b.usingColorSpace(.sRGB) else { return true }
+                    return abs(a.redComponent - b.redComponent) > 0.01 || abs(a.greenComponent - b.greenComponent) > 0.01
+                        || abs(a.blueComponent - b.blueComponent) > 0.01 || abs(a.alphaComponent - b.alphaComponent) > 0.01
+                }
+                var out: [String] = []
+                for r in panel.debugRowStyles {
+                    let ink = r.selected ? (glass ? NSColor.white : t.selection.text) : t.text
+                    let second = r.selected ? (glass ? NSColor.white.withAlphaComponent(RowView.selectedSecondaryAlpha) : t.selection.secondary) : t.secondary
+                    if r.font?.fontName != font.fontName || r.font?.pointSize != font.pointSize { out.append("\(r.title): font \(r.font?.fontName ?? "none") \(r.font?.pointSize ?? 0)") }
+                    if differs(r.ink, ink) { out.append("\(r.title): title ink \(r.ink.map(String.init(describing:)) ?? "none")") }
+                    if r.secondaryInk != nil && differs(r.secondaryInk, second) { out.append("\(r.title): second line ink \(r.secondaryInk.map(String.init(describing:)) ?? "none")") }
+                }
+                return out
+            }
+            for id in ["retro-phosphor", "daylight"] {
+                let shown = panel.debugRowViews.count
+                panel.apply(themes.load(id).theme); await pause(0.4)
+                let t = panel.theme
+                let rows = panel.debugRowStyles
+                check("\(id): the query still lists its rows after the theme change", rows.count == shown && rows.count >= 4, "\(rows.count) rows, \(shown) before")
+                check("\(id): one row is selected", rows.filter(\.selected).count == 1, "\(rows.map(\.selected))")
+                let wrong = misdrawn(t)
+                check("\(id): every row has the theme's font, title ink and second line ink", wrong.isEmpty, wrong.joined(separator: "; "))
+                let afterChange = RowView.built
+                for _ in 0..<3 { panel.debugKey("\u{7f}", code: 51); await pause(0.05); await type("-"); await pause(0.15) }
+                panel.debugKey("", code: 125); await pause(0.3)
+                check("\(id): typing after the change reuses the rows built for it", RowView.built == afterChange, "built \(afterChange) -> \(RowView.built)")
+                let still = misdrawn(t)
+                check("\(id): and they keep the theme's font and inks", still.isEmpty, still.joined(separator: "; "))
+                panel.captureScreen(to: dir + "/rows-\(id).png")
+            }
+
             panel.captureScreen(to: dir + "/rows.png")
             print(failed == 0 ? "ROWS PROOF PASSED" : "ROWS PROOF FAILED")
             exit(failed == 0 ? 0 : 1)
