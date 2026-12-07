@@ -227,6 +227,7 @@ extension AppDelegate {
                             continue
                         }
                         // The glass draws what is behind it, so the backdrop covers the panel and well past its edges before the capture.
+                        let hoverInk = panel.debugHoverInk()
                         backdrop.setFrame(panel.panel.frame.insetBy(dx: -240, dy: -240), display: true)
                         backdrop.orderFront(nil)
                         await pause(0.8)
@@ -279,6 +280,10 @@ extension AppDelegate {
                         if labels.isEmpty { print("info \(id) \(b.name) \(s.name): no label in the secondary colour") }
                         for l in labels { measure(l.text, l.rect, least: 4.5, kind: "", held: strict, requireOnSelection: true) }
                         if let title = panel.debugSelectedTitle { measure(title.text, title.rect, least: 4.5, kind: "title ", held: [], requireOnSelection: true) }
+                        if let hover = hoverInk {
+                            measure(hover.text, hover.rect, least: 4.5, kind: "hover ", held: strict)
+                            if let badge = hover.badge { measure(badge.text, badge.rect, least: 4.5, kind: "hover ", held: strict) }
+                        }
                     }
                     if includeToast { await measureToast(theme: id, backdrop: b, window: backdrop) }
                 }

@@ -1073,6 +1073,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AppEnv.dataDir() == nil { print("The update proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runUpdateProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--mouse-proof"), args.count > i + 1 {
+            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The mouse proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runMouseProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
             // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
             if AppEnv.dataDir() == nil { print("The modes proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
@@ -1305,6 +1309,8 @@ extension AppDelegate: SettingsHost {
         if old.showMenuIcon != next.showMenuIcon { item.isVisible = next.showMenuIcon }
         if old.showDockIcon != next.showDockIcon { NSApp.setActivationPolicy(next.showDockIcon ? .regular : .accessory) }
         if old.panelSize != next.panelSize { panel.setScale(next.panelSize.scale) }
+        panel.panelPlaces = next.panelPlaces
+        panel.onPlaces = { [weak self] places in self?.change { $0.panelPlaces = places } }
         if old.appearance != next.appearance || old.material != next.material {
             let r = effectiveTheme(nil)
             panel.apply(r.theme)
@@ -1403,6 +1409,8 @@ extension AppDelegate: SettingsHost {
         guard readsIndex, !core.indexRoots.isEmpty else { return }
         core.indexRoots.forEach { refresher?.request(root: $0) }
     }
+
+    func resetPanelPosition() { panel.resetPosition() }
 
     func resetSettings() {
         let t = themes.load("liquid")

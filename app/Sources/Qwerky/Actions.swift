@@ -184,7 +184,21 @@ final class ConfirmStrip: NSView {
             let pair = NSStackView(views: [l, c])
             pair.spacing = 5
             pair.setHuggingPriority(.defaultHigh, for: .horizontal)
-            foot.addArrangedSubview(pair)
+            let hit = NSView()
+            hit.translatesAutoresizingMaskIntoConstraints = false
+            pair.translatesAutoresizingMaskIntoConstraints = false
+            hit.addSubview(pair)
+            NSLayoutConstraint.activate([
+                hit.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+                pair.leadingAnchor.constraint(equalTo: hit.leadingAnchor, constant: 4),
+                pair.trailingAnchor.constraint(equalTo: hit.trailingAnchor, constant: -4),
+                pair.centerYAnchor.constraint(equalTo: hit.centerYAnchor),
+            ])
+            hit.mouseRole = label == "Press again" ? .stripConfirm : .stripCancel
+            hit.setAccessibilityElement(true)
+            hit.setAccessibilityRole(.button)
+            hit.setAccessibilityLabel(label)
+            foot.addArrangedSubview(hit)
         }
         // Without a flexible tail the stack spreads its two pairs across the strip's width, which sends Cancel to the right edge.
         let tail = NSView()
@@ -342,6 +356,7 @@ final class SidePanelView: NSView {
                 wrap.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -12).isActive = true
             }
             let r = SideRow(symbol: l.symbol, title: l.title, value: l.value, danger: l.danger, selected: i == selected, theme: theme, mode: mode)
+            r.mouseRole = .side(i)
             rows.addArrangedSubview(r)
             r.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -12).isActive = true
         }

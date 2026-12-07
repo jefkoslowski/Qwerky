@@ -102,6 +102,11 @@ enum Shell {
     /// The theme's text colour at this strength stands in for its secondary colour on the focused tile: the tint lifts the tile, and the
     /// secondary grey no longer reaches 4.5:1 on it over a light window.
     static let focusedSecondaryAlpha: CGFloat = 0.8
+
+    /// A row or tile under the pointer, lighter than the selection so the two never look the same. Text stays the theme's own ink.
+    static func hoverFill(_ t: Theme) -> NSColor {
+        t.isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.06)
+    }
 }
 
 extension PanelSize {

@@ -10,6 +10,13 @@ enum AppearanceChoice: String, CaseIterable { case auto = "Auto", light = "Light
 enum MaterialChoice: String, CaseIterable { case glass = "Glass", solid = "Solid"; var configName: String { rawValue.lowercased() } }
 enum AnimationsChoice: String, CaseIterable { case full = "Full", reduced = "Reduced", off = "Off"; var configName: String { rawValue.lowercased() } }
 
+/// Where the panel was left on one screen: the drawn top-left, in screen points.
+struct PanelPlace: Equatable, Sendable {
+    var screen: String
+    var x: Double
+    var y: Double
+}
+
 /// A global shortcut that opens one item.
 struct ItemHotkey: Equatable, Sendable {
     var hotkey: Hotkey
@@ -66,6 +73,8 @@ struct Prefs: Equatable {
     /// The rows a search with no result offers, in order; one left out is hidden.
     var fallbacks: [Fallback] = Fallback.allCases
     var webEngine = WebEngine.duckDuckGo
+    /// Where the panel was left on each screen, as "screen|x|y" of the drawn top-left. Empty until it is dragged.
+    var panelPlaces: [PanelPlace] = []
 
     static let defaultClipboardHotkey = Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))
     static let clipboardChoices = ClipboardHistory.retentionChoices
@@ -115,6 +124,7 @@ struct Prefs: Equatable {
         if !items.hidden.isEmpty { out.append("hidden_items = [" + items.hidden.map(str).joined(separator: ", ") + "]") }
         // "command+option:49:/path": modifiers, key code, then the item (a path may hold colons, so it is last).
         if !items.hotkeys.isEmpty { out.append("item_hotkeys = [" + items.hotkeys.map { h in str(Prefs.modifierNames.filter { h.hotkey.mods & UInt32($0.1) != 0 }.map(\.0).joined(separator: "+") + ":\(h.hotkey.key):" + h.path) }.joined(separator: ", ") + "]") }
+        if !panelPlaces.isEmpty { out.append("panel_places = [" + panelPlaces.map { str("\($0.screen)|\($0.x)|\($0.y)") }.joined(separator: ", ") + "]") }
         return out.joined(separator: "\n") + "\n"
     }
 
@@ -190,6 +200,15 @@ struct Prefs: Equatable {
                     list.append(ItemHotkey(hotkey: Hotkey(key: UInt32(code), mods: m), path: String(parts[2])))
                 }
                 p.items.hotkeys = list
+            case "panel_places":
+                guard let a = v as? [String] else { return bad() }
+                var list: [PanelPlace] = []
+                for e in a {
+                    let parts = e.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                    guard parts.count == 3, !parts[0].isEmpty, let x = Double(parts[1]), let y = Double(parts[2]) else { return bad() }
+                    list.append(PanelPlace(screen: parts[0], x: x, y: y))
+                }
+                p.panelPlaces = list
             default: continue
             }
         }

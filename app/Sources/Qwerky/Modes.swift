@@ -573,6 +573,7 @@ enum EmojiCatalog {
 }
 
 /// The emoji grid: 6 columns, Frequently used first, with the chosen emoji highlighted in pink (or the solid theme's accent).
+/// Four rows show; the rest scroll with the trackpad, and the name line stays put under them.
 @MainActor
 final class EmojiGrid: NSView {
     static let columns = 6
@@ -581,42 +582,76 @@ final class EmojiGrid: NSView {
     static let cellHeight: CGFloat = 48
     var items: [EmojiItem] = []
     var selected = 0
+    var hovered: Int?
     var theme: Theme?
     var firstRow = 0
     override var isFlipped: Bool { true }
+    private let scroll = NSScrollView()
+    private let doc = EmojiCells()
+    private var scrolledTo = -1
     private var shownRows: Int { max(1, min(Self.visibleRows, (items.count + Self.columns - 1) / Self.columns)) }
+    private var allRows: Int { max(1, (items.count + Self.columns - 1) / Self.columns) }
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.columns) * Self.cellWidth, height: CGFloat(shownRows) * Self.cellHeight + 26) }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    /// The grid is centred in the list.
-    private var originX: CGFloat { max(0, (bounds.width - CGFloat(Self.columns) * Self.cellWidth) / 2) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        scroll.verticalScrollElasticity = .automatic
+        scroll.horizontalScrollElasticity = .none
+        scroll.borderType = .noBorder
+        scroll.contentView.drawsBackground = false
+        scroll.documentView = doc
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+    }
+    required init?(coder: NSCoder) { fatalError() }
 
     func set(_ items: [EmojiItem], selected: Int) {
         self.items = items
         self.selected = max(0, min(selected, max(items.count - 1, 0)))
-        let row = self.selected / Self.columns
+        let row = items.isEmpty ? 0 : self.selected / Self.columns
         if row < firstRow { firstRow = row } else if row >= firstRow + Self.visibleRows { firstRow = row - Self.visibleRows + 1 }
         if items.isEmpty { firstRow = 0 }
         invalidateIntrinsicContentSize()
+        needsLayout = true
         needsDisplay = true
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let t = theme
-        let font = NSFont(name: "Apple Color Emoji", size: 28) ?? .systemFont(ofSize: 28)
-        let fillColor: NSColor = t.map { Shell.rowFill(.emoji, $0) } ?? Theme.color("#FF375F")
-        for i in (firstRow * Self.columns)..<min(items.count, (firstRow + Self.visibleRows) * Self.columns) {
-            let col = i % Self.columns, row = i / Self.columns - firstRow
-            let r = NSRect(x: originX + CGFloat(col) * Self.cellWidth, y: CGFloat(row) * Self.cellHeight, width: Self.cellWidth, height: Self.cellHeight)
-            let g = items[i].glyph as NSString
-            let size = g.size(withAttributes: [.font: font])
-            let at = NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2)
-            if i == selected {
-                let pill = NSBezierPath(roundedRect: r.insetBy(dx: 5, dy: 2), xRadius: 10, yRadius: 10)
-                fillColor.setFill()
-                pill.fill()
-            }
-            g.draw(at: at, withAttributes: [.font: font])
+    override func layout() {
+        super.layout()
+        let h = CGFloat(shownRows) * Self.cellHeight
+        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: h)
+        let rows = items.isEmpty ? 1 : allRows
+        doc.frame = NSRect(x: 0, y: 0, width: bounds.width, height: CGFloat(rows) * Self.cellHeight)
+        doc.originX = max(0, (bounds.width - CGFloat(Self.columns) * Self.cellWidth) / 2)
+        doc.items = items
+        doc.selected = selected
+        doc.hovered = hovered
+        doc.theme = theme
+        doc.needsDisplay = true
+        if selected != scrolledTo {
+            let row = items.isEmpty ? 0 : selected / Self.columns
+            scroll.contentView.scrollToVisible(NSRect(x: 0, y: CGFloat(row) * Self.cellHeight, width: 8, height: Self.cellHeight))
+            scrolledTo = selected
         }
+        firstRow = max(0, Int(scroll.contentView.bounds.origin.y / Self.cellHeight))
+    }
+
+    /// The cell under a point in window coordinates, if it lands on one.
+    func index(at windowPoint: NSPoint) -> Int? {
+        let local = convert(windowPoint, from: nil)
+        guard scroll.frame.contains(local) else { return nil }
+        let p = doc.convert(local, from: self)
+        let x = p.x - doc.originX
+        guard x >= 0, x < CGFloat(Self.columns) * Self.cellWidth, p.y >= 0 else { return nil }
+        let i = Int(p.y / Self.cellHeight) * Self.columns + Int(x / Self.cellWidth)
+        return items.indices.contains(i) ? i : nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
         foot.draw(at: footOrigin)
     }
 
@@ -625,8 +660,35 @@ final class EmojiGrid: NSView {
         let name = items.indices.contains(selected) ? items[selected].name : (items.isEmpty ? "No emoji for that name" : "")
         return NSAttributedString(string: name + (items.isEmpty ? "" : "  ·  ↵ Copy  ·  ⌘↵ Paste"), attributes: [.font: theme?.font(-3, weight: .medium) ?? .systemFont(ofSize: 10), .foregroundColor: theme?.secondary ?? .secondaryLabelColor])
     }
-    private var footOrigin: NSPoint { NSPoint(x: originX + 6, y: CGFloat(shownRows) * Self.cellHeight + 6) }
+    private var footOrigin: NSPoint { NSPoint(x: max(0, (bounds.width - CGFloat(Self.columns) * Self.cellWidth) / 2) + 6, y: CGFloat(shownRows) * Self.cellHeight + 6) }
     /// The footer's text and box in this view, for the contrast proof.
     var debugFoot: (text: String, rect: NSRect) { let f = foot; return (f.string, NSRect(origin: footOrigin, size: f.size())) }
+}
+
+/// The cells of the emoji grid, origin at the top, so the scroll view can move them.
+private final class EmojiCells: NSView {
+    override var isFlipped: Bool { true }
+    var items: [EmojiItem] = []
+    var selected = 0
+    var hovered: Int?
+    var theme: Theme?
+    var originX: CGFloat = 0
+    override func draw(_ dirtyRect: NSRect) {
+        let font = NSFont(name: "Apple Color Emoji", size: 28) ?? .systemFont(ofSize: 28)
+        let fill: NSColor = theme.map { Shell.rowFill(.emoji, $0) } ?? Theme.color("#FF375F")
+        let hover = theme.map { Shell.hoverFill($0) }
+        for i in items.indices {
+            let col = i % EmojiGrid.columns, row = i / EmojiGrid.columns
+            let r = NSRect(x: originX + CGFloat(col) * EmojiGrid.cellWidth, y: CGFloat(row) * EmojiGrid.cellHeight, width: EmojiGrid.cellWidth, height: EmojiGrid.cellHeight)
+            if i == selected || i == hovered {
+                let pill = NSBezierPath(roundedRect: r.insetBy(dx: 5, dy: 2), xRadius: 10, yRadius: 10)
+                (i == selected ? fill : hover ?? fill).setFill()
+                pill.fill()
+            }
+            let g = items[i].glyph as NSString
+            let size = g.size(withAttributes: [.font: font])
+            g.draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: [.font: font])
+        }
+    }
 }
 

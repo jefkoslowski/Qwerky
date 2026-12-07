@@ -21,6 +21,35 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let aliasField = NSTextField()
     private let panes: [PaneView]
     private let listStack = NSStackView()
+    /// The list scrolls inside a fixed height; the window stays the height it had when eight rows showed.
+    private let listScroll = NSScrollView()
+    private let listDoc = FlippedDoc()
+    /// A wash behind the row under the pointer. It is not the selection.
+    private let hover = NSView()
+    private let modeBar = ModeBar()
+    private var modeBarHost: NSView?
+    private var modeButtonsShown = false
+    private var press: (point: NSPoint, role: MouseRole?, event: NSEvent)?
+    private var dragStarted = false
+    private var draggingOut = false
+    private var lastScrolledSel = -1
+    private var lastScrolledCount = -1
+    /// A glass side panel opened by a right-click on a clipboard entry, an emoji or a text answer.
+    private var extraSide: (title: String, lines: [SidePanelView.Line], run: (Int) -> Void)?
+    /// Saved drawn top-left per screen. Empty until the panel is dragged.
+    var panelPlaces: [PanelPlace] = []
+    var onPlaces: (([PanelPlace]) -> Void)?
+    /// Proofs replace these so a click never opens a real file or a Finder window.
+    var openPath: (String) -> Void = { PanelController.openItem($0) }
+    var revealPath: (String) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) }
+    /// The proof moves the window itself: a synthetic drag does not drive `performDrag`.
+    var usesSyntheticDrag = false
+    var debugLastDrag: String?
+    var debugPointerRole = ""
+    var debugChipMenuShown = false
+    /// Set by the proof. Menu tracking does not run the main queue, so the chip menu closes itself from a timer on the tracking run loop.
+    var debugDismissMenus = false
+    private var chipMenu: NSMenu?
     /// Clipboard mode's loose glass preview side panel, 10 pt to the right of the list.
     private let previewStack = NSStackView()
     private var previewHost: NSView?
@@ -259,11 +288,27 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.hasShadow = false
         panel.delegate = self
         panel.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
+        panel.pointerHandler = { [weak self] e in self?.handlePointer(e) ?? false }
+        panel.acceptsMouseMovedEvents = true
         panel.hidesOnDeactivate = false
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.scrollerStyle = .overlay
+        listScroll.autohidesScrollers = true
+        listScroll.verticalScrollElasticity = .automatic
+        listScroll.horizontalScrollElasticity = .none
+        listScroll.borderType = .noBorder
+        listScroll.contentView.drawsBackground = false
+        listScroll.translatesAutoresizingMaskIntoConstraints = false
+        listDoc.translatesAutoresizingMaskIntoConstraints = false
+        listScroll.documentView = listDoc
+        hover.wantsLayer = true
+        hover.isHidden = true
 
         panel.contentView = backdrop
         highlight.wantsLayer = true
         highlight.isHidden = true
+        listStack.addSubview(hover)
         listStack.addSubview(highlight)
 
         for f in [field, aliasField, actionField] {
@@ -365,6 +410,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// and puts the tiles, the ring, the rows and the sheet into them. Their sizes are set by `refresh`.
     private func buildSurfaces(_ t: Theme) {
         NSLayoutConstraint.deactivate(surfaceConstraints)
+        listScroll.removeFromSuperview()
+        modeBar.removeFromSuperview()
+        Backdrop.release(modeBarHost)
         for v in [rowView, ringFill, ringLine, listStack, previewStack, sheet, strip, side] { v.removeFromSuperview() }
         for h in [trayHost, listHost, previewHost, sheetHost, stripHost, sideHost] { Backdrop.release(h) }
         let fx = backdrop.content
@@ -381,7 +429,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         tray.body.addSubview(ringFill)
         tray.body.addSubview(rowView)
         tray.body.addSubview(ringLine)
-        list.body.addSubview(listStack)
+        list.body.addSubview(listScroll)
+        listDoc.addSubview(listStack)
+        let bar = Backdrop.surface(radius: ModeBar.barWidth / 2, theme: t)
+        modeBarHost = bar.host
+        bar.body.addSubview(modeBar)
+        modeBar.translatesAutoresizingMaskIntoConstraints = false
+        fx.addSubview(bar.host)
+        bar.host.isHidden = !modeButtonsShown
         preview.body.addSubview(previewStack)
         sheetSurface.body.addSubview(sheet)
         stripSurface.body.addSubview(strip)
@@ -399,8 +454,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             rowView.leadingAnchor.constraint(equalTo: tray.body.leadingAnchor, constant: Shell.inset),
             rowView.topAnchor.constraint(equalTo: tray.body.topAnchor, constant: Shell.inset),
             list.host.topAnchor.constraint(equalTo: tray.host.bottomAnchor, constant: Shell.listGap), list.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor), lw, lh,
-            listStack.topAnchor.constraint(equalTo: list.body.topAnchor), listStack.leadingAnchor.constraint(equalTo: list.body.leadingAnchor),
-            listStack.trailingAnchor.constraint(equalTo: list.body.trailingAnchor),
+            listScroll.topAnchor.constraint(equalTo: list.body.topAnchor), listScroll.leadingAnchor.constraint(equalTo: list.body.leadingAnchor),
+            listScroll.trailingAnchor.constraint(equalTo: list.body.trailingAnchor), listScroll.bottomAnchor.constraint(equalTo: list.body.bottomAnchor),
+            listDoc.widthAnchor.constraint(equalTo: listScroll.contentView.widthAnchor),
+            listStack.topAnchor.constraint(equalTo: listDoc.topAnchor), listStack.leadingAnchor.constraint(equalTo: listDoc.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: listDoc.trailingAnchor), listStack.bottomAnchor.constraint(equalTo: listDoc.bottomAnchor),
+            modeBar.topAnchor.constraint(equalTo: bar.body.topAnchor), modeBar.leadingAnchor.constraint(equalTo: bar.body.leadingAnchor),
+            modeBar.trailingAnchor.constraint(equalTo: bar.body.trailingAnchor), modeBar.bottomAnchor.constraint(equalTo: bar.body.bottomAnchor),
+            bar.host.widthAnchor.constraint(equalToConstant: ModeBar.barWidth), bar.host.heightAnchor.constraint(equalToConstant: ModeBar.barHeight),
+            bar.host.leadingAnchor.constraint(equalTo: tray.host.trailingAnchor, constant: 8), bar.host.centerYAnchor.constraint(equalTo: tray.host.centerYAnchor),
             preview.host.topAnchor.constraint(equalTo: list.host.topAnchor), preview.host.leadingAnchor.constraint(equalTo: list.host.trailingAnchor, constant: Shell.sideGap),
             preview.host.widthAnchor.constraint(equalToConstant: Shell.previewWidth),
             previewStack.topAnchor.constraint(equalTo: preview.body.topAnchor, constant: 12),
@@ -476,6 +538,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         openWithPath = ""
         pendingAnswers = 0
         scroll = 0
+        modeButtonsShown = false
+        extraSide = nil
         aliasField.stringValue = ""
         focus = 0
         actionIdx = 0
@@ -491,7 +555,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let f = screen?.visibleFrame, !wasVisible, let r = beside {
             placeBeside(r, in: f)
         } else if let f = screen?.visibleFrame, !wasVisible {
-            setDrawnTopLeft(NSPoint(x: f.midX - drawnFrame.width / 2, y: f.minY + f.height * 0.78))
+            if let saved = place(on: screen) {
+                setDrawnTopLeft(clampedTopLeft(NSPoint(x: saved.x, y: saved.y), in: f))
+            } else {
+                setDrawnTopLeft(NSPoint(x: f.midX - drawnFrame.width / 2, y: f.minY + f.height * 0.78))
+            }
         }
         // A show during the closing shrink brings the face back to full size with the fade.
         backdrop.resetScale()
@@ -584,7 +652,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Opening an app or Finder from a command moves the keyboard away before the tile's press has finished; the panel then closes when it has.
-    func windowDidResignKey(_ notification: Notification) { if !previewing && !staysOpen && !pulsing { hide() } }
+    func windowDidResignKey(_ notification: Notification) { if !previewing && !staysOpen && !pulsing && !draggingOut { hide() } }
 
     /// A theme picked in Settings shows on the open panel, so its crossfade can be watched; the panel does not take focus from Settings.
     func preview(_ t: Theme, beside settings: NSRect?) {
@@ -915,10 +983,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if on && animateIn { p.slideIn() }
         }
 
+        hover.isHidden = true
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         var selectedRow: RowView?
-        func add(icon: NSImage? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool) {
+        func add(icon: NSImage? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool, role: MouseRole? = nil) {
             let row = RowView(theme: theme, icon: icon, leadingKeycap: leadingKeycap, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+            row.mouseRole = role
             listStack.addArrangedSubview(row)
             if selected { selectedRow = row }
         }
@@ -935,13 +1005,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if confirming != nil {
             // The strip takes the list's place until Return or Esc.
         } else if mode == .leader {
-            note(leaderTrail, color: theme.secondary)
+            listStack.addArrangedSubview(BreadcrumbView(parts: ["Leader"] + leaderPath.map { String($0) }, theme: theme, folder: false))
             let level = leaderLevel
             if !leaderProblems.isEmpty {
                 note(leaderProblems.prefix(2).joined(separator: "\n") + " Edit leader.txt in the data folder.", color: theme.accent, wraps: true)
             }
             if level.isEmpty { add(title: "No leader keys. Add some to leader.txt.", selected: false) }
-            for n in level { add(leadingKeycap: String(n.key), title: n.label, badge: n.subtitle, trailing: n.isGroup ? RowView.groupChevron : nil, twoLines: true, selected: false) }
+            for n in level { add(leadingKeycap: String(n.key), title: n.label, badge: n.subtitle, trailing: n.isGroup ? RowView.groupChevron : nil, twoLines: true, selected: false, role: .leader(n.key)) }
         } else if mode == .emoji {
             let head = !hasQuery ? "Frequently used" : emojiItems.isEmpty ? "No emoji for “\(field.stringValue)”" : "\(emojiItems.count) \(emojiItems.count == 1 ? "emoji" : "emojis") · “\(field.stringValue)”"
             note(head, color: theme.secondary)
@@ -963,12 +1033,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 }
                 last = a.group
                 let glyph = NSImage(systemSymbolName: a.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-                add(icon: glyph, title: a.title, keys: a.keys.map(KeycapStack.split) ?? [], danger: a.destructive, action: true, query: actionFilter, selected: i == actionIdx)
+                add(icon: glyph, title: a.title, keys: a.keys.map(KeycapStack.split) ?? [], danger: a.destructive, action: true, query: actionFilter, selected: i == actionIdx, role: .action(i))
             }
         } else if focus == 2 && act == .openWith {
             if let h = hit { note("Open “\(h.name)” with", color: theme.secondary) }
             for (i, u) in openWithApps.enumerated() {
-                add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "Default for this file" : Self.shortPath(u.path), twoLines: true, selected: i == owIdx)
+                add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "Default for this file" : Self.shortPath(u.path), twoLines: true, selected: i == owIdx, role: .openWith(i))
             }
             if openWithApps.isEmpty { add(title: "No app can open this file", selected: false) }
         } else if focus == 2 && act == .alias, hit != nil {
@@ -995,7 +1065,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     caption(hasQuery ? "\(results.count) \(results.count == 1 ? "result" : "results") · “\(field.stringValue)”" : "\(results.count) \(results.count == 1 ? "copy" : "copies") · newest first")
                 }
             } else if browsing {
-                caption(trail(), head: true)
+                let parts = trailParts()
+                if parts.isEmpty { caption(trail(), head: true) } else { listStack.addArrangedSubview(BreadcrumbView(parts: parts, theme: theme, folder: true)) }
             } else if let a = pendingAlias {
                 caption("Alias “\(a)” · choose what it opens")
             } else if !hasQuery && !results.isEmpty {
@@ -1013,7 +1084,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     for (i, alt) in textAlso.enumerated() {
                         let glyph = NSImage(systemSymbolName: alt.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
                         glyph?.isTemplate = true
-                        add(icon: glyph, title: alt.label, trailing: alt.value, selected: textAlsoSel == i)
+                        add(icon: glyph, title: alt.label, trailing: alt.value, selected: textAlsoSel == i, role: .textAlt(i))
                     }
                 }
             } else if mode != .clipboard && results.isEmpty && !browsing && hasQuery && pendingAnswers > 0 {
@@ -1032,29 +1103,27 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if !rows.isEmpty {
                     note("USE “\(words)” WITH", color: theme.secondary, weight: .semibold)
                     for (i, f) in rows.enumerated() {
-                        add(icon: Self.fallbackIcon(f), title: f.title(words), trailing: i == fallbackIdx ? "↵" : nil, keycap: true, selected: i == fallbackIdx)
+                        add(icon: Self.fallbackIcon(f), title: f.title(words), trailing: i == fallbackIdx ? "↵" : nil, keycap: true, selected: i == fallbackIdx, role: .fallback(i))
                     }
                 }
             }
-            // A long list (a folder's children) shows a window of rows that follows the selection.
+            // Every row is in the list; the surface shows eight and the rest scroll.
             if mode != .text {
-                if sel < scroll { scroll = sel } else if sel >= scroll + Self.maxRows { scroll = sel - Self.maxRows + 1 }
-                scroll = max(0, min(scroll, results.count - Self.maxRows))
-                for (i, h) in results.enumerated() where i >= scroll && i < scroll + Self.maxRows && !listHeld {
+                for (i, h) in results.enumerated() where !listHeld {
                     if h.isClip {
                         let thumb = clipEntry(h).flatMap { history?.thumbPath($0) }.flatMap { Self.picture($0) }
                         // Every row has an icon, so titles line up: the thumbnail of a picture, a symbol for text and a link.
                         let symbol = clipEntry(h).map { ClipboardHistory.kind($0) == "link" ? "link" : "doc.text" } ?? "doc.text"
-                        add(icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true, selected: i == sel)
+                        add(icon: thumb ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil), title: h.name, badge: h.subtitle, twoLines: true, selected: i == sel, role: .result(i))
                         continue
                     }
                     if h.isPlugin {
-                        add(title: h.name, badge: h.subtitle, selected: i == sel)
+                        add(title: h.name, badge: h.subtitle, selected: i == sel, role: .result(i))
                         continue
                     }
                     let trailText = h.reason == "alias" ? "alias \(field.stringValue.trimmingCharacters(in: .whitespaces))" : h.isFolder ? RowView.groupChevron : nil
                     add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), trailing: trailText,
-                        query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel)
+                        query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel, role: .result(i))
                 }
             }
         }
@@ -1064,7 +1133,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         // Full-width rows by constraint: an NSStackView has no width alignment for a vertical stack.
         let inner = listStack.edgeInsets.left + listStack.edgeInsets.right
         for v in listStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -inner).isActive = true }
-        listStack.edgeInsets.top = listStack.arrangedSubviews.first is CaptionView ? 0 : Shell.listPadBottom
+        listStack.edgeInsets.top = (listStack.arrangedSubviews.first is CaptionView || listStack.arrangedSubviews.first is BreadcrumbView) ? 0 : Shell.listPadBottom
         setTrayWidth(trayWidth, animated: animated && moves && panel.isVisible && max(trayWidth, listWidth) >= (trayWidthC?.constant ?? 0))
         trayHeightC?.constant = trayHeight
         listWidthC?.constant = listWidth
@@ -1072,13 +1141,17 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         setShown(previewHost, previewEntry != nil, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
         if let c = confirming { fillStrip(c) }
         setShown(stripHost, confirming != nil, slide: CGPoint(x: 0, y: 8), duration: Shell.stripDuration)
-        if let rows = menu, let h = hit {
+        if let extra = extraSide {
+            side.set(name: extra.title, lines: extra.lines, selected: -1, theme: theme, mode: mode)
+        } else if let rows = menu, let h = hit {
             side.set(name: h.name, lines: rows.map { SidePanelView.Line(symbol: $0.symbol, title: $0.title, value: $0.value, danger: $0.danger, separated: $0.separated) }, selected: menuIdx, theme: theme, mode: mode)
         }
-        setShown(sideHost, menu != nil && hit != nil, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
+        let sideOn = extraSide != nil || (menu != nil && hit != nil)
+        setShown(sideHost, sideOn, slide: CGPoint(x: -10, y: 0), duration: Shell.sideDuration)
         listStack.layoutSubtreeIfNeeded()
-        // The list is as tall as its rows; the loose preview panel sizes to its own content beside it; the window stays tall enough for both.
-        let listH = hasRows ? listStack.fittingSize.height : 0
+        // The surface shows at most eight rows; a longer list scrolls inside it, and the window keeps today's height.
+        let contentH = hasRows ? listStack.fittingSize.height : 0
+        let listH = hasRows ? min(contentH, Shell.listMaxHeight) : 0
         let previewH = previewEntry == nil ? 0 : previewStack.fittingSize.height + 24
         let grows = animated && moves && panel.isVisible
         setListHeight(listH, animated: grows, appearing: hasRows && !listWasShown)
@@ -1090,8 +1163,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         windowMargin = backdrop.margin
         f.size.height = trayHeight + Shell.listGap + max(Shell.listMaxHeight, listH, previewH) + m2
         // A side panel (⌘K or Clipboard Preview) hangs off the list's right edge; the window grows symmetrically so the tray and list stay centred.
-        let sideW = menu != nil ? (Shell.sideWidth + Shell.sideGap) : previewEntry != nil ? (Shell.previewWidth + Shell.sideGap) : 0
-        f.size.width = max(trayWidth, listWidth) + m2 + 2 * sideW
+        // Mode buttons do the same, so a pointer move does not shove the tray sideways.
+        let sideW = sideOn ? (Shell.sideWidth + Shell.sideGap) : previewEntry != nil ? (Shell.previewWidth + Shell.sideGap) : 0
+        let barExtra: CGFloat = modeButtonsShown ? ModeBar.barWidth + 8 : 0
+        f.size.width = max(trayWidth, listWidth) + m2 + 2 * sideW + 2 * barExtra
         f.origin = NSPoint(x: mid - f.width / 2, y: top + windowMargin - f.height)
         let chosen = selectedRow
         // The window takes its new size at once; only the tray's width, the list's own surface and the ring glide.
@@ -1100,8 +1175,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         backdrop.pivot = CGPoint(x: backdrop.bounds.midX, y: backdrop.bounds.maxY - backdrop.margin - trayHeight / 2)
         paintRing(animated: ringGlides && moves && panel.isVisible)
         ringGlides = false
-        for (i, p) in panes.enumerated() { p.setFocused(i == focus) }
+        for (i, p) in panes.enumerated() {
+            p.setFocused(i == focus)
+            p.mouseRole = .tile(i)
+        }
+        panes[0].setChipHovered(false)
+        modeBar.apply(theme, current: mode)
+        modeBarHost?.isHidden = !modeButtonsShown
         moveHighlight(to: chosen)
+        if sel != lastScrolledSel || results.count != lastScrolledCount, let chosen {
+            let r = chosen.convert(chosen.bounds, to: listDoc)
+            listScroll.contentView.scrollToVisible(r)
+            lastScrolledSel = sel
+            lastScrolledCount = results.count
+        }
         highlight.layer?.backgroundColor = ((chosen?.isDanger ?? false) ? Shell.destructiveFill(theme) : Shell.rowFill(mode, theme)).cgColor
         // The ⌘K filter holds the keyboard only while the side panel shows; when it goes, the typing returns to the tile that had it.
         // Hiding the panel above has already taken the keyboard from its filter, so the flag, not the field editor, says it was held.
@@ -1242,11 +1329,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// "Documents › Projects › launcher": path components separated by › (dropping a leading ~/ or /).
     private func trail() -> String {
-        guard let dir = levels.last?.dir else { return "" }
+        let parts = trailParts()
+        return parts.isEmpty ? (levels.last.map { Self.shortPath($0.dir) } ?? "") : parts.joined(separator: " › ")
+    }
+
+    private func trailParts() -> [String] {
+        guard let dir = levels.last?.dir else { return [] }
         let short = Self.shortPath(dir)
         let trimmed = short.hasPrefix("~/") ? String(short.dropFirst(2)) : short.hasPrefix("/") ? String(short.dropFirst()) : short
         let parts = trimmed.split(separator: "/").map(String.init)
-        return parts.isEmpty ? short : parts.joined(separator: " › ")
+        return parts.isEmpty ? [short] : parts
     }
 
     /// The highlight lands on the chosen row within one frame: it glides for no key, so a held arrow never trails behind.
@@ -1336,6 +1428,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         listStack.arrangedSubviews.compactMap { v -> String? in
             if let f = v as? NSTextField { return f.stringValue }
             if let c = v as? CaptionView { return c.text }
+            if let b = v as? BreadcrumbView { return b.text }
             if let e = v as? EmptyStateView { return e.title + " | " + e.detail }
             if let h = v as? CenteredHint { return h.lines.joined(separator: " | ") }
             if let g = v as? SectionView { return "# " + g.text }
@@ -1487,7 +1580,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Another app taking the keyboard, as the window hears it.
     func debugResignKey() { windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification)) }
     var debugPulsing: Bool { pulsing }
-    var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? CaptionView)?.text ?? (v as? EmptyStateView)?.title ?? (v as? CenteredHint)?.lines.first ?? (v as? RowView)?.title } }
+    var debugList: [String] { listStack.arrangedSubviews.compactMap { v in (v as? NSTextField)?.stringValue ?? (v as? CaptionView)?.text ?? (v as? BreadcrumbView)?.text ?? (v as? EmptyStateView)?.title ?? (v as? CenteredHint)?.lines.first ?? (v as? RowView)?.title } }
 
     /// The panel's alpha as the window has it now.
     var debugAlpha: CGFloat { panel.alphaValue }
@@ -1733,7 +1826,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             t.preferredMaxLayoutWidth = inner
             body = t
         }
-        let keys = NSStackView(views: [("Paste", "↵", false), ("Copy again", "⌘C", false), (e.pinned ? "Unpin" : "Pin", "⌘P", false), ("Delete", "⌘⌫", true)].map { title, key, danger in
+        let roles: [MouseRole] = [.previewPaste, .previewCopy, .previewPin, .previewDelete]
+        let keys = NSStackView(views: [("Paste", "↵", false), ("Copy again", "⌘C", false), (e.pinned ? "Unpin" : "Pin", "⌘P", false), ("Delete", "⌘⌫", true)].enumerated().map { i, item in
+            let (title, key, danger) = item
             let l = NSTextField(labelWithString: title)
             l.font = theme.font(-2)
             l.textColor = danger ? Shell.destructiveInk(theme) : theme.text
@@ -1744,6 +1839,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let r = NSStackView(views: [l, spacer, cap])
             r.spacing = 8
             r.widthAnchor.constraint(equalToConstant: inner).isActive = true
+            r.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+            r.mouseRole = roles[i]
+            r.setAccessibilityElement(true)
+            r.setAccessibilityRole(.button)
+            r.setAccessibilityLabel(title)
             return r
         })
         keys.orientation = .vertical
@@ -1807,15 +1907,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return true
         }
         guard let c = e.charactersIgnoringModifiers?.lowercased().first, e.charactersIgnoringModifiers?.count == 1 else { return true }
-        guard let node = leaderLevel.first(where: { $0.key == c }) else {
-            shakeTray()
-            notify("No key “\(c)” here", typed: "", path: "")
-            return true
-        }
-        if node.isGroup { leaderPath.append(c); refresh(); return true }
-        let opened = node.target.map { leaderOpen($0) } ?? false
-        notify(opened ? "Opened \(node.label)" : "Could not open \(node.label)", typed: "", path: "")
-        if opened { finish() }
+        activateLeader(c)
         return true
     }
 
@@ -2254,7 +2346,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .open:
             core.learn(typed, path: hit.path)
             remember(typed, hit)
-            Self.openItem(hit.path)
+            openPath(hit.path)
             notify("Opened \(hit.name)", typed: typed, path: hit.path)
         case .openWith:
             guard openWithApps.indices.contains(owIdx) else { return }
@@ -2269,7 +2361,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .show:
             core.learn(typed, path: hit.path)
             remember(typed, hit)
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            revealPath(hit.path)
             notify("Showed \(hit.name) in Finder", typed: typed, path: hit.path)
         case .copyPath:
             pasteboard.clearContents()
@@ -2389,6 +2481,523 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         return true
     }
+
+    // MARK: pointer
+
+    /// One recognizer for every pointer gesture. A click outside an open layer never confirms the strip: it only closes that layer, or the panel when the click is in the clear margin.
+    private func handlePointer(_ e: NSEvent) -> Bool {
+        if e.type == .scrollWheel { return false }
+        if e.type == .leftMouseDown, panel.contentView?.hitTest(e.locationInWindow) is NSScroller { return false }
+        let p = e.locationInWindow
+        switch e.type {
+        case .mouseMoved, .mouseEntered:
+            let inside = panel.contentView?.bounds.contains(p) == true
+            if inside != modeButtonsShown {
+                modeButtonsShown = inside
+                refresh(animated: false)
+            }
+            if inside { paintHover(p) }
+            else { clearHover() }
+            return true
+        case .mouseExited:
+            if modeButtonsShown { modeButtonsShown = false; refresh(animated: false) }
+            clearHover()
+            return true
+        case .rightMouseDown:
+            rightClick(p)
+            return true
+        case .leftMouseDown:
+            let landed = role(at: p)
+            debugPointerRole = String(describing: landed)
+            press = (p, landed, e)
+            dragStarted = false
+            return true
+        case .leftMouseDragged:
+            guard let press else { return true }
+            let delta = NSPoint(x: p.x - press.point.x, y: p.y - press.point.y)
+            if !dragStarted, hypot(delta.x, delta.y) > 4 {
+                dragStarted = true
+                beginDrag(press, event: e)
+                // A real drag is modal from here. A synthetic one has only this event, so the window moves on the same one.
+                if usesSyntheticDrag, isWindowDrag(press.role) {
+                    shiftWindow(by: delta)
+                    self.press?.point = p
+                }
+            } else if dragStarted, usesSyntheticDrag, isWindowDrag(press.role) {
+                shiftWindow(by: delta)
+                self.press?.point = p
+            }
+            return true
+        case .leftMouseUp:
+            let was = press
+            let dragged = dragStarted
+            press = nil
+            dragStarted = false
+            if dragged {
+                if usesSyntheticDrag, let was, isWindowDrag(was.role) { savePlace() }
+                return true
+            }
+            guard let was else { return true }
+            if e.clickCount >= 2 { doubleClick(was.role, at: was.point) } else { singleClick(was.role, at: was.point) }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func singleClick(_ role: MouseRole?, at p: NSPoint) {
+        if recording { recording = false; refresh(); return }
+        if confirming != nil {
+            if role == .stripConfirm { performConfirm() }
+            else if insideSurface(p) { confirming = nil; refresh() }
+            else { hide() }
+            return
+        }
+        if menu != nil || extraSide != nil {
+            if case .side(let i) = role { runSide(i) }
+            else if insideSurface(p) { closeSide() }
+            else { hide() }
+            return
+        }
+        if let i = emojiAt(p) {
+            emojiSel = i
+            refresh(animated: false)
+            return
+        }
+        if !insideSurface(p) { hide(); return }
+        guard let role else { return }
+        switch role {
+        case .result(let i):
+            if isChevron(at: p), results.indices.contains(i), results[i].isFolder {
+                sel = i
+                enterFolder()
+                return
+            }
+            sel = i
+            actionIdx = 0
+            textAlsoSel = nil
+            revealList()
+            refresh(animated: false)
+        case .textAlt(let i):
+            textAlsoSel = i
+            refresh(animated: false)
+        case .fallback(let i):
+            fallbackIdx = i
+            refresh(animated: false)
+            run()
+        case .action(let i):
+            actionIdx = i
+            refresh(animated: false)
+            run()
+        case .openWith(let i):
+            owIdx = i
+            refresh(animated: false)
+            run()
+        case .leader(let c):
+            activateLeader(c)
+        case .crumb(let i):
+            jumpCrumb(i)
+        case .leaderCrumb(let i):
+            guard i < leaderPath.count else { return }
+            leaderPath = Array(leaderPath.prefix(i))
+            refresh()
+        case .tile(let i):
+            if i == focus, i == 1 || i == 2 { run() }
+            else if i != focus { setFocus(i) }
+        case .chip:
+            break
+        case .mode(let m):
+            setMode(m)
+        case .stripConfirm, .stripCancel:
+            break
+        case .side(let i):
+            runSide(i)
+        case .previewPaste:
+            runClipboard()
+        case .previewCopy:
+            copyAgain()
+        case .previewPin:
+            pinClipboard()
+        case .previewDelete:
+            deleteClipboard()
+        case .tray:
+            break
+        }
+    }
+
+    private func doubleClick(_ role: MouseRole?, at p: NSPoint) {
+        if confirming != nil || menu != nil || extraSide != nil || recording { return }
+        if let i = emojiAt(p) {
+            emojiSel = i
+            runEmoji(paste: false)
+            return
+        }
+        switch role {
+        case .result(let i):
+            sel = i
+            textAlsoSel = nil
+            revealList()
+            refresh(animated: false)
+            run()
+        case .textAlt(let i):
+            textAlsoSel = i
+            refresh(animated: false)
+            run()
+        default:
+            singleClick(role, at: p)
+        }
+    }
+
+    private func rightClick(_ p: NSPoint) {
+        if recording { recording = false; refresh(); return }
+        if confirming != nil { confirming = nil; refresh(); return }
+        if panes[0].chipContains(p) {
+            showChipMenu(at: p)
+            return
+        }
+        if let i = emojiAt(p) {
+            emojiSel = i
+            openEmojiSide()
+            return
+        }
+        if case .result(let i) = role(at: p), results.indices.contains(i) {
+            sel = i
+            actionIdx = 0
+            textAlsoSel = nil
+            revealList()
+            let h = results[i]
+            if mode == .clipboard { openClipboardSide() }
+            else if mode == .text || h.isText { openTextSide() }
+            else if !h.isPlugin { refresh(animated: false); toggleMenu(h) }
+            else { refresh(animated: false) }
+            return
+        }
+        if menu != nil || extraSide != nil { closeSide(); return }
+        if !insideSurface(p) { hide() }
+    }
+
+    private func runSide(_ i: Int) {
+        if let extra = extraSide {
+            extraSide = nil
+            extra.run(i)
+            return
+        }
+        if let rows = menu, rows.indices.contains(i) { runMenu(rows[i]) }
+    }
+
+    private func closeSide() {
+        menu = nil
+        extraSide = nil
+        refresh()
+    }
+
+    private func openClipboardSide() {
+        guard results.indices.contains(sel), let e = clipEntry(results[sel]) else { return }
+        menu = nil
+        extraSide = (e.image == nil ? "Clipboard" : "Picture", [
+            SidePanelView.Line(symbol: "doc.on.clipboard", title: "Paste", value: "↵", danger: false, separated: false),
+            SidePanelView.Line(symbol: "doc.on.doc", title: "Copy again", value: "⌘C", danger: false, separated: false),
+            SidePanelView.Line(symbol: e.pinned ? "pin.slash" : "pin", title: e.pinned ? "Unpin" : "Pin", value: "⌘P", danger: false, separated: false),
+            SidePanelView.Line(symbol: "trash", title: "Delete", value: "⌘⌫", danger: true, separated: true),
+        ], { [weak self] i in
+            switch i {
+            case 0: self?.runClipboard()
+            case 1: self?.copyAgain()
+            case 2: self?.pinClipboard()
+            default: self?.deleteClipboard()
+            }
+        })
+        refresh()
+    }
+
+    private func openEmojiSide() {
+        menu = nil
+        extraSide = ("Emoji", [
+            SidePanelView.Line(symbol: "doc.on.doc", title: "Copy", value: "↵", danger: false, separated: false),
+            SidePanelView.Line(symbol: "doc.on.clipboard", title: "Paste", value: "⌘↵", danger: false, separated: false),
+        ], { [weak self] i in self?.runEmoji(paste: i == 1) })
+        refresh()
+    }
+
+    private func openTextSide() {
+        menu = nil
+        extraSide = ("Text", [
+            SidePanelView.Line(symbol: "doc.on.doc", title: "Copy answer", value: "↵", danger: false, separated: false),
+            SidePanelView.Line(symbol: "doc.on.clipboard", title: "Paste", value: "⌘↵", danger: false, separated: false),
+            SidePanelView.Line(symbol: "arrow.right", title: "Use as subject", value: "→", danger: false, separated: false),
+            SidePanelView.Line(symbol: "textformat", title: "UPPERCASE", value: "⌘U", danger: false, separated: false),
+        ], { [weak self] i in
+            guard let self else { return }
+            self.actionIdx = i
+            self.focus = 1
+            self.run()
+        })
+        refresh()
+    }
+
+    private func showChipMenu(at p: NSPoint) {
+        debugChipMenuShown = true
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "Settings…", action: #selector(openSettingsFromChip), keyEquivalent: ",")
+        item.keyEquivalentModifierMask = .command
+        item.target = self
+        menu.addItem(item)
+        chipMenu = menu
+        if debugDismissMenus {
+            let timer = Timer(timeInterval: 0.05, repeats: false) { _ in menu.cancelTracking() }
+            RunLoop.current.add(timer, forMode: .eventTracking)
+        }
+        let local = panel.contentView?.convert(p, from: nil) ?? p
+        menu.popUp(positioning: nil, at: local, in: panel.contentView)
+    }
+
+    func debugCancelChipMenu() { chipMenu?.cancelTracking() }
+    var debugChipMenuTitles: [String] { chipMenu?.items.map(\.title) ?? [] }
+
+    @objc private func openSettingsFromChip() { hide(); onSettings?() }
+
+    private func role(at p: NSPoint) -> MouseRole? {
+        var v = panel.contentView?.hitTest(p)
+        while let cur = v {
+            if let r = cur.mouseRole { return r }
+            v = cur.superview
+        }
+        if let tray = trayHost, !tray.isHidden, tray.convert(tray.bounds, to: nil).contains(p) { return .tray }
+        return nil
+    }
+
+    private func emojiAt(_ p: NSPoint) -> Int? {
+        var v = panel.contentView?.hitTest(p)
+        while let cur = v {
+            if let g = cur as? EmojiGrid { return g.index(at: p) }
+            v = cur.superview
+        }
+        return nil
+    }
+
+    private func insideSurface(_ p: NSPoint) -> Bool {
+        for host in [trayHost, listHost, previewHost, stripHost, sideHost, sheetHost, modeBarHost] {
+            guard let host, !host.isHidden, host.alphaValue > 0.01 else { continue }
+            if host.convert(host.bounds, to: nil).contains(p) { return true }
+        }
+        return false
+    }
+
+    private func isChevron(at p: NSPoint) -> Bool {
+        var v = panel.contentView?.hitTest(p)
+        while let cur = v {
+            if let row = cur as? RowView, row.trailing == RowView.groupChevron, let f = row.trailingField {
+                return f.convert(f.bounds, to: nil).insetBy(dx: -8, dy: -8).contains(p)
+            }
+            v = cur.superview
+        }
+        return false
+    }
+
+    private func isWindowDrag(_ role: MouseRole?) -> Bool {
+        switch role {
+        case .tray, .tile, .chip: return true
+        default: return false
+        }
+    }
+
+    private func beginDrag(_ press: (point: NSPoint, role: MouseRole?, event: NSEvent), event: NSEvent) {
+        if isWindowDrag(press.role) {
+            if usesSyntheticDrag { return }
+            panel.performDrag(with: press.event)
+            savePlace()
+            self.press = nil
+            return
+        }
+        guard let payload = dragPayload(press.role, at: press.point) else { return }
+        debugLastDrag = payload.label
+        if usesSyntheticDrag { return }
+        draggingOut = true
+        let item = NSDraggingItem(pasteboardWriter: payload.writer)
+        let row = listStack.arrangedSubviews.compactMap { $0 as? RowView }.first { $0.mouseRole == press.role }
+        let frame = row?.convert(row?.bounds ?? .zero, to: nil) ?? NSRect(origin: press.point, size: NSSize(width: 28, height: 28))
+        item.setDraggingFrame(listStack.convert(frame, from: nil), contents: nil)
+        listStack.beginDraggingSession(with: [item], event: press.event, source: self)
+    }
+
+    private func dragPayload(_ role: MouseRole?, at p: NSPoint) -> (label: String, writer: NSPasteboardWriting)? {
+        if let i = emojiAt(p), emojiItems.indices.contains(i) {
+            return (emojiItems[i].glyph, emojiItems[i].glyph as NSString)
+        }
+        guard case .result(let i) = role, results.indices.contains(i) else { return nil }
+        let h = results[i]
+        if h.isClip, let e = clipEntry(h) {
+            if let path = history?.previewPath(e) { return ((path as NSString).lastPathComponent, URL(fileURLWithPath: path) as NSURL) }
+            return (String(e.text.prefix(24)), e.text as NSString)
+        }
+        if !h.isPlugin, !h.isText, !h.path.isEmpty {
+            return (h.name, URL(fileURLWithPath: h.path) as NSURL)
+        }
+        return nil
+    }
+
+    private func shiftWindow(by delta: NSPoint) {
+        var f = panel.frame
+        f.origin.x += delta.x
+        f.origin.y += delta.y
+        panel.setFrame(f, display: true)
+    }
+
+    private func paintHover(_ p: NSPoint) {
+        clearHover()
+        let hit = role(at: p)
+        if case .mode(let m) = hit { modeBar.apply(theme, current: mode, hovered: m) }
+        else { modeBar.apply(theme, current: mode) }
+        panes[0].setChipHovered(panes[0].chipContains(p))
+        for (i, pane) in panes.enumerated() { pane.setPointerHover(hit == .tile(i)) }
+        guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.mouseRole == hit }), !row.isSelected else { return }
+        hover.frame = row.frame.insetBy(dx: 4, dy: 1)
+        hover.layer?.backgroundColor = Shell.hoverFill(theme).cgColor
+        hover.layer?.cornerRadius = highlight.layer?.cornerRadius ?? 10
+        hover.isHidden = false
+    }
+
+    private func clearHover() {
+        hover.isHidden = true
+        panes.forEach { $0.setPointerHover(false) }
+        panes[0].setChipHovered(false)
+    }
+
+    private func activateLeader(_ c: Character) {
+        guard let node = leaderLevel.first(where: { $0.key == c }) else {
+            shakeTray()
+            notify("No key “\(c)” here", typed: "", path: "")
+            return
+        }
+        if node.isGroup { leaderPath.append(c); refresh(); return }
+        let opened = node.target.map { leaderOpen($0) } ?? false
+        notify(opened ? "Opened \(node.label)" : "Could not open \(node.label)", typed: "", path: "")
+        if opened { finish() }
+    }
+
+    /// Pops back to the clicked path segment. Several leaves in one step, so the listing is read once.
+    private func jumpCrumb(_ i: Int) {
+        let parts = trailParts()
+        guard i < parts.count - 1, !levels.isEmpty else { return }
+        let backs = min(parts.count - 1 - i, levels.count)
+        var landed: Level?
+        for _ in 0..<backs { landed = levels.popLast() }
+        guard let landed else { return }
+        field.stringValue = landed.backQuery
+        if levels.isEmpty { setPlaceholder(field, mode.placeholder) }
+        field.currentEditor()?.selectedRange = NSRange(location: (landed.backQuery as NSString).length, length: 0)
+        if levels.isEmpty { update(query: landed.backQuery, keeping: landed.dir) } else { readListing(keeping: landed.dir) }
+    }
+
+    private func place(on screen: NSScreen?) -> PanelPlace? {
+        guard let key = screen.map(Self.screenKey) else { return nil }
+        return panelPlaces.first { $0.screen == key }
+    }
+
+    private func savePlace() {
+        guard let screen = panel.screen ?? NSScreen.main else { return }
+        let key = Self.screenKey(screen)
+        let origin = drawnFrame.origin
+        let top = NSPoint(x: origin.x, y: origin.y + drawnFrame.height)
+        let clamped = clampedTopLeft(top, in: screen.visibleFrame)
+        panelPlaces.removeAll { $0.screen == key }
+        panelPlaces.append(PanelPlace(screen: key, x: clamped.x, y: clamped.y))
+        onPlaces?(panelPlaces)
+    }
+
+    func resetPosition() {
+        panelPlaces = []
+        onPlaces?([])
+        guard panel.isVisible, let f = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        setDrawnTopLeft(NSPoint(x: f.midX - drawnFrame.width / 2, y: f.minY + f.height * 0.78))
+    }
+
+    private func clampedTopLeft(_ p: NSPoint, in visible: NSRect) -> NSPoint {
+        let size = drawnFrame.size
+        let x = min(max(p.x, visible.minX), max(visible.minX, visible.maxX - size.width))
+        let top = min(max(p.y, visible.minY + size.height), visible.maxY)
+        return NSPoint(x: x, y: top)
+    }
+
+    private static func screenKey(_ screen: NSScreen) -> String {
+        let f = screen.frame
+        return String(format: "%.0f,%.0f,%.0f,%.0f", f.minX, f.minY, f.width, f.height)
+    }
+
+    func debugPointer(_ type: NSEvent.EventType, at p: NSPoint, clicks: Int = 1) {
+        let pressure: Float = type == .leftMouseUp || type == .rightMouseUp ? 0 : 1
+        guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: clicks, pressure: pressure) else { return }
+        panel.sendEvent(e)
+    }
+
+    func debugScroll(at p: NSPoint, deltaY: CGFloat) {
+        // A scroll-wheel event has no public constructor that can name this window, so the proof builds one from a CGEvent and asks the list after the recognizer declines it.
+        let screen = panel.convertPoint(toScreen: p)
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(deltaY), wheel2: 0, wheel3: 0) else { return }
+        cg.location = screen
+        guard let e = NSEvent(cgEvent: cg) else { return }
+        if handlePointer(e) { return }
+        listScroll.scrollWheel(with: e)
+    }
+
+    var debugScrollOffset: CGFloat { listScroll.contentView.bounds.origin.y }
+    var debugModeButtons: Bool { modeButtonsShown && modeBarHost?.isHidden == false }
+    var debugSideOpen: Bool { sideHost?.isHidden == false }
+    var debugPlace: NSRect { drawnFrame }
+    var debugRowFrames: [(title: String, rect: NSRect)] {
+        listStack.arrangedSubviews.compactMap { v -> (String, NSRect)? in
+            guard let r = v as? RowView else { return nil }
+            return (r.title, r.convert(r.bounds, to: nil))
+        }
+    }
+    var debugModeFrames: [(title: String, rect: NSRect)] {
+        var out: [(String, NSRect)] = []
+        func walk(_ v: NSView) {
+            if case .mode(let m) = v.mouseRole { out.append((m.title, v.convert(v.bounds, to: nil))) }
+            v.subviews.forEach(walk)
+        }
+        if let host = modeBarHost { walk(host) }
+        return out
+    }
+    var debugChipFrame: NSRect? { panes[0].debugChipFrame }
+    var debugStripButtons: [String: NSRect] {
+        var out: [String: NSRect] = [:]
+        func walk(_ v: NSView) {
+            if v.mouseRole == .stripConfirm { out["Press again"] = v.convert(v.bounds, to: nil) }
+            if v.mouseRole == .stripCancel { out["Cancel"] = v.convert(v.bounds, to: nil) }
+            v.subviews.forEach(walk)
+        }
+        walk(strip)
+        return out
+    }
+    var debugEmojiSelected: String { emojiItems.indices.contains(emojiSel) ? emojiItems[emojiSel].glyph : "" }
+    var debugEmojiCell: NSPoint? {
+        guard emojiGrid.window != nil, !emojiItems.isEmpty else { return nil }
+        emojiGrid.layoutSubtreeIfNeeded()
+        return emojiGrid.convert(NSPoint(x: emojiGrid.bounds.midX, y: EmojiGrid.cellHeight / 2), to: nil)
+    }
+
+    /// Paints the hover wash on the first unselected row and returns its title, so a capture can measure that ink.
+    func debugHoverInk() -> (text: String, rect: NSRect, badge: (text: String, rect: NSRect)?)? {
+        let rows = listStack.arrangedSubviews.compactMap { $0 as? RowView }
+        guard let row = rows.first(where: { !$0.isSelected }) ?? rows.first, let title = row.titleField, !title.stringValue.isEmpty else { return nil }
+        hover.frame = row.frame.insetBy(dx: 4, dy: 1)
+        hover.layer?.backgroundColor = Shell.hoverFill(theme).cgColor
+        hover.layer?.cornerRadius = highlight.layer?.cornerRadius ?? 10
+        hover.isHidden = false
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        let badge = row.subtitleField.flatMap { f -> (String, NSRect)? in f.stringValue.isEmpty ? nil : (f.stringValue, f.convert(f.bounds, to: nil)) }
+        return (title.stringValue, title.convert(title.bounds, to: nil), badge)
+    }
+}
+
+extension PanelController: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        draggingOut = false
+        if operation != [] { hide() }
+    }
 }
 
 final class LatestGeneration: @unchecked Sendable {
@@ -2403,9 +3012,17 @@ final class LauncherPanel: NSPanel {
     var keyHandler: ((NSEvent) -> Bool)?
     /// Sees modifier changes, which are not key presses: holding ⌘ shows the shortcut sheet.
     var flagsHandler: ((NSEvent) -> Void)?
+    /// Every pointer event the panel answers. True means it was used, so the view under it does not see a click.
+    var pointerHandler: ((NSEvent) -> Bool)?
     override func sendEvent(_ event: NSEvent) {
         if event.type == .flagsChanged { MainActor.assumeIsolated { flagsHandler?(event) } }
         if event.type == .keyDown, MainActor.assumeIsolated({ keyHandler?(event) }) == true { return }
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .mouseMoved, .mouseEntered, .mouseExited:
+            if MainActor.assumeIsolated({ pointerHandler?(event) }) == true { return }
+        default:
+            break
+        }
         super.sendEvent(event)
     }
     override var canBecomeKey: Bool { true }
@@ -2558,6 +3175,7 @@ final class PaneView: NSView {
     func setChip(_ name: String?, color: NSColor) {
         hasChip = name != nil
         chip.isHidden = name == nil
+        chip.mouseRole = name == nil ? nil : .chip
         chipLabel.stringValue = name ?? ""
         chipDot.layer?.backgroundColor = color.cgColor
         placeIcon()
@@ -2571,6 +3189,24 @@ final class PaneView: NSView {
         textQueryLabel.textColor = on ? (hintShown ? c : t.text) : t.secondary
         detailLabel.textColor = c
         chipLabel.textColor = c
+    }
+
+    /// A light wash while the pointer is over this tile. It never moves the focus ring.
+    func setPointerHover(_ on: Bool) {
+        guard let t = theme else { return }
+        let base = t.pane
+        layer?.backgroundColor = (on ? base.blended(withFraction: 0.35, of: Shell.hoverFill(t)) ?? base : base).cgColor
+    }
+
+    func chipContains(_ windowPoint: NSPoint) -> Bool {
+        guard !chip.isHidden else { return false }
+        return chip.convert(chip.bounds, to: nil).insetBy(dx: -4, dy: -6).contains(windowPoint)
+    }
+
+    func setChipHovered(_ on: Bool) {
+        guard let t = theme, !chip.isHidden else { return }
+        let base = t.isDark ? NSColor.black.withAlphaComponent(0.22) : NSColor.white.withAlphaComponent(0.6)
+        chip.layer?.backgroundColor = (on ? Shell.hoverFill(t) : base).cgColor
     }
 
     func apply(_ t: Theme) {
@@ -2762,6 +3398,7 @@ final class PaneView: NSView {
         return inside && (chip.isHidden || iconView.isHidden || iconView.frame.maxY <= chip.frame.minY)
     }
     var debugChip: (text: String, dot: NSColor?)? { chip.isHidden ? nil : (chipLabel.stringValue, chipDot.layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }) }
+    var debugChipFrame: NSRect? { chip.isHidden ? nil : chip.convert(chip.bounds, to: nil) }
     var debugEdge: CGFloat { edge }
     var debugUnderlined: String {
         let a = nameLabel.attributedStringValue
@@ -2861,6 +3498,8 @@ final class RowView: NSView {
     private(set) var leadingKeycapBox: NSView?
     /// Whether the row does something that cannot be undone: its text is red, and when chosen its fill is.
     let isDanger: Bool
+    /// The chosen row. The pointer wash never covers it.
+    let isSelected: Bool
     /// The keycaps at the right, one per key.
     let keyCaps: [String]
     /// A selection ink that is light reads best as white on the deepened fill; a dark one (phosphor on amber) stays as the theme has it.
@@ -2878,6 +3517,7 @@ final class RowView: NSView {
         self.badge = badge
         self.leadingKeycap = leadingKeycap
         self.trailing = trailing
+        self.isSelected = selected
         self.keycap = keycap
         self.isDanger = danger
         self.keyCaps = keys

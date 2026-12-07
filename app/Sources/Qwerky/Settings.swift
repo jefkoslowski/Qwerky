@@ -23,6 +23,8 @@ protocol SettingsHost: AnyObject {
     func rebuildIndex()
     var isRebuildingIndex: Bool { get }
     func resetSettings()
+    /// Forgets a dragged panel position and puts the open panel back in the centre.
+    func resetPanelPosition()
     /// Whether this build knows where to look for updates (set when it was built).
     var updatesAvailable: Bool { get }
     var updateStatus: String { get }

@@ -31,6 +31,7 @@ extension SettingsController {
                 row("Default mode", control: popup(modes.map(\.title), selected: modes.firstIndex(of: p.defaultMode) ?? 0, accessibility: "Default mode") { [unowned self] i in host.change { $0.defaultMode = modes[i] } }),
                 row("Reopen with the last command", "Search opens with what you last ran, ready for Return.", control: toggle(p.reopenLastCommand, accessibility: "Reopen with the last command") { [unowned self] on in host.change { $0.reopenLastCommand = on } }),
                 row("Show results", control: segmented(["As you type", "After a pause"], selected: p.resultsAfterPause ? 1 : 0, accessibility: "Show results") { [unowned self] i in host.change { $0.resultsAfterPause = (i == 1) } }),
+                row("Reset Position", "Puts the panel back in the centre of the screen.", control: button("Reset Position", accessibility: "Reset Position") { [unowned self] in host.resetPanelPosition() }),
             ]),
             header("Updates"),
             group([
