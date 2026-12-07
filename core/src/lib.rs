@@ -37,13 +37,15 @@ pub struct Hit {
     pub reason: &'static str,
     /// "app", "file" or "folder"
     pub kind: &'static str,
+    /// Positions (Unicode scalars) of `name` that the query matched, ascending; empty for alias and learned hits.
+    pub indices: Vec<u32>,
 }
 
 /// An app with its lowercase name prepared once, so a keystroke does no allocation per app.
 struct Prepared {
     item: AppItem,
     lower: String,
-    /// Lowercase localized names; a query may match any of them.
+    /// Folded localized names; a query may match any of them.
     localized: Vec<String>,
 }
 
@@ -137,7 +139,30 @@ pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
     out
 }
 
-/// A trimmed lowercase query with the pieces every name is compared against, made once per search.
+/// Lowercase form of one character for matching, or None for a combining mark, which is dropped.
+/// Every other character maps to exactly one, so a folded name lines up with its raw characters one to one.
+pub(crate) fn fold_char(c: char) -> Option<char> {
+    if ('\u{300}'..='\u{36F}').contains(&c) {
+        return None;
+    }
+    let l = c.to_lowercase().next().unwrap_or(c);
+    if l.is_ascii() {
+        return Some(l);
+    }
+    const GROUPS: &[(&str, char)] = &[
+        ("àáâãäåāăą", 'a'), ("çćĉċč", 'c'), ("ďđ", 'd'), ("èéêëēĕėęě", 'e'), ("ĝğġģ", 'g'), ("ĥħ", 'h'), ("ìíîïĩīĭįı", 'i'),
+        ("ĵ", 'j'), ("ķ", 'k'), ("ĺļľŀł", 'l'), ("ñńņň", 'n'), ("òóôõöøōŏő", 'o'), ("ŕŗř", 'r'), ("śŝşšß", 's'), ("ţťŧ", 't'),
+        ("ùúûüũūŭůűų", 'u'), ("ŵ", 'w'), ("ýÿŷ", 'y'), ("źżž", 'z'),
+    ];
+    Some(GROUPS.iter().find(|(set, _)| set.contains(l)).map_or(l, |(_, base)| *base))
+}
+
+/// The lowercase, accent-free form every name and query is compared in ("Relatório" -> "relatorio").
+pub(crate) fn fold(s: &str) -> String {
+    s.chars().filter_map(fold_char).collect()
+}
+
+/// A trimmed folded query with the pieces every name is compared against, made once per search.
 pub(crate) struct Query {
     pub(crate) q: String,
     toks: Vec<String>,
@@ -147,7 +172,7 @@ pub(crate) struct Query {
 
 impl Query {
     pub(crate) fn new(q: &str) -> Self {
-        let q = q.trim().to_lowercase();
+        let q = fold(q.trim());
         Query { toks: q.split_whitespace().map(String::from).collect(), letters: q.chars().filter(|c| !c.is_whitespace()).collect(), q }
     }
 
@@ -162,50 +187,179 @@ impl Query {
     }
 }
 
-fn words(n: &str) -> impl Iterator<Item = &str> {
-    n.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+/// One matchable character of a name: its folded form, where it sits in the raw name, and whether a word starts here.
+struct Ch {
+    c: char,
+    /// Index in scalars of the raw name.
+    at: u32,
+    start: bool,
 }
 
-/// Base match tier of the query against the lowercase name `n`; None when it does not match.
-pub(crate) fn base_score(q: &Query, n: &str) -> Option<f64> {
+/// The name's matchable characters. A word starts after anything that is not a letter or digit, at a capital after a lowercase letter or
+/// digit ("ActivityMonitor"), and at the last capital of a run before a lowercase letter ("HTTPServer" -> HTTP, Server).
+fn chars_of(raw: &str) -> Vec<Ch> {
+    let mut out: Vec<Ch> = Vec::with_capacity(raw.len());
+    let mut prev: Option<char> = None;
+    let next_is_lower = |it: &std::str::Chars| it.clone().find(|c| !('\u{300}'..='\u{36F}').contains(c)).map_or(false, |c| c.is_lowercase());
+    let mut it = raw.chars();
+    let mut at = 0u32;
+    while let Some(c) = it.next() {
+        if let Some(f) = fold_char(c) {
+            let start = match prev {
+                None => c.is_alphanumeric(),
+                Some(p) => c.is_alphanumeric() && (!p.is_alphanumeric() || c.is_uppercase() && (p.is_lowercase() || p.is_ascii_digit() || (p.is_uppercase() && next_is_lower(&it)))),
+            };
+            out.push(Ch { c: f, at, start });
+            prev = Some(c);
+        }
+        at += 1;
+    }
+    out
+}
+
+/// Raw positions of the scalar at `ch` plus the combining marks that follow it, so a highlighted letter keeps its accent.
+fn push_span(out: &mut Vec<u32>, raw: &[char], ch: &Ch) {
+    out.push(ch.at);
+    let mut i = ch.at as usize + 1;
+    while i < raw.len() && ('\u{300}'..='\u{36F}').contains(&raw[i]) {
+        out.push(i as u32);
+        i += 1;
+    }
+}
+
+const FUZZY_BASE: f64 = 300.0;
+/// Initials ("am" -> Activity Monitor) sit above plain fuzzy and below a substring.
+const INITIALS_BASE: f64 = 700.0;
+
+/// Best-scoring placement of `letters` as a subsequence of `ch`: letters at word starts and next to each other score,
+/// skipped characters cost a little. Returns the score and the chosen positions.
+fn fuzzy(letters: &[char], ch: &[Ch]) -> Option<(f64, Vec<usize>)> {
+    let (m, n) = (letters.len(), ch.len());
+    if m == 0 || m > n {
+        return None;
+    }
+    const NONE: f64 = f64::NEG_INFINITY;
+    let (word, run, gap, lead) = (20.0, 12.0, 1.5, 0.3);
+    // best[i][j]: letters 0..=i placed with letter i at j; from[i][j]: where letter i-1 sat.
+    let mut best = vec![NONE; m * n];
+    let mut from = vec![usize::MAX; m * n];
+    for i in 0..m {
+        for j in i..n {
+            if ch[j].c != letters[i] {
+                continue;
+            }
+            let here = if ch[j].start { word } else { 0.0 };
+            if i == 0 {
+                best[j] = here - lead * j as f64;
+                continue;
+            }
+            let mut top = (NONE, usize::MAX);
+            for k in (i - 1)..j {
+                let prev = best[(i - 1) * n + k];
+                if prev == NONE {
+                    continue;
+                }
+                let s = prev + if k + 1 == j { run } else { -gap * (j - k - 1) as f64 };
+                if s > top.0 {
+                    top = (s, k);
+                }
+            }
+            if top.1 != usize::MAX {
+                best[i * n + j] = here + top.0;
+                from[i * n + j] = top.1;
+            }
+        }
+    }
+    let (mut j, mut s) = (usize::MAX, NONE);
+    for k in 0..n {
+        if best[(m - 1) * n + k] > s {
+            s = best[(m - 1) * n + k];
+            j = k;
+        }
+    }
+    if j == usize::MAX {
+        return None;
+    }
+    let mut at = vec![0; m];
+    for i in (0..m).rev() {
+        at[i] = j;
+        j = from[i * n + j];
+    }
+    Some((s, at))
+}
+
+/// Match tier of the query against a name, and which of its characters matched.
+/// `lower` is the folded name that the index stores; `raw` is the name as shown, which supplies the capitals.
+fn analyze(q: &Query, lower: &str, raw: &str, want: bool) -> Option<(f64, Vec<u32>)> {
     if q.q.is_empty() {
         return None;
     }
-    if n == q.q {
-        return Some(1000.0);
+    let qn = q.q.chars().count() as u32;
+    let first = |n: u32| -> Vec<u32> { if want { (0..n).collect() } else { Vec::new() } };
+    if lower == q.q {
+        return Some((1000.0, first(qn)));
     }
-    if n.starts_with(&q.q) {
-        return Some(900.0);
+    if lower.starts_with(&q.q) {
+        return Some((900.0, first(qn)));
     }
-    // Each query token is a prefix of a later word, in order ("act mon" -> Activity Monitor).
+    let ch = chars_of(raw);
+    let spans = |ix: &[usize]| -> Vec<u32> {
+        if !want {
+            return Vec::new();
+        }
+        let rc: Vec<char> = raw.chars().collect();
+        let mut out = Vec::new();
+        for &i in ix {
+            push_span(&mut out, &rc, &ch[i]);
+        }
+        out
+    };
+    // Each query token is a prefix of a later word, in order ("act mon" -> Activity Monitor, "act mon" -> ActivityMonitor).
     if !q.toks.is_empty() {
-        let mut it = words(n);
-        if q.toks.iter().all(|t| it.any(|w| w.starts_with(t.as_str()))) {
-            return Some(800.0 - words(n).count() as f64);
-        }
-    }
-    if q.q.len() > 1 && n.contains(&q.q) {
-        return Some(600.0);
-    }
-    // Plain subsequence, rewarding matches at word starts.
-    let mut qi = 0;
-    let mut bonus = 0.0;
-    let mut prev: Option<char> = None;
-    let mut len = 0usize;
-    for c in n.chars() {
-        len += 1;
-        if qi < q.letters.len() && c == q.letters[qi] {
-            if prev.map_or(true, |p| !p.is_alphanumeric()) {
-                bonus += 20.0;
+        let starts: Vec<usize> = (0..ch.len()).filter(|&i| ch[i].start).collect();
+        let (mut w, mut picked, mut ok) = (0, Vec::new(), true);
+        for t in &q.toks {
+            let tc: Vec<char> = t.chars().collect();
+            let found = (w..starts.len()).find(|&k| {
+                let s = starts[k];
+                s + tc.len() <= ch.len() && (0..tc.len()).all(|x| ch[s + x].c == tc[x])
+            });
+            match found {
+                Some(k) => {
+                    picked.extend(starts[k]..starts[k] + tc.len());
+                    w = k + 1;
+                }
+                None => {
+                    ok = false;
+                    break;
+                }
             }
-            qi += 1;
         }
-        prev = Some(c);
+        if ok {
+            return Some((800.0 - starts.len() as f64, spans(&picked)));
+        }
     }
-    if qi == q.letters.len() && !q.letters.is_empty() {
-        return Some(300.0 + bonus - (len as f64) * 0.1);
+    if q.q.chars().count() > 1 {
+        if let Some(b) = lower.find(&q.q) {
+            let from = lower[..b].chars().count();
+            return Some((600.0, spans(&(from..from + qn as usize).collect::<Vec<_>>())));
+        }
     }
-    None
+    let (s, at) = fuzzy(&q.letters, &ch)?;
+    let len = ch.len() as f64;
+    let initials = q.letters.len() > 1 && at.iter().all(|&i| ch[i].start);
+    let tier = if initials { INITIALS_BASE } else { FUZZY_BASE };
+    Some(((tier + s - len * 0.1).min(tier + 50.0), spans(&at)))
+}
+
+/// Base match tier of the query against the folded name `lower` (shown as `raw`); None when it does not match.
+pub(crate) fn base_score(q: &Query, lower: &str, raw: &str) -> Option<f64> {
+    analyze(q, lower, raw, false).map(|(s, _)| s)
+}
+
+/// The characters of `raw` that the query matched, as scalar positions.
+pub(crate) fn match_indices(q: &Query, lower: &str, raw: &str) -> Vec<u32> {
+    analyze(q, lower, raw, true).map(|(_, i)| i).unwrap_or_default()
 }
 
 /// Frequency (capped) plus recency (decays over ~a week); never outranks a better match tier.
@@ -296,7 +450,7 @@ impl FilesView {
                 if !in_order && !chosen {
                     continue;
                 }
-                let base = if q.q.is_empty() { Some(0.0) } else if in_order { base_score(&q, lower) } else { None };
+                let base = if q.q.is_empty() { Some(0.0) } else if in_order { base_score(&q, lower, r.name(e)) } else { None };
                 if chosen || self.names.contains(r.file_name(e)) {
                     let path = r.path(e);
                     if e.kind == files::Kind::App && self.app_paths.contains(&path) {
@@ -305,7 +459,7 @@ impl FilesView {
                     let Some(mtime) = filter.modified_ok(&path) else { continue };
                     if let Some((score, reason)) = score(l, &q, t, &path, base) {
                         let score = if by_date { score + mtime as f64 } else { score };
-                        learned.push(Hit { name: r.name(e).to_string(), path, score, reason, kind: e.kind.as_str() });
+                        learned.push(Hit { name: r.name(e).to_string(), path, score, reason, kind: e.kind.as_str(), indices: Vec::new() });
                     }
                     continue;
                 }
@@ -336,7 +490,9 @@ impl FilesView {
         hits.extend(top.iter().map(|c| {
             let r = &self.roots[c.1];
             let e = &r.entries[c.2];
-            Hit { name: r.name(e).to_string(), path: r.path(e), score: c.0, reason: "match", kind: e.kind.as_str() }
+            let lower = r.lower(e);
+            let name = r.name(e);
+            Hit { name: name.to_string(), path: r.path(e), score: c.0, reason: "match", kind: e.kind.as_str(), indices: match_indices(&q, lower, name) }
         }));
         hits.sort_by(hit_order);
         hits.truncate(limit);
@@ -365,7 +521,7 @@ impl Engine {
         self.app_paths = Arc::new(apps.iter().map(|a| a.path.clone()).collect());
         self.apps = apps
             .into_iter()
-            .map(|item| Prepared { lower: item.name.to_lowercase(), localized: item.localized.iter().map(|n| n.to_lowercase()).collect(), item })
+            .map(|item| Prepared { lower: fold(&item.name), localized: item.localized.iter().map(|n| fold(n)).collect(), item })
             .collect();
     }
 
@@ -424,11 +580,13 @@ impl Engine {
             if !filter.accepts(&format!("{}.app", p.item.name), &p.lower, files::Kind::App) {
                 continue;
             }
-            let base = std::iter::once(&p.lower).chain(&p.localized).filter_map(|n| base_score(&q, n)).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
+            let own = base_score(&q, &p.lower, &p.item.name);
+            let base = own.into_iter().chain(p.localized.iter().zip(&p.item.localized).filter_map(|(l, raw)| base_score(&q, l, raw))).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
             let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base) else { continue };
             let Some(mtime) = filter.modified_ok(&p.item.path) else { continue };
             let score = if by_date { score + mtime as f64 } else { score };
-            hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app" });
+            let indices = if reason == "match" { match_indices(&q, &p.lower, &p.item.name) } else { Vec::new() };
+            hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app", indices });
         }
         hits.sort_by(hit_order);
         hits.truncate(limit);
@@ -447,7 +605,7 @@ impl Engine {
 
     /// How many times `path` was chosen after typing `query`.
     pub fn uses(&self, query: &str, path: &str) -> u32 {
-        self.learned.abbrev.get(&query.trim().to_lowercase()).and_then(|m| m.get(path)).map_or(0, |p| p.count)
+        self.learned.abbrev.get(&fold(query.trim())).and_then(|m| m.get(path)).map_or(0, |p| p.count)
     }
 
     /// Records that `path` was chosen after typing `query`.
@@ -455,7 +613,7 @@ impl Engine {
         if !self.learning {
             return;
         }
-        let q = query.trim().to_lowercase();
+        let q = fold(query.trim());
         if !q.is_empty() {
             let pair: &mut Pair = Arc::make_mut(&mut self.learned).abbrev.entry(q).or_default().entry(path.to_string()).or_default();
             pair.count += 1;
@@ -468,7 +626,7 @@ impl Engine {
     }
 
     pub fn set_alias(&mut self, alias: &str, path: &str) {
-        let a = alias.trim().to_lowercase();
+        let a = fold(alias.trim());
         if !a.is_empty() {
             Arc::make_mut(&mut self.learned).aliases.insert(a, path.to_string());
             self.save();
@@ -505,7 +663,7 @@ impl Engine {
 
     /// Forgets what one typed abbreviation learned.
     pub fn forget_abbreviation(&mut self, abbrev: &str) {
-        if Arc::make_mut(&mut self.learned).abbrev.remove(&abbrev.trim().to_lowercase()).is_some() {
+        if Arc::make_mut(&mut self.learned).abbrev.remove(&fold(abbrev.trim())).is_some() {
             self.save();
         }
     }
@@ -540,7 +698,7 @@ impl Engine {
     }
 
     pub fn remove_alias(&mut self, alias: &str) {
-        if Arc::make_mut(&mut self.learned).aliases.remove(&alias.trim().to_lowercase()).is_some() {
+        if Arc::make_mut(&mut self.learned).aliases.remove(&fold(alias.trim())).is_some() {
             self.save();
         }
     }

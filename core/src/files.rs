@@ -138,7 +138,7 @@ impl RootIndex {
     }
 
     fn push(&mut self, dir: u32, name: &str, kind: Kind) {
-        let lower = if kind == Kind::App { name[..name.len() - 4].to_lowercase() } else { name.to_lowercase() };
+        let lower = if kind == Kind::App { crate::fold(&name[..name.len() - 4]) } else { crate::fold(name) };
         let shown = if kind == Kind::App { &name[..name.len() - 4] } else { name };
         let same = lower == shown;
         self.entries.push(Entry {
@@ -485,7 +485,7 @@ pub fn children(dir: &Path) -> Vec<Child> {
             let is_dir = ft.is_dir() || (ft.is_symlink() && fs::metadata(&p).map_or(false, |m| m.is_dir()));
             let kind = kind_of(&name, is_dir);
             let shown = if kind == Kind::App { name[..name.len() - 4].to_string() } else { name };
-            Some(Child { lower: shown.to_lowercase(), name: shown, path: p.to_string_lossy().into_owned(), kind })
+            Some(Child { lower: crate::fold(&shown), name: shown, path: p.to_string_lossy().into_owned(), kind })
         })
         .collect();
     v.sort_by(|a, b| (a.kind != Kind::Folder).cmp(&(b.kind != Kind::Folder)).then(a.lower.cmp(&b.lower)));
@@ -498,7 +498,7 @@ pub fn narrow(children: &[Child], query: &str, limit: usize) -> Vec<(usize, f64)
     let mut v: Vec<(usize, f64)> = children
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| if q.q.is_empty() { Some((i, 0.0)) } else { crate::base_score(&q, &c.lower).map(|s| (i, s)) })
+        .filter_map(|(i, c)| if q.q.is_empty() { Some((i, 0.0)) } else { crate::base_score(&q, &c.lower, &c.name).map(|s| (i, s)) })
         .collect();
     // Stable: equal scores keep the folders-first, by-name order of `children`.
     v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));

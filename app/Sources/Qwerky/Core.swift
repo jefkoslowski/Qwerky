@@ -11,6 +11,8 @@ struct Hit: Sendable {
     var copy: String? = nil
     /// "app", "file" or "folder"; absent on plugin results.
     var kind: String? = nil
+    /// Positions (Unicode scalars) of `name` the query matched; absent or empty for alias, learned and non-search rows.
+    var indices: [Int]? = nil
 
     init(name: String, path: String, score: Double, reason: String, subtitle: String? = nil, copy: String? = nil, kind: String? = nil) {
         self.name = name; self.path = path; self.score = score; self.reason = reason
