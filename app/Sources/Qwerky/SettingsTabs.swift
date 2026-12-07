@@ -609,10 +609,10 @@ extension SettingsController {
         var folderRows: [NSView] = roots.map { r in
             let detail: String
             switch idxStatus[r]?.access {
-            case "denied":
+            case .denied:
                 anyDenied = true
                 detail = "No access. Allow it in System Settings › Privacy & Security › Files & Folders."
-            case "missing": detail = "This folder is not there."
+            case .missing: detail = "This folder is not there."
             case .some: detail = spacedCount(idxStatus[r]!.files, "item", "items")
             case .none: detail = "Reading…"
             }
@@ -860,8 +860,8 @@ extension SettingsController {
             group(pluginRows),
             header("Limits"),
             group([
-                row("Time per keystroke", "A slower plugin is turned off for the session.", control: label("\(l.call_ms) ms", size: 12.5, color: .secondaryLabelColor)),
-                row("Memory per plugin", control: label("\(l.memory_mb) MB", size: 12.5, color: .secondaryLabelColor)),
+                row("Time per keystroke", "A slower plugin is turned off for the session.", control: label("\(l.callMs) ms", size: 12.5, color: .secondaryLabelColor)),
+                row("Memory per plugin", control: label("\(l.memoryMb) MB", size: 12.5, color: .secondaryLabelColor)),
                 row("Sandbox", "Plugins cannot read files, use the network or run programs.", control: onPill),
             ]),
             buttons([
@@ -908,7 +908,7 @@ extension SettingsController {
             }
             let can = info.permissions.isEmpty ? "It asks for no permissions." : "It can " + info.permissions.map { $0 == "clipboard" ? "copy results to the clipboard" : $0 }.joined(separator: ", ") + "."
             alert.messageText = "Install “\(info.name)” \(info.version)?"
-            alert.informativeText = "\(can) It cannot read files, use the network or run programs, and it is turned off if it takes more than \(plugins.list.call_ms) ms or \(plugins.list.memory_mb) MB."
+            alert.informativeText = "\(can) It cannot read files, use the network or run programs, and it is turned off if it takes more than \(plugins.list.callMs) ms or \(plugins.list.memoryMb) MB."
             alert.addButton(withTitle: "Install")
             alert.addButton(withTitle: "Cancel")
             present(alert) { [unowned self] r in

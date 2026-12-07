@@ -5,6 +5,7 @@ pub mod files;
 pub mod operators;
 pub mod plugins;
 pub mod store;
+pub mod sync;
 pub mod theme;
 
 use files::{FolderStatus, RootIndex};
@@ -23,6 +24,7 @@ pub struct AppItem {
     pub path: String,
 }
 
+//@wire
 #[derive(Clone, Debug, Serialize)]
 pub struct Hit {
     pub name: String,

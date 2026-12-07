@@ -1,11 +1,11 @@
 import AppKit
 import CCore
 
-struct ThemeColors: Decodable, Sendable {
+struct ThemeColors: Sendable {
     let background, pane, text, secondary, accent, border: String
 }
 
-struct Theme: Decodable, Sendable {
+struct Theme: Sendable {
     let name: String
     let font_family: String
     let font_size: Double
@@ -15,10 +15,6 @@ struct Theme: Decodable, Sendable {
     let colors: ThemeColors
     /// Set by Appearance > Material = Solid on glass themes: renders opaque surfaces while preserving glass mode colors and radii.
     var opaque: Bool = false
-
-    private enum CodingKeys: String, CodingKey {
-        case name, font_family, font_size, corner_radius, opacity, material, colors
-    }
 
     func font(_ delta: CGFloat = 0, weight: NSFont.Weight = .regular) -> NSFont {
         let size = CGFloat(font_size) + delta
@@ -129,15 +125,24 @@ struct Theme: Decodable, Sendable {
     }
 }
 
-struct ThemeInfo: Decodable, Sendable {
-    let id: String
-    let name: String
+typealias ThemeInfo = Wire.ThemeInfo
+
+extension ThemeColors {
+    init(_ w: Wire.Colors) {
+        self.init(background: w.background, pane: w.pane, text: w.text, secondary: w.secondary, accent: w.accent, border: w.border)
+    }
 }
 
-private struct Resolved: Decodable {
-    let id: String
-    let theme: Theme
-    let warning: String?
+extension Theme {
+    init(_ w: Wire.Theme) {
+        self.init(name: w.name, font_family: w.fontFamily, font_size: w.fontSize, corner_radius: w.cornerRadius, opacity: w.opacity, material: w.material, colors: ThemeColors(w.colors))
+    }
+
+    /// Used only when the core returns no theme at all (it panicked and was caught), so the panel still draws. Matches the built-in Liquid dark colours.
+    static let fallback = Theme(
+        name: "Liquid", font_family: "system", font_size: 13, corner_radius: 22, opacity: 0.85, material: "glass",
+        colors: ThemeColors(background: "#1E1E22", pane: "#FFFFFF0D", text: "#FFFFFF", secondary: "#AEAEB6", accent: "#0A84FF", border: "#FFFFFF1F")
+    )
 }
 
 /// Chosen theme id lives in `theme.txt`; theme files live in `themes/` beside it.
@@ -158,17 +163,15 @@ final class ThemeStore: @unchecked Sendable {
     }
 
     func list() -> [ThemeInfo] {
-        guard let p = lc_theme_list(themesDir) else { return [] }
-        defer { lc_free(p) }
-        return (try? JSONDecoder().decode([ThemeInfo].self, from: Data(String(cString: p).utf8))) ?? []
+        CoreBoundary.decode(CoreBoundary.run { lc_theme_list(themesDir) }, as: [ThemeInfo].self) ?? []
     }
 
     /// An unusable theme comes back as the default with a warning to show.
     func load(_ id: String) -> (id: String, theme: Theme, warning: String?) {
-        let p = lc_theme_resolve(id, themesDir)!
-        defer { lc_free(p) }
-        let r = try! JSONDecoder().decode(Resolved.self, from: Data(String(cString: p).utf8))
-        return (r.id, r.theme, r.warning)
+        guard let r = CoreBoundary.decode(CoreBoundary.run { lc_theme_resolve(id, themesDir) }, as: Wire.Resolved.self) else {
+            return ("liquid", .fallback, "Theme \"\(id)\" could not be loaded. Using the default.")
+        }
+        return (r.id, Theme(r.theme), r.warning)
     }
 
     /// Resolves `id` with the Appearance (Auto/Light/Dark for Liquid) and Material (Glass/Solid for glass themes) settings applied.

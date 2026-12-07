@@ -237,9 +237,9 @@ impl Writer {
         let thread = std::thread::spawn(move || loop {
             let job = {
                 let (m, cv) = &*s;
-                let mut g = m.lock().unwrap();
+                let mut g = crate::sync::lock(m);
                 while g.pending.is_none() && !g.quit {
-                    g = cv.wait(g).unwrap();
+                    g = cv.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
                 match g.pending.take() {
                     Some(j) => j,
@@ -260,7 +260,7 @@ impl Writer {
 
     pub fn submit(&self, job: Option<Vec<u8>>) {
         let (m, cv) = &*self.shared;
-        m.lock().unwrap().pending = Some(job);
+        crate::sync::lock(m).pending = Some(job);
         cv.notify_one();
     }
 }
@@ -270,7 +270,7 @@ impl Drop for Writer {
     fn drop(&mut self) {
         {
             let (m, cv) = &*self.shared;
-            m.lock().unwrap().quit = true;
+            crate::sync::lock(m).quit = true;
             cv.notify_one();
         }
         if let Some(t) = self.thread.take() {
