@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// Captures the branded surfaces for review: About and Appearance in a dark and a light window, the menu bar glyph on dark and light bars,
+    /// Captures the branded surfaces for review: About, its Licenses sheet and Appearance in a dark and a light window, the menu bar glyph on dark and light bars,
     /// and the panel in the Qwerky theme. Over a scratch data folder; writes only into `dir`.
     func runBrandProof(dir: String) {
         Task { @MainActor in
@@ -12,6 +12,9 @@ extension AppDelegate {
                 NSApp.appearance = NSAppearance(named: appearance)
                 settings.show(.about); await wait(1.0)
                 settings.captureScreen(to: "\(dir)/about-\(name).png")
+                settings.debugClick("Licenses"); await wait(0.8)
+                settings.captureScreen(to: "\(dir)/licenses-\(name).png")
+                settings.debugClick("OK"); await wait(0.4)
                 settings.show(.appearance); await wait(0.8)
                 settings.captureScreen(to: "\(dir)/appearance-\(name).png")
                 settings.debugPick("qwerky"); await wait(0.8)

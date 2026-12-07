@@ -636,7 +636,7 @@ extension SettingsController {
     }
 
     var debugHasSheet: Bool { window?.attachedSheet != nil }
-    var debugSheetText: String { allViews(window?.attachedSheet?.contentView).compactMap { ($0 as? NSTextField)?.stringValue }.filter { !$0.isEmpty }.joined(separator: " | ") }
+    var debugSheetText: String { allViews(window?.attachedSheet?.contentView).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string }.filter { !$0.isEmpty }.joined(separator: " | ") }
     var debugStatus: String { status.stringValue }
 
     /// A key press delivered through the application, so a Record shortcut sheet sees it as it would a real one.
