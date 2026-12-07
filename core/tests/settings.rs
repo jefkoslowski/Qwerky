@@ -20,8 +20,8 @@ fn dir(name: &str) -> PathBuf {
 fn engine() -> Engine {
     let mut e = Engine::new(None);
     e.set_apps(vec![
-        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into() },
-        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into() },
+        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into(), ..Default::default() },
+        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into(), ..Default::default() },
     ]);
     e
 }
@@ -124,8 +124,8 @@ fn keep_history_drops_pairs_older_than_window_and_keeps_recent_ones() {
 
     let mut e = Engine::new(Some(store_path));
     e.set_apps(vec![
-        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into() },
-        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into() },
+        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into(), ..Default::default() },
+        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into(), ..Default::default() },
     ]);
     assert_eq!(e.learning_stats(8).abbreviations, 2);
     e.prune(Some(30));

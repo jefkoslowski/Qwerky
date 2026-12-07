@@ -82,7 +82,7 @@ fn an_operator_alone_lists_newest_first() {
 fn operators_also_filter_apps() {
     let d = tree("apps");
     let mut e = engine_with(&d);
-    e.set_apps(vec![AppItem { name: "Safari".into(), path: d.join("Safari Extra.app").to_string_lossy().into() }]);
+    e.set_apps(vec![AppItem { name: "Safari".into(), path: d.join("Safari Extra.app").to_string_lossy().into(), ..Default::default() }]);
     assert_eq!(names(&e, "saf kind:app"), ["Safari"]);
     assert!(names(&e, "saf ext:pdf").is_empty());
     assert!(names(&e, "saf kind:folder").is_empty());
@@ -108,7 +108,7 @@ fn a_pasted_path_opens_that_item_first() {
     let d = tree("path");
     let file = d.join("Relatório 2026.pdf");
     let mut e = engine_with(&d);
-    e.set_apps(vec![AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into() }]);
+    e.set_apps(vec![AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into(), ..Default::default() }]);
     let want = file.to_string_lossy().into_owned();
     for typed in [want.clone(), format!("\"{want}\""), format!("'{want}'"), want.replace(' ', "\\ "), format!("file://{}", want.replace(' ', "%20").replace('ó', "%C3%B3"))] {
         let top = &e.search(&typed, 5)[0];
