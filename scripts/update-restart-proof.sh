@@ -1,6 +1,7 @@
 #!/bin/bash
 # Proves the part of an update the in-app proof stands in for: Qwerky really quits on "Restart to Update", the helper outlives it,
-# and the new app (or, when the swap fails, the old one) is opened again by /usr/bin/open.
+# and the new app (or, when the swap fails, the old one) is opened again by /usr/bin/open. A third case opens a new app that never
+# confirms it launched: the helper must wait, quit it, put the old version back and open that.
 # Runs a disposable copy of build/Qwerky.app from a scratch folder, over scratch data, against a local signed update list; the real
 # Applications folder and real data are never touched. Usage: scripts/update-restart-proof.sh [app] [log-dir]
 set -u
@@ -29,7 +30,8 @@ swift scripts/update-tool.swift sign "$W/key" "$W/feed.json" > "$W/feed.json.sig
 cat > "$W/open.sh" <<J
 #!/bin/sh
 echo "\$@" >> "$W/opened.txt"
-exec /usr/bin/open -n --env QWERKY_DATA_DIR="$W/data" --env QWERKY_INDEX_DIRS="$W/idx" --env QWERKY_LOG_DIR="$W/log" "\$@"
+SKIP=""; [ -e "$W/noconfirm" ] && SKIP="--env QWERKY_SKIP_LAUNCH_CONFIRM=1"
+exec /usr/bin/open -n \$SKIP --env QWERKY_DATA_DIR="$W/data" --env QWERKY_INDEX_DIRS="$W/idx" --env QWERKY_LOG_DIR="$W/log" "\$@"
 J
 chmod +x "$W/open.sh"
 
@@ -37,12 +39,13 @@ chmod +x "$W/open.sh"
 running() { pgrep -f "$W/Apps/Qwerky.app/Contents/MacOS/Qwerky" | while read -r p; do echo "$p $(ps -o command= -p "$p" 2>/dev/null)"; done; }
 
 runcase() {  # name, whether the swap is made to fail
-    local name="$1" breakswap="$2"
-    rm -rf "$W/Apps" "$W/opened.txt"; mkdir "$W/Apps"; ditto "$APP" "$W/Apps/Qwerky.app"
+    local name="$1" breakswap="$2" noconfirm="${3:-0}"
+    rm -rf "$W/Apps" "$W/opened.txt" "$W/noconfirm" "$W/data/update-confirmed"; mkdir "$W/Apps"; ditto "$APP" "$W/Apps/Qwerky.app"
+    [ "$noconfirm" = 1 ] && : > "$W/noconfirm"
     [ "$breakswap" = 1 ] && chflags uchg "$W/Apps/Qwerky.app"
     # Started through LaunchServices, as Finder or a login item starts it, so "the helper outlives it" is shown for a real app launch.
     /usr/bin/open -n --env QWERKY_DATA_DIR="$W/data" --env QWERKY_INDEX_DIRS="$W/idx" --env QWERKY_LOG_DIR="$W/log" \
-        --env QWERKY_UPDATE_FEED="file://$W/feed.json" --env QWERKY_UPDATE_KEY="$(cat "$W/pub")" --env QWERKY_UPDATE_OPENER="$W/open.sh" \
+        --env QWERKY_UPDATE_FEED="file://$W/feed.json" --env QWERKY_UPDATE_KEY="$(cat "$W/pub")" --env QWERKY_UPDATE_OPENER="$W/open.sh" --env QWERKY_UPDATE_CONFIRM_SECONDS=8 \
         --stdout "$W/$name.log" --stderr "$W/$name.log" "$W/Apps/Qwerky.app" --args --update-restart-proof
     local first="" j
     for j in $(seq 1 20); do first=$(pgrep -f "$W/Apps/Qwerky.app/Contents/MacOS/Qwerky --update-restart-proof" | head -1); [ -n "$first" ] && break; sleep 0.5; done
@@ -54,6 +57,10 @@ runcase() {  # name, whether the swap is made to fail
         kill -0 "$first" 2>/dev/null && continue
         again=$(running | grep -v -- "--update-restart-proof" | head -1); [ -n "$again" ] && break
     done
+    # A new app that never confirms is replaced after the wait: the opener has then run twice, the second time for the old version.
+    [ "$noconfirm" = 1 ] && for i in $(seq 1 60); do [ "$(wc -l < "$W/opened.txt" 2>/dev/null | tr -d ' ')" = 2 ] && break; sleep 1; done
+    # The restored app says so about 1 s after it starts; give it time before the app is stopped below.
+    [ "$noconfirm" = 1 ] && for i in $(seq 1 15); do grep -rq "was rolled back" "$W/log" 2>/dev/null && break; sleep 1; done
     grep -q "pressing" "$W/$name.log" && ok "$name: the scheduled check found the update and the dialog's button was pressed" || bad "$name: no dialog was pressed ($(tail -3 "$W/$name.log" | tr '\n' ' '))"
     kill -0 "$first" 2>/dev/null && bad "$name: the original Qwerky is still running" || ok "$name: the original Qwerky quit"
     [ -n "$again" ] && ok "$name: Qwerky was opened again: ${again#* }" || bad "$name: nothing was opened again"
@@ -69,6 +76,13 @@ codesign --verify --strict "$W/Apps/Qwerky.app" && ok "swap: the new app passes 
 runcase failed 1
 chflags nouchg "$W/Apps/Qwerky.app"
 [ "$(version "$W/Apps/Qwerky.app")" = "$(version "$APP")" ] && ok "failed: the old app is still in place and reopened" || bad "failed: the folder does not hold the old app"
-[ -n "$OUT" ] && cp "$W/swap.log" "$W/failed.log" "$OUT/" 2>/dev/null
+
+runcase unconfirmed 0 1
+sleep 2
+[ "$(version "$W/Apps/Qwerky.app")" = "$(version "$APP")" ] && ok "unconfirmed: the old version is back in the folder" || bad "unconfirmed: the folder holds $(version "$W/Apps/Qwerky.app")"
+[ "$(wc -l < "$W/opened.txt" | tr -d ' ')" = 2 ] && ok "unconfirmed: the new app was opened, then the old one" || bad "unconfirmed: the opener ran $(wc -l < "$W/opened.txt" | tr -d ' ') times"
+[ -n "$(ls -A "$W/Apps" | grep -v '^Qwerky.app$')" ] && bad "unconfirmed: files left beside the app: $(ls -A "$W/Apps" | tr '\n' ' ')" || ok "unconfirmed: nothing left beside the app"
+grep -rq "was rolled back" "$W/log" 2>/dev/null && ok "unconfirmed: the old app logged the rollback" || bad "unconfirmed: no rollback in the log"
+[ -n "$OUT" ] && cp "$W/swap.log" "$W/failed.log" "$W/unconfirmed.log" "$OUT/" 2>/dev/null
 [ "$fails" = 0 ] && echo "ALL OK" || echo "$fails FAILED"
 exit $((fails > 0))

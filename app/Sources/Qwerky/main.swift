@@ -150,6 +150,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RunLoop.main.add(press, forMode: .common)
         }
         #endif
+        // The install helper of an update waits for this file (60 s) before it gives up on this version and puts the previous one back. It is written
+        // a few seconds into a normal run, so a build that opens but crashes or hangs at start is never confirmed.
+        let skipConfirm: Bool
+        #if RESTART_PROOF
+        skipConfirm = AppEnv.value("QWERKY_SKIP_LAUNCH_CONFIRM", legacy: "LAUNCHER_SKIP_LAUNCH_CONFIRM") != nil
+        if let s = AppEnv.value("QWERKY_UPDATE_CONFIRM_SECONDS", legacy: "LAUNCHER_UPDATE_CONFIRM_SECONDS").flatMap(Int.init) { updater.confirmSeconds = s }
+        #else
+        skipConfirm = false
+        #endif
+        if (!args.contains(where: { $0.hasPrefix("--") }) || restartProof) && !skipConfirm {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in MainActor.assumeIsolated { self?.updater.confirmLaunch() } }
+        }
+        if !args.contains(where: { $0.hasPrefix("--") }) || restartProof {
+            Task { @MainActor [weak self] in try? await Task.sleep(for: .seconds(1)); await self?.updater.reportRollbackIfAny() }
+        }
         plugins.setDisabled(prefs.disabledPlugins)
         Motion.preference = prefs.animations
         Shell.ringFollowsMode = prefs.ringFollowsMode

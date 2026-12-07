@@ -112,6 +112,9 @@ final class Updater {
     var config: UpdateConfig
     private let prefs: () -> Prefs
     private let stageDir: URL
+    /// Written by the new app once it is running; the helper reads it. Both files sit in the data folder, outside the app being swapped.
+    let confirmFile: URL
+    let rollbackFile: URL
     private(set) var state = State.idle { didSet { if state != oldValue { onChange?() } } }
     var onChange: (() -> Void)?
     /// Shows the dialog and answers whether the person chose to update now. The proofs replace it.
@@ -121,6 +124,8 @@ final class Updater {
     /// Quits the app once the helper is waiting to swap it; the proof replaces it, and the process the helper waits for.
     var quit: () -> Void = { NSApp.terminate(nil) }
     var installWaitPID: Int32 = getpid()
+    /// How long the helper waits for the new app to confirm it launched before putting the old one back.
+    var confirmSeconds = 60
     var relaunchAfterInstall = true
     /// What opens an app after the swap; the proof records instead of opening a second copy.
     var opener = "/usr/bin/open"
@@ -146,6 +151,28 @@ final class Updater {
         self.config = config
         self.prefs = prefs
         stageDir = URL(fileURLWithPath: dataDir).appendingPathComponent("updates")
+        confirmFile = URL(fileURLWithPath: dataDir).appendingPathComponent("update-confirmed")
+        rollbackFile = URL(fileURLWithPath: dataDir).appendingPathComponent("update-rolled-back")
+    }
+
+    /// Called by a running app a few seconds after it started: tells the install helper of the update that launched it that this version works.
+    func confirmLaunch() {
+        try? Data(config.current.utf8).write(to: confirmFile, options: .atomic)
+    }
+
+    /// When the helper had to put the previous version back, the version that failed to launch (the marker is removed so it is said once).
+    func takeRollback() -> String? {
+        guard let v = (try? String(contentsOf: rollbackFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
+        try? FileManager.default.removeItem(at: rollbackFile)
+        return UpdateVersion.isValid(v) ? v : nil
+    }
+
+    /// Says so when the version just before this one was rolled back, and does not offer that version again until the next start or Check for Updates….
+    func reportRollbackIfAny() async {
+        guard let v = takeRollback() else { return }
+        dismissed = v
+        Log.shared.error("Update to \(v) did not launch within \(confirmSeconds) s and was rolled back.")
+        await info("Qwerky \(v) could not start", "The update did not open correctly, so Qwerky went back to version \(config.current).")
     }
 
     var isConfigured: Bool { config.isConfigured }
@@ -377,13 +404,25 @@ final class Updater {
             try? FileManager.default.removeItem(at: incoming)
             throw UpdateError(why)
         }
-        // A failed swap puts the old app back and opens it, so Qwerky is never left closed.
+        // A failed swap puts the old app back and opens it, so Qwerky is never left closed. After a swap that opens the new app, the old one is
+        // kept until the new one writes the confirmation file with its version; without it within $9 seconds the new app is quit and the old one
+        // put back and opened, with the failed version written to $10 for the old app to report.
         let script = """
         while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-        old="$2"; new="$3"; bak="$(dirname "$old")/.Qwerky-old.app"
-        rm -rf "$bak"
+        old="$2"; new="$3"; bak="$(dirname "$old")/.Qwerky-old.app"; bad="$(dirname "$old")/.Qwerky-failed.app"
+        conf="$7"; want="$8"; limit="$9"; gone="${10}"
+        rm -rf "$bak" "$bad"; rm -f "$conf"
         if mv "$old" "$bak" && mv "$new" "$old"; then
-          rm -rf "$bak" "$5"; ok=0
+          rm -rf "$5"
+          if [ "$4" != 1 ]; then rm -rf "$bak"; exit 0; fi
+          "$6" "$old"
+          t=0
+          while [ "$t" -lt "$limit" ]; do
+            [ "$(cat "$conf" 2>/dev/null)" = "$want" ] && { rm -rf "$bak"; exit 0; }
+            sleep 1; t=$((t + 1))
+          done
+          pkill -f "$old/Contents/MacOS/" 2>/dev/null; sleep 1
+          if mv "$old" "$bad" && mv "$bak" "$old"; then rm -rf "$bad"; printf '%s' "$want" > "$gone"; ok=2; else ok=3; fi
         else
           [ -e "$bak" ] && mv "$bak" "$old"; rm -rf "$new"; ok=1
         fi
@@ -392,7 +431,7 @@ final class Updater {
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script, "sh", String(pid), config.target.path, incoming.path, relaunch ? "1" : "0", stageDir.path, opener]
+        p.arguments = ["-c", script, "sh", String(pid), config.target.path, incoming.path, relaunch ? "1" : "0", stageDir.path, opener, confirmFile.path, release.version, String(confirmSeconds), rollbackFile.path]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {

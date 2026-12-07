@@ -189,7 +189,11 @@ extension AppDelegate {
             // The real swap: the helper waits for Qwerky to quit, swaps, and opens the new app.
             let opened = root.appendingPathComponent("opened.txt")
             let opener = root.appendingPathComponent("opener.sh")
-            try? "#!/bin/sh\necho \"$1\" >> \"\(opened.path)\"\n".write(to: opener, atomically: true, encoding: .utf8)
+            // Stands in for the new app: it opens, and a working one confirms its version once it is running.
+            @MainActor func setOpener(confirming: Bool) {
+                try? "#!/bin/sh\necho \"$1\" >> \"\(opened.path)\"\n\(confirming ? "(sleep 1; printf '%s' 9.9.9 > \"\(updater.confirmFile.path)\") >/dev/null 2>&1 &" : "")\n".write(to: opener, atomically: true, encoding: .utf8)
+            }
+            setOpener(confirming: true)
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: opener.path)
             updater.opener = opener.path
             @MainActor func startWaiter() -> Process { let w = Process(); w.executableURL = URL(fileURLWithPath: "/bin/sleep"); w.arguments = ["60"]; try? w.run(); updater.installWaitPID = w.processIdentifier; return w }
@@ -200,6 +204,35 @@ extension AppDelegate {
             waiter.terminate(); waiter.waitUntilExit(); updater.installer?.waitUntilExit()
             check("after Qwerky quits the installed copy is 9.9.9 and passes codesign", version(of: target) == "9.9.9" && Updater.run("/usr/bin/codesign", ["--verify", "--strict", target.path]) && updater.installer?.terminationStatus == 0, "\(version(of: target) ?? "none")")
             check("the swap opens the new app, leaves only Qwerky.app in its folder and removes the downloaded copy", ((try? String(contentsOf: opened, encoding: .utf8)) ?? "") == target.path + "\n" && parentList() == ["Qwerky.app"] && !fm.fileExists(atPath: stageApp.deletingLastPathComponent().path), "\(parentList())")
+
+            // A new app that opens but never confirms is quit and replaced by the old one, and the old one says what happened.
+            freshTarget()
+            try? fm.removeItem(at: opened); try? fm.removeItem(at: updater.confirmFile)
+            setOpener(confirming: false)
+            updater.confirmSeconds = 2
+            waiter = startWaiter()
+            reset(good2)
+            await updater.checkNow()
+            let t0 = Date()
+            waiter.terminate(); waiter.waitUntilExit(); updater.installer?.waitUntilExit()
+            let waited = Date().timeIntervalSince(t0)
+            let opens = ((try? String(contentsOf: opened, encoding: .utf8)) ?? "")
+            check("a new app that never confirms is replaced by the old one after the wait, which is opened again", version(of: target) == current && updater.installer?.terminationStatus == 2 && waited >= 2 && opens == target.path + "\n" + target.path + "\n" && parentList() == ["Qwerky.app"], "\(version(of: target) ?? "none") status=\(String(describing: updater.installer?.terminationStatus)) waited=\(waited) opens=\(opens) \(parentList())")
+            notices = []
+            await updater.reportRollbackIfAny()
+            check("the old app reports the failed version once and does not offer it again", notices.first?.0 == "Qwerky 9.9.9 could not start" && updater.takeRollback() == nil, "\(notices)")
+
+            // A new app that confirms in time keeps its place, and the old copy is removed.
+            freshTarget()
+            try? fm.removeItem(at: opened)
+            setOpener(confirming: true)
+            updater.confirmSeconds = 10
+            waiter = startWaiter()
+            reset(good2)
+            await updater.checkNow()
+            waiter.terminate(); waiter.waitUntilExit(); updater.installer?.waitUntilExit()
+            check("a new app that confirms within the wait stays, and nothing is left beside it", version(of: target) == "9.9.9" && updater.installer?.terminationStatus == 0 && parentList() == ["Qwerky.app"] && updater.takeRollback() == nil, "\(version(of: target) ?? "none") \(parentList())")
+            updater.confirmSeconds = 60
 
             // A swap that fails puts the old app back and opens it, so Qwerky is not left closed.
             freshTarget()
