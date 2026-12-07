@@ -5,8 +5,11 @@ cd "$(dirname "$0")/.."
 (cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)
 # QWERKY_RESTART_PROOF=1 compiles in the hook scripts/update-restart-proof.sh drives; release.sh refuses it, so no shipped build has the hook.
 RESTART_PROOF=${QWERKY_RESTART_PROOF:-${LAUNCHER_RESTART_PROOF:-}}
+# QWERKY_PROOFS=1 compiles in the *Proof.swift lab code and the --…-proof modes (the proof scripts and scripts/test.sh set it); a release build has none of it.
+PROOFS=${QWERKY_PROOFS:-}
 FLAGS=""
 [ -n "$RESTART_PROOF" ] && FLAGS="-Xswiftc -DRESTART_PROOF"
+[ -n "$PROOFS" ] && FLAGS="$FLAGS -Xswiftc -DPROOFS"
 (cd app && swift build -c release $FLAGS)
 APP=build/Qwerky.app
 rm -rf "$APP"

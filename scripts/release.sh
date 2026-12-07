@@ -34,6 +34,7 @@ if [ -n "$UPDATE_KEY_FILE" ]; then
   : "${UPDATE_PUBLIC_KEY:?set QWERKY_UPDATE_PUBLIC_KEY, the public key built into this release}"
   [ "$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")" = "$UPDATE_PUBLIC_KEY" ] || { echo "QWERKY_UPDATE_KEY_FILE is not the private half of QWERKY_UPDATE_PUBLIC_KEY" >&2; exit 1; }
 fi
+[ -z "${QWERKY_PROOFS:-}" ] || { echo "QWERKY_PROOFS builds in the proof lab code and must not be set for a release" >&2; exit 1; }
 [ -z "$RESTART_PROOF" ] || { echo "QWERKY_RESTART_PROOF builds in a proof-only hook and must not be set for a release" >&2; exit 1; }
 scripts/build.sh
 APP=build/Qwerky.app

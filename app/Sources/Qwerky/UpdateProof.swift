@@ -1,3 +1,4 @@
+#if PROOFS
 import AppKit
 import CryptoKit
 
@@ -329,3 +330,4 @@ extension Updater.State {
         switch self { case .available(let r), .downloading(let r), .ready(let r): return r; default: return nil }
     }
 }
+#endif

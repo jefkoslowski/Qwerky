@@ -1,3 +1,4 @@
+#if PROOFS
 import AppKit
 
 extension AppDelegate {
@@ -53,3 +54,4 @@ extension AppDelegate {
         }
     }
 }
+#endif

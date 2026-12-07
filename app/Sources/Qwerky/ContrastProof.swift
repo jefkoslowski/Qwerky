@@ -1,3 +1,4 @@
+#if PROOFS
 import AppKit
 
 /// A capture of part of the screen, read back as sRGB pixels; row 0 is the top.
@@ -342,3 +343,4 @@ extension AppDelegate {
         return Capture(path: path).map { ($0, f) }
     }
 }
+#endif
