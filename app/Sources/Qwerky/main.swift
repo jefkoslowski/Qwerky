@@ -497,6 +497,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 settings.window?.appearance = nil
 
+                // Group cards (General) and metric cards (Advanced) are built under Dark, then the whole app switches appearance
+                // the way a System Settings change does, with no page rebuild: each card's drawn fill must follow (black at 5% in Light, white at 5% in Dark).
+                for t in [SettingsTab.general, .advanced] {
+                    NSApp.appearance = NSAppearance(named: .darkAqua)
+                    settings.show(t); await pause(0.35)
+                    for (name, white, word) in [(NSAppearance.Name.aqua, CGFloat(0), "light"), (.darkAqua, CGFloat(1), "dark")] {
+                        NSApp.appearance = NSAppearance(named: name); await pause(0.35)
+                        let fills = settings.debugFillColors
+                        let follows = !fills.isEmpty && fills.allSatisfy { c in
+                            c.count == 4 && c[0...2].allSatisfy { abs($0 - white) < 0.02 } && abs(c[3] - 0.05) < 0.01
+                        }
+                        check("\(t.title): \(fills.count) cards draw \(white == 0 ? "black" : "white") at 5% after a live switch to \(word.capitalized)", follows, "\(fills)")
+                        await shot("\(t.title.lowercased())-live-\(word)")
+                    }
+                }
+                NSApp.appearance = nil
+
                 // 1. General: Panel size, Appear on, Show results, Show Qwerky in (including Neither + ⌘, + reopen).
                 settings.show(.general); await pause(0.4)
                 check("General defaults Show results to After a pause", prefs.resultsAfterPause)

@@ -1023,7 +1023,7 @@ extension SettingsController {
             s.alignment = .leading
             s.spacing = 4
             s.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-            let card = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 10, border: .separatorColor)
+            let card = FillView(fill: NSColor.dynamicTint(.labelColor, alpha: 0.05), radius: 10, border: .separatorColor)
             s.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(s)
             NSLayoutConstraint.activate([
