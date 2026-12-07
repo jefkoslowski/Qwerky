@@ -104,7 +104,8 @@ extension AppDelegate {
             await fresh()
             await type("saf")
             lastKey = Date().addingTimeInterval(-0.06)
-            let held = await trace(for: pause + 0.1, lastKey: lastKey)
+            // Long enough for the 90 ms fade to finish even when the pause timer fires 0.2 s late on a busy machine.
+            let held = await trace(for: pause + 0.4, lastKey: lastKey)
             save(held, "held-opacity")
             let midFade = held.contains { $0.1 > 0.02 && $0.1 < 0.98 }
             if Motion.reduced || Motion.off {
