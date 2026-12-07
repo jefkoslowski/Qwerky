@@ -44,6 +44,7 @@ impl Kind {
     }
 }
 
+//@wire
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
@@ -174,6 +175,7 @@ impl RootIndex {
     }
 }
 
+//@wire
 #[derive(Serialize)]
 pub struct FolderStatus {
     pub path: String,
@@ -183,7 +185,7 @@ pub struct FolderStatus {
 
 /// The chosen folders. `QWERKY_INDEX_DIRS` (or legacy `LAUNCHER_INDEX_DIRS`, colon-separated) replaces the defaults, for tests and proofs.
 pub fn index_roots() -> Vec<PathBuf> {
-    if let Some(v) = CHOSEN.lock().unwrap().clone() {
+    if let Some(v) = crate::sync::lock(&CHOSEN).clone() {
         return v;
     }
     if let Some(v) = std::env::var_os("QWERKY_INDEX_DIRS").or_else(|| std::env::var_os("LAUNCHER_INDEX_DIRS")) {
@@ -201,7 +203,7 @@ pub fn index_roots() -> Vec<PathBuf> {
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 pub fn set_index_roots(roots: Option<Vec<PathBuf>>) {
-    *CHOSEN.lock().unwrap() = roots;
+    *crate::sync::lock(&CHOSEN) = roots;
 }
 
 static SKIP_HIDDEN: AtomicBool = AtomicBool::new(true);

@@ -17,6 +17,7 @@ const BUILTIN: [(&str, &str); 4] = [
 const LEGACY: [(&str, &str); 4] = [("dark", "liquid"), ("liquid-dark", "liquid"), ("light", "daylight"), ("retro", "retro-phosphor")];
 
 /// Colours are "#RRGGBB" or "#RRGGBBAA".
+//@wire
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Colors {
@@ -28,6 +29,7 @@ pub struct Colors {
     pub border: String,
 }
 
+//@wire
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
@@ -44,6 +46,7 @@ pub struct Theme {
     pub colors: Colors,
 }
 
+//@wire
 #[derive(Serialize)]
 pub struct Resolved {
     pub id: String,
@@ -52,6 +55,7 @@ pub struct Resolved {
     pub warning: Option<String>,
 }
 
+//@wire
 #[derive(Serialize)]
 pub struct ThemeInfo {
     pub id: String,

@@ -17,3 +17,5 @@ crc32fast = "1"
 [profile.release]
 opt-level = 3
 lto = true
+# The FFI boundary catches panics with catch_unwind, which only works when they unwind.
+panic = "unwind"

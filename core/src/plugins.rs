@@ -70,6 +70,7 @@ impl Trigger {
     }
 }
 
+//@wire
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct PluginHit {
     pub plugin: String,
@@ -79,6 +80,7 @@ pub struct PluginHit {
     pub copy: Option<String>,
 }
 
+//@wire
 #[derive(Default, Debug, Serialize)]
 pub struct PluginResults {
     pub hits: Vec<PluginHit>,
@@ -112,6 +114,7 @@ pub struct PluginHost {
     disabled: HashSet<String>,
 }
 
+//@wire
 #[derive(Serialize)]
 pub struct PluginInfo {
     pub name: String,
@@ -124,6 +127,7 @@ pub struct PluginInfo {
     pub off: bool,
 }
 
+//@wire
 #[derive(Serialize)]
 pub struct PluginList {
     pub call_ms: u64,
