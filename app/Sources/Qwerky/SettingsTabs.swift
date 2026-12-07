@@ -1196,7 +1196,10 @@ extension SettingsController {
 
     private func showLicenses() {
         let text = """
-        Qwerky is free and open source software.
+        Qwerky is free and open source software, licensed under the GNU General Public License, version 3 or any later version. It comes with no warranty.
+
+        Copyright © 2026 Jeferson Koslowski
+        Source code and full license: github.com/jefkoslowski/Qwerky
 
         Libraries built into the app:
         • mlua and Luau (plugins): MIT
@@ -1205,11 +1208,17 @@ extension SettingsController {
         • postcard: MIT or Apache-2.0
         • crc32fast: MIT or Apache-2.0
         """
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 0))
         tv.string = text
         tv.isEditable = false
         tv.font = .systemFont(ofSize: 12)
         tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 0, height: 4)
+        // The box is as tall as the laid-out text, so every line shows without scrolling.
+        if let lm = tv.layoutManager, let tc = tv.textContainer {
+            lm.ensureLayout(for: tc)
+            tv.setFrameSize(NSSize(width: 360, height: ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)))
+        }
         let sv = NSScrollView(frame: tv.frame)
         sv.documentView = tv
         sv.hasVerticalScroller = true

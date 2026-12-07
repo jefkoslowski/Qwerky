@@ -75,7 +75,9 @@ Qwerky is free, open source and independent. If it saves you time every day, [co
 
 ## License
 
-See the repository for the license terms.
+Copyright © 2026 Jeferson Koslowski.
+
+Qwerky is free software under the [GNU General Public License](LICENSE), version 3 or any later version. You may use, share and change it; if you distribute a changed version, you must share its source under the same license. It comes with no warranty.
 
 ## Credits
 

@@ -764,6 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 check("About shows Qwerky, version and signing state", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed") && settings.debugPageText.contains("Quicksilver, but qwerky."))
                 settings.debugClick("Licenses"); await pause(0.4)
                 check("Licenses opens sheet", settings.debugHasSheet)
+                check("Licenses names Qwerky's license, copyright and source", ["GNU General Public License, version 3", "Copyright © 2026 Jeferson Koslowski", "github.com/jefkoslowski/Qwerky"].allSatisfy { settings.debugSheetText.contains($0) }, settings.debugSheetText)
                 settings.debugClick("OK"); await pause(0.2)
 
                 // 9. Privacy: Delete… confirmation sheet preserves plugins folder.
