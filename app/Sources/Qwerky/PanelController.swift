@@ -1311,6 +1311,26 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugCaret: Int { fieldEditor?.selectedRange.location ?? -1 }
     func debugSetCaret(_ n: Int) { fieldEditor?.setSelectedRange(NSRange(location: n, length: 0)) }
     var debugSelected: String { results.indices.contains(sel) ? results[sel].name : "" }
+    /// Rows whose title or second line is drawn taller than one line of its font, or past the row's own bounds (the text wrapped and
+    /// would overlap its neighbours), as "title: reason".
+    var debugWrappedRows: [String] {
+        listHost?.layoutSubtreeIfNeeded()
+        var bad: [String] = []
+        for case let r as RowView in listStack.arrangedSubviews {
+            r.layoutSubtreeIfNeeded()
+            for case let f? in [r.titleField, r.subtitleField] {
+                let line = ceil(NSLayoutManager().defaultLineHeight(for: f.font ?? .systemFont(ofSize: 13)))
+                let frame = f.convert(f.bounds, to: r)
+                if f.attributedStringValue.size().width > f.frame.width + 1, !f.drawsEllipsis {
+                    bad.append("\(r.title): \(f.stringValue.prefix(24))… is cut with no ellipsis at its end")
+                }
+                if f.frame.height > line + 1 || frame.minY < -0.5 || frame.maxY > r.bounds.height + 0.5 {
+                    bad.append("\(r.title): \(f.stringValue.prefix(24))… is \(f.frame.height) pt tall (one line \(line)), spans \(frame.minY)…\(frame.maxY) of \(r.bounds.height)")
+                }
+            }
+        }
+        return bad
+    }
     /// What the list shows, in order, for proof output: the trail or empty-state lines and the visible rows.
     var debugListWithBadges: [String] {
         listStack.arrangedSubviews.compactMap { v -> String? in
@@ -2810,6 +2830,19 @@ final class EmptyStateView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+private extension NSTextField {
+    /// Whether the last 10 pt of the drawn field hold ink: a text cut at a word, or clipped, leaves that edge blank, while "…" fills it.
+    var drawsEllipsis: Bool {
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return false }
+        cacheDisplay(in: bounds, to: rep)
+        let w = rep.pixelsWide, h = rep.pixelsHigh
+        let scale = CGFloat(w) / max(bounds.width, 1)
+        let from = max(0, w - Int(10 * scale))
+        for x in from..<w { for y in 0..<h { if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 { return true } } }
+        return false
+    }
+}
+
 final class RowView: NSView {
     /// Below the window's own size priority (500) and above a badge's (.defaultLow, 250), so a badge is cut before a title.
     static let titleResistance = NSLayoutConstraint.Priority(490)
@@ -2895,13 +2928,20 @@ final class RowView: NSView {
         t.textColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text)
         if danger && ink == nil { t.identifier = NSUserInterfaceItemIdentifier("danger") }
         if !query.isEmpty {
-            let a = NSMutableAttributedString(string: title, attributes: [.font: t.font as Any, .foregroundColor: t.textColor as Any])
+            // An attributed value replaces the label's own paragraph style, whose default clips at a word; the break mode has to ride in the string.
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingTail
+            let a = NSMutableAttributedString(string: title, attributes: [.font: t.font as Any, .foregroundColor: t.textColor as Any, .paragraphStyle: para])
             PaneView.underline(query, in: a)
             t.attributedStringValue = a
         }
         // A title longer than the row gives way (its end is cut). At the default 750 it would outrank the window's own size (500), and
         // AppKit would widen the window to fit it, to the right of its fixed left edge.
+        // A label cut by a truncating break mode still wraps while its line limit is 0, and with a limit of 1 alone it is cut at a word with no ellipsis;
+        // single-line mode is what draws "…" at the end instead of a second line over the next row.
         t.lineBreakMode = .byTruncatingTail
+        t.maximumNumberOfLines = 1
+        t.usesSingleLineMode = true
         t.setContentCompressionResistancePriority(Self.titleResistance, for: .horizontal)
         titleField = t
         var views: [NSView] = leadingView.map { [$0, t] } ?? [t]
@@ -2914,6 +2954,8 @@ final class RowView: NSView {
             b.identifier = NSUserInterfaceItemIdentifier("row-badge")
             // A long path gives way (its middle is cut) so the line never widens the window.
             b.lineBreakMode = .byTruncatingMiddle
+            b.maximumNumberOfLines = 1
+            b.usesSingleLineMode = true
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             subtitleField = b
             let col = NSStackView(views: [t, b])
@@ -2930,6 +2972,8 @@ final class RowView: NSView {
             b.identifier = NSUserInterfaceItemIdentifier("row-badge")
             // A long path gives way (its middle is cut) before the title does.
             b.lineBreakMode = .byTruncatingMiddle
+            b.maximumNumberOfLines = 1
+            b.usesSingleLineMode = true
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             views.append(b)
         }
@@ -2955,6 +2999,8 @@ final class RowView: NSView {
             r.textColor = ink?.secondary ?? theme.secondary
             r.identifier = NSUserInterfaceItemIdentifier("row-badge")
             r.lineBreakMode = .byTruncatingTail
+            r.maximumNumberOfLines = 1
+            r.usesSingleLineMode = true
             // Keycaps and chevrons stay whole; value text (Also understood, aliases) yields to the row title before crushing it.
             r.setContentCompressionResistancePriority(keycap || trailing == Self.groupChevron ? .defaultHigh : NSLayoutConstraint.Priority(400), for: .horizontal)
             r.translatesAutoresizingMaskIntoConstraints = false

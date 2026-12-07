@@ -64,6 +64,14 @@ extension AppDelegate {
                 if smallSteps > 0 { gliding.append("\(c): \(smallSteps) intermediate sizes") }
             }
             check(gliding.isEmpty, "the panel changes size in whole steps, never gliding (gliding after: \(gliding))")
+            // Long file names (the index holds names as long as a downloaded report's) keep one title line and one path line per row.
+            await back(8); await pause(0.5)
+            for q in ["saf", "safe"] {
+                await type(q); await pause(0.8)
+                let rows = panel.debugListWithBadges.filter { $0.hasPrefix("Saf") }.count
+                check(rows >= 5 && panel.debugWrappedRows.isEmpty, "\(rows) rows for “\(q)” with long names each keep a single title line and path line: \(panel.debugWrappedRows)")
+                await back(q.count); await pause(0.4)
+            }
             // Selection and Tab land within a frame: the highlight must already sit at its final place 30 ms after the key.
             await back(8); await pause(0.5)
             await type("peri"); await pause(0.8)
