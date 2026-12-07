@@ -49,7 +49,7 @@ extension AppDelegate {
             try? build.run(); build.waitUntilExit()
             guard FileManager.default.isExecutableFile(atPath: tool) else { print("The copier could not be built."); exit(2) }
 
-            let name = "launcher-clipboard-proof"
+            let name = "qwerky-clipboard-proof"
             let pb = NSPasteboard(name: NSPasteboard.Name(name))
             pb.clearContents()
             let front = FrontBox()
@@ -83,7 +83,7 @@ extension AppDelegate {
                 await pause(0.8)
             }
             let menuClip = item.menu?.items.first { $0.title == "Clipboard History" }
-            check("while the history is off Launcher holds no ⇧⌘V: no registration attempt, none held, no shortcut on the menu item", hotkeys.clipboardAttempts == 0 && !clipboardHotkeyOK && menuClip?.keyEquivalent == "", "\(hotkeys.clipboardAttempts) \(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
+            check("while the history is off Qwerky holds no ⇧⌘V: no registration attempt, none held, no shortcut on the menu item", hotkeys.clipboardAttempts == 0 && !clipboardHotkeyOK && menuClip?.keyEquivalent == "", "\(hotkeys.clipboardAttempts) \(clipboardHotkeyOK) \(menuClip?.keyEquivalent ?? "nil")")
             settings.show(.keyboard); await pause(0.6)
             check("Settings › Keyboard says ⇧⌘V is held only while the history is on", settings.debugPageText.contains("Only while the clipboard history is on"), settings.debugPageText)
             settings.debugClose()
@@ -108,11 +108,11 @@ extension AppDelegate {
             macOS = .alwaysDeny
             settings.debugBecomeKey(); await pause(0.3)
             check("coming back from System Settings, the Clipboard permission row reads Blocked after macOS's answer changed", settings.debugRowControlText("Clipboard") == "Blocked", settings.debugRowControlText("Clipboard"))
-            check("when macOS blocks Launcher the history says so", history.access == .denied)
+            check("when macOS blocks Qwerky the history says so", history.access == .denied)
             await copy("denied-copy")
-            check("a copy made while macOS blocks Launcher is not kept", history.entries.isEmpty, "\(texts(history))")
+            check("a copy made while macOS blocks Qwerky is not kept", history.entries.isEmpty, "\(texts(history))")
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
-            check("Clipboard mode names the block", rows().first?.hasPrefix("macOS is blocking Launcher") == true, "\(rows())")
+            check("Clipboard mode names the block", rows().first?.hasPrefix("macOS is blocking Qwerky") == true, "\(rows())")
             macOS = .alwaysAllow
             settings.debugBecomeKey(); await pause(0.3)
             check("and Allowed after it is set to Allow", settings.debugRowControlText("Clipboard") == "Allowed", settings.debugRowControlText("Clipboard"))
@@ -128,10 +128,10 @@ extension AppDelegate {
             await copy("   \n "); await copy(String(repeating: "x", count: ClipboardHistory.maxChars + 1))
             check("a blank copy and one over \(ClipboardHistory.maxChars) characters are not kept", texts(history) == before, "\(texts(history))")
             history.flush()
-            let dataFile = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]! + "/" + ClipboardHistory.fileName
+            let dataFile = dataDir + "/" + ClipboardHistory.fileName
             let mode = ((try? FileManager.default.attributesOfItem(atPath: dataFile)[.posixPermissions]) as? Int) ?? -1
             check("clipboard.json exists and only its owner can read it (mode \(String(mode, radix: 8)))", mode == 0o600, "\(mode)")
-            check("a new store reads the same entries back", texts(ClipboardHistory(dir: ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]!)) == ["alpha", "beta"])
+            check("a new store reads the same entries back", texts(ClipboardHistory(dir: dataDir)) == ["alpha", "beta"])
 
             // privacy-filters
             let hidden = texts(history)
@@ -273,7 +273,7 @@ extension AppDelegate {
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
 
             // pictures
-            let imageDir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]! + "/clipboard-images"
+            let imageDir = dataDir + "/clipboard-images"
             let pic = NSImage(size: NSSize(width: 60, height: 30), flipped: false) { r in NSColor.systemOrange.setFill(); r.fill(); return true }
             let png = pic.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }!
             let picFile = dir + "/pic.png"
@@ -304,7 +304,7 @@ extension AppDelegate {
             history.flush()
             let orphan = imageDir + "/" + String(repeating: "0", count: 64) + ".png"
             FileManager.default.createFile(atPath: orphan, contents: png)
-            _ = ClipboardHistory(dir: ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]!)
+            _ = ClipboardHistory(dir: dataDir)
             await pause(0.5)
             check("a picture file no entry points to is removed when the history loads", !FileManager.default.fileExists(atPath: orphan) && (try? FileManager.default.contentsOfDirectory(atPath: imageDir))?.count == 3, "\((try? FileManager.default.contentsOfDirectory(atPath: imageDir)) ?? [])")
             await key("\u{7f}", 51, .command)

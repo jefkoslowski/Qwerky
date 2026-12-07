@@ -55,12 +55,12 @@ enum SettingsTab: Int, CaseIterable {
     var subtitle: String {
         [
             "Startup, the panel and updates.",
-            "How the launcher looks and moves.",
+            "How Qwerky looks and moves.",
             "Shortcuts, aliases and Leader keys, in one place.",
-            "What Launcher searches and what it learns from you.",
+            "What Qwerky searches and what it learns from you.",
             "A history of what you copy, kept only on this Mac.",
             "Small programs that add results to the search.",
-            "What Launcher reads, stores and may use.",
+            "What Qwerky reads, stores and may use.",
             "Speed, logs and your whole configuration as text.",
             "",
         ][rawValue]
@@ -177,7 +177,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
 
     private func build() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        w.title = "Launcher Settings"
+        w.title = "Qwerky Settings"
         w.isReleasedWhenClosed = false
         w.delegate = self
         let root = NSView()

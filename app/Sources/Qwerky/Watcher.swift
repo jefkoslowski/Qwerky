@@ -30,7 +30,7 @@ final class AppWatcher: @unchecked Sendable {
         let existing = roots.filter { FileManager.default.fileExists(atPath: $0) }
         guard let s = FSEventStreamCreate(nil, cb, &ctx, existing as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone)) else { return }
         stream = s
-        FSEventStreamSetDispatchQueue(s, DispatchQueue(label: "launcher.watch"))
+        FSEventStreamSetDispatchQueue(s, DispatchQueue(label: "qwerky.watch"))
         FSEventStreamStart(s)
     }
 

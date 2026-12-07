@@ -78,7 +78,7 @@ struct Prefs: Equatable {
     /// The file's text: one `key = value` per line, with the keys a person may edit by hand.
     func toml() -> String {
         func str(_ s: String) -> String { String(data: (try? JSONEncoder.plain.encode(s)) ?? Data(), encoding: .utf8) ?? "\"\"" }
-        var out = ["# Launcher settings. Edit and use Import in Settings > Advanced, or change them in Settings."]
+        var out = ["# Qwerky settings. Edit and use Import in Settings > Advanced, or change them in Settings."]
         out.append("hotkey_key_code = \(hotkey.key)")
         out.append("hotkey_modifiers = [" + Prefs.modifierNames.filter { hotkey.mods & UInt32($0.1) != 0 }.map { str($0.0) }.joined(separator: ", ") + "]")
         if clipboardHotkey != Prefs.defaultClipboardHotkey {

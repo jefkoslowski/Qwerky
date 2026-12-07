@@ -1,4 +1,4 @@
-//! Launcher core: app index, ranking and local learning. No network code lives here.
+//! Qwerky core: app index, ranking and local learning. No network code lives here.
 
 pub mod ffi;
 pub mod files;

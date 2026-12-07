@@ -1,6 +1,6 @@
 // Signs updates. Run with: swift scripts/update-tool.swift <command>
 //   keygen <private-key-file>        makes a signing key (the file is yours alone: keep it out of the project) and prints the
-//                                    public key to give scripts/build.sh as LAUNCHER_UPDATE_PUBLIC_KEY
+//                                    public key to give scripts/build.sh as QWERKY_UPDATE_PUBLIC_KEY
 //   public <private-key-file>        prints the public key of a key file
 //   sign <private-key-file> <file>   prints the signature of a file's bytes; sign the update list (feed.json) and serve it as feed.json.sig
 import CryptoKit

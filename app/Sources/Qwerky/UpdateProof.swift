@@ -3,8 +3,8 @@ import CryptoKit
 
 extension AppDelegate {
     /// LAUN-19 part 8, over a scratch data folder and scratch files: builds real signed DMGs of this app at other versions, serves them as
-    /// files, and drives the updater through good and bad releases, the dialog, About and the menu. Needs an https LAUNCHER_UPDATE_FEED and
-    /// a 32-byte base64 LAUNCHER_UPDATE_KEY, so the menu item exists; the proof then swaps in its own. The feed must be https: a file
+    /// files, and drives the updater through good and bad releases, the dialog, About and the menu. Needs an https QWERKY_UPDATE_FEED and
+    /// a 32-byte base64 QWERKY_UPDATE_KEY, so the menu item exists; the proof then swaps in its own. The feed must be https: a file
     /// address is dropped outside the proof anyway, so it could not show whether the environment leaked into a normal run.
     func runUpdateProof(dir: String) {
         Task { @MainActor in
@@ -28,21 +28,21 @@ extension AppDelegate {
             check("0.2.0 is newer than 0.2.0-beta.3, and beta.10 than beta.9", UpdateVersion.isNewer("0.2.0", than: "0.2.0-beta.3") && UpdateVersion.isNewer("0.2.0-beta.10", than: "0.2.0-beta.9") && !UpdateVersion.isNewer("0.2.0-beta.3", than: "0.2.0"))
             let sig = String(repeating: "ab", count: 32)
             let list = """
-            {"stable": {"version": "0.2.0", "url": "https://example.org/Launcher-0.2.0.dmg", "sha256": "\(sig)", "notes": "Fixes."},
-             "beta": {"version": "0.3.0-beta.1", "url": "https://example.org/Launcher-0.3.0-beta.1.dmg", "sha256": "\(sig)"}}
+            {"stable": {"version": "0.2.0", "url": "https://example.org/Qwerky-0.2.0.dmg", "sha256": "\(sig)", "notes": "Fixes."},
+             "beta": {"version": "0.3.0-beta.1", "url": "https://example.org/Qwerky-0.3.0-beta.1.dmg", "sha256": "\(sig)"}}
             """
             @MainActor func newest(_ text: String, _ c: UpdateChannel, from: String = "0.1.0", local: Bool = false) -> Result<UpdateRelease?, UpdateError> { UpdateFeed.newest(in: Data(text.utf8), channel: c, current: from, allowLocal: local) }
             check("Stable offers the stable release", (try? newest(list, .stable).get())??.version == "0.2.0")
             check("Beta offers the newest of both", (try? newest(list, .beta).get())??.version == "0.3.0-beta.1")
             check("a person already on the offered version is offered nothing", (try? newest(list, .stable, from: "0.2.0").get()) == .some(nil))
-            check("an entry with an address that is not https is refused", { if case .failure = newest(list.replacingOccurrences(of: "https://example.org/Launcher-0.2.0", with: "http://example.org/Launcher-0.2.0"), .stable) { return true }; return false }())
-            check("a file address is refused outside the proof and accepted inside it", { if case .failure = newest(list.replacingOccurrences(of: "https://example.org/Launcher-0.2.0", with: "file:///tmp/Launcher-0.2.0"), .stable) { if (try? newest(list.replacingOccurrences(of: "https://example.org/Launcher-0.2.0", with: "file:///tmp/Launcher-0.2.0"), .stable, local: true).get())??.version == "0.2.0" { return true } }; return false }())
+            check("an entry with an address that is not https is refused", { if case .failure = newest(list.replacingOccurrences(of: "https://example.org/Qwerky-0.2.0", with: "http://example.org/Qwerky-0.2.0"), .stable) { return true }; return false }())
+            check("a file address is refused outside the proof and accepted inside it", { if case .failure = newest(list.replacingOccurrences(of: "https://example.org/Qwerky-0.2.0", with: "file:///tmp/Qwerky-0.2.0"), .stable) { if (try? newest(list.replacingOccurrences(of: "https://example.org/Qwerky-0.2.0", with: "file:///tmp/Qwerky-0.2.0"), .stable, local: true).get())??.version == "0.2.0" { return true } }; return false }())
             check("a list that is not JSON is refused", { if case .failure = newest("<html>", .stable) { return true }; return false }())
-            check("outside the proof flag the configuration ignores the environment's feed and reads only the build's", UpdateConfig.fromBundle(proof: false).feed?.absoluteString == (Bundle.main.infoDictionary?["LauncherUpdateFeed"] as? String) && UpdateConfig.fromBundle(proof: true).feed != nil)
+            check("outside the proof flag the configuration ignores the environment's feed and reads only the build's", UpdateConfig.fromBundle(proof: false).feed?.absoluteString == (Bundle.main.infoDictionary?["QwerkyUpdateFeed"] as? String) && UpdateConfig.fromBundle(proof: true).feed != nil)
 
             // MARK: real DMGs
             @MainActor func makeApp(_ version: String, id: String? = nil) -> URL {
-                let out = root.appendingPathComponent("apps/\(version)/Launcher.app")
+                let out = root.appendingPathComponent("apps/\(version)/Qwerky.app")
                 try? fm.removeItem(at: out)
                 try? fm.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
                 Updater.run("/usr/bin/ditto", [Bundle.main.bundleURL.path, out.path])
@@ -56,9 +56,9 @@ extension AppDelegate {
                 let stage = root.appendingPathComponent("stage-\(name)")
                 try? fm.removeItem(at: stage)
                 try? fm.createDirectory(at: stage, withIntermediateDirectories: true)
-                Updater.run("/usr/bin/ditto", [app.path, stage.appendingPathComponent("Launcher.app").path])
+                Updater.run("/usr/bin/ditto", [app.path, stage.appendingPathComponent("Qwerky.app").path])
                 let dmg = root.appendingPathComponent("\(name).dmg")
-                Updater.run("/usr/bin/hdiutil", ["create", "-quiet", "-volname", "Launcher", "-srcfolder", stage.path, "-format", "UDZO", "-ov", dmg.path])
+                Updater.run("/usr/bin/hdiutil", ["create", "-quiet", "-volname", "Qwerky", "-srcfolder", stage.path, "-format", "UDZO", "-ov", dmg.path])
                 try? fm.removeItem(at: stage)
                 return dmg
             }
@@ -75,7 +75,7 @@ extension AppDelegate {
             }
             let app99 = makeApp("9.9.9")
             let good = makeDMG(app99, name: "good")
-            check("the proof built a real DMG of a newer Launcher", fm.fileExists(atPath: good.path) && (try? fm.attributesOfItem(atPath: good.path)[.size] as? Int ?? 0) ?? 0 > 100_000)
+            check("the proof built a real DMG of a newer Qwerky", fm.fileExists(atPath: good.path) && (try? fm.attributesOfItem(atPath: good.path)[.size] as? Int ?? 0) ?? 0 > 100_000)
 
             var asked: [(String, Bool)] = []
             var notices: [(String, String)] = []
@@ -86,7 +86,7 @@ extension AppDelegate {
             updater.quit = { quits += 1 }
             updater.config.key = key.publicKey
             updater.config.feed = writeFeed("good", version: "9.9.9", dmg: good, notes: "New look for Settings.")
-            let stageApp = URL(fileURLWithPath: dataDir).appendingPathComponent("updates/Launcher.app")
+            let stageApp = URL(fileURLWithPath: dataDir).appendingPathComponent("updates/Qwerky.app")
             @MainActor func stagedVersion() -> String? { NSDictionary(contentsOf: stageApp.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String }
             @MainActor func reset(_ feed: URL) { asked = []; notices = []; updater.config.feed = feed }
 
@@ -114,13 +114,13 @@ extension AppDelegate {
             await updater.checkAutomatically()
             check("with checking off an automatic check does not touch the network", asked.isEmpty && notices.isEmpty && updater.state != .checking)
             await updater.checkNow()
-            check("Check for Updates… still works with it off, and reports a feed it cannot reach", notices.first?.0 == "Launcher could not check for updates" && notices.first?.1 == "The update server could not be reached.", "\(notices)")
+            check("Check for Updates… still works with it off, and reports a feed it cannot reach", notices.first?.0 == "Qwerky could not check for updates" && notices.first?.1 == "The update server could not be reached.", "\(notices)")
             change { $0.checkForUpdates = true }
 
             // A release that is not newer.
             reset(writeFeed("same", version: current, dmg: good))
             await updater.checkNow()
-            check("on the newest version Check for Updates… says Launcher is up to date", notices.first?.0 == "Launcher is up to date" && asked.isEmpty, "\(notices)")
+            check("on the newest version Check for Updates… says Qwerky is up to date", notices.first?.0 == "Qwerky is up to date" && asked.isEmpty, "\(notices)")
 
             // Bad releases are thrown away before anything is shown.
             @MainActor func bad(_ what: String, _ feed: URL, _ part: String, title: String = "The update could not be downloaded") async {
@@ -135,14 +135,14 @@ extension AppDelegate {
             raw[raw.count / 2] ^= 0xFF
             try? raw.write(to: tampered)
             await bad("a DMG changed after the list was signed", writeFeed("tampered", version: "9.9.9", dmg: tampered, sha256: sha(good)), "does not match the signed update list")
-            await bad("a list signed with another key", writeFeed("wrongkey", version: "9.9.9", dmg: good, signer: otherKey), "not signed by Launcher's key", title: "Launcher could not check for updates")
-            await bad("a list with an empty signature", writeFeed("unsigned", version: "9.9.9", dmg: good, signed: false), "not signed by Launcher's key", title: "Launcher could not check for updates")
-            await bad("a list whose notes were edited after it was signed", writeFeed("edited", version: "9.9.9", dmg: good, notes: "Fine.", afterSigning: { $0.replacingOccurrences(of: "Fine.", with: "Visit evil.example.") }), "not signed by Launcher's key", title: "Launcher could not check for updates")
+            await bad("a list signed with another key", writeFeed("wrongkey", version: "9.9.9", dmg: good, signer: otherKey), "not signed by Qwerky's key", title: "Qwerky could not check for updates")
+            await bad("a list with an empty signature", writeFeed("unsigned", version: "9.9.9", dmg: good, signed: false), "not signed by Qwerky's key", title: "Qwerky could not check for updates")
+            await bad("a list whose notes were edited after it was signed", writeFeed("edited", version: "9.9.9", dmg: good, notes: "Fine.", afterSigning: { $0.replacingOccurrences(of: "Fine.", with: "Visit evil.example.") }), "not signed by Qwerky's key", title: "Qwerky could not check for updates")
             await bad("a list that names a different version than the app inside", writeFeed("wrongversion", version: "9.9.8", dmg: good), "not the version the update list named")
             let old = makeDMG(makeApp("0.0.5"), name: "old")
             await bad("an old DMG, listed and hashed correctly, passed off as new", writeFeed("rollback", version: "9.9.9", dmg: old), "not the version the update list named")
             let other = makeDMG(makeApp("9.9.9", id: "local.other.app"), name: "other")
-            await bad("a DMG of a different app, listed and hashed correctly", writeFeed("otherapp", version: "9.9.9", dmg: other), "not Launcher")
+            await bad("a DMG of a different app, listed and hashed correctly", writeFeed("otherapp", version: "9.9.9", dmg: other), "not Qwerky")
             let broken = makeApp("9.9.9")
             try? "x".write(to: broken.appendingPathComponent("Contents/Resources-extra.txt"), atomically: true, encoding: .utf8)
             let brokenDMG = makeDMG(broken, name: "broken")
@@ -155,7 +155,7 @@ extension AppDelegate {
                 try? fm.removeItem(at: target)
                 Updater.run("/usr/bin/ditto", [Bundle.main.bundleURL.path, target.path])
             }
-            let target = root.appendingPathComponent("Applications/Launcher.app")
+            let target = root.appendingPathComponent("Applications/Qwerky.app")
             try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             freshTarget()
             updater.config.target = target
@@ -175,7 +175,7 @@ extension AppDelegate {
             await Task.yield()
             await updater.checkNow()
             await automatic.value
-            check("Check for Updates… asked during an automatic check still gets its answer", notices.first?.0 == "Launcher is up to date", "\(notices)")
+            check("Check for Updates… asked during an automatic check still gets its answer", notices.first?.0 == "Qwerky is up to date", "\(notices)")
             reset(good2)
 
             // The downloaded copy is checked again where it will run from.
@@ -183,9 +183,9 @@ extension AppDelegate {
             answer = true
             await updater.checkNow()
             let parentList = { ((try? fm.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)) ?? []).sorted() }
-            check("a downloaded copy altered before Restart is refused at install and nothing is replaced or left behind", notices.contains { $0.0 == "The update could not be installed" && $0.1.contains("signature is not valid") } && version(of: target) == current && parentList() == ["Launcher.app"] && quits == 0, "\(notices) \(parentList())")
+            check("a downloaded copy altered before Restart is refused at install and nothing is replaced or left behind", notices.contains { $0.0 == "The update could not be installed" && $0.1.contains("signature is not valid") } && version(of: target) == current && parentList() == ["Qwerky.app"] && quits == 0, "\(notices) \(parentList())")
 
-            // The real swap: the helper waits for Launcher to quit, swaps, and opens the new app.
+            // The real swap: the helper waits for Qwerky to quit, swaps, and opens the new app.
             let opened = root.appendingPathComponent("opened.txt")
             let opener = root.appendingPathComponent("opener.sh")
             try? "#!/bin/sh\necho \"$1\" >> \"\(opened.path)\"\n".write(to: opener, atomically: true, encoding: .utf8)
@@ -195,31 +195,31 @@ extension AppDelegate {
             var waiter = startWaiter()
             reset(good2)
             await updater.checkNow()
-            check("Restart to Update quits Launcher once, and until it has quit nothing is swapped", quits == 1 && version(of: target) == current && updater.installer?.isRunning == true, "quits=\(quits) asked=\(asked) notices=\(notices) state=\(updater.state)")
+            check("Restart to Update quits Qwerky once, and until it has quit nothing is swapped", quits == 1 && version(of: target) == current && updater.installer?.isRunning == true, "quits=\(quits) asked=\(asked) notices=\(notices) state=\(updater.state)")
             waiter.terminate(); waiter.waitUntilExit(); updater.installer?.waitUntilExit()
-            check("after Launcher quits the installed copy is 9.9.9 and passes codesign", version(of: target) == "9.9.9" && Updater.run("/usr/bin/codesign", ["--verify", "--strict", target.path]) && updater.installer?.terminationStatus == 0, "\(version(of: target) ?? "none")")
-            check("the swap opens the new app, leaves only Launcher.app in its folder and removes the downloaded copy", ((try? String(contentsOf: opened, encoding: .utf8)) ?? "") == target.path + "\n" && parentList() == ["Launcher.app"] && !fm.fileExists(atPath: stageApp.deletingLastPathComponent().path), "\(parentList())")
+            check("after Qwerky quits the installed copy is 9.9.9 and passes codesign", version(of: target) == "9.9.9" && Updater.run("/usr/bin/codesign", ["--verify", "--strict", target.path]) && updater.installer?.terminationStatus == 0, "\(version(of: target) ?? "none")")
+            check("the swap opens the new app, leaves only Qwerky.app in its folder and removes the downloaded copy", ((try? String(contentsOf: opened, encoding: .utf8)) ?? "") == target.path + "\n" && parentList() == ["Qwerky.app"] && !fm.fileExists(atPath: stageApp.deletingLastPathComponent().path), "\(parentList())")
 
-            // A swap that fails puts the old app back and opens it, so Launcher is not left closed.
+            // A swap that fails puts the old app back and opens it, so Qwerky is not left closed.
             freshTarget()
             try? fm.removeItem(at: opened)
             waiter = startWaiter()
             reset(good2)
             await updater.checkNow()
-            try? fm.removeItem(at: target.deletingLastPathComponent().appendingPathComponent(".Launcher-incoming.app"))
+            try? fm.removeItem(at: target.deletingLastPathComponent().appendingPathComponent(".Qwerky-incoming.app"))
             waiter.terminate(); waiter.waitUntilExit(); updater.installer?.waitUntilExit()
-            check("a swap that fails restores the old app, opens it and leaves nothing behind", version(of: target) == current && updater.installer?.terminationStatus == 1 && ((try? String(contentsOf: opened, encoding: .utf8)) ?? "") == target.path + "\n" && parentList() == ["Launcher.app"], "\(version(of: target) ?? "none") \(parentList())")
+            check("a swap that fails restores the old app, opens it and leaves nothing behind", version(of: target) == current && updater.installer?.terminationStatus == 1 && ((try? String(contentsOf: opened, encoding: .utf8)) ?? "") == target.path + "\n" && parentList() == ["Qwerky.app"], "\(version(of: target) ?? "none") \(parentList())")
 
-            // A folder Launcher cannot write to is reported before it quits.
+            // A folder Qwerky cannot write to is reported before it quits.
             quits = 0
             let locked = root.appendingPathComponent("Locked")
             try? fm.createDirectory(at: locked, withIntermediateDirectories: true)
-            Updater.run("/usr/bin/ditto", [Bundle.main.bundleURL.path, locked.appendingPathComponent("Launcher.app").path])
+            Updater.run("/usr/bin/ditto", [Bundle.main.bundleURL.path, locked.appendingPathComponent("Qwerky.app").path])
             try? fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
-            updater.config.target = locked.appendingPathComponent("Launcher.app")
+            updater.config.target = locked.appendingPathComponent("Qwerky.app")
             reset(good2)
             await updater.checkNow()
-            check("a folder it cannot write to is reported, the app is not replaced and Launcher does not quit", notices.contains { $0.0 == "The update could not be installed" && $0.1.contains("cannot change") } && version(of: locked.appendingPathComponent("Launcher.app")) == current && quits == 0, "\(notices)")
+            check("a folder it cannot write to is reported, the app is not replaced and Qwerky does not quit", notices.contains { $0.0 == "The update could not be installed" && $0.1.contains("cannot change") } && version(of: locked.appendingPathComponent("Qwerky.app")) == current && quits == 0, "\(notices)")
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
             updater.config.target = Bundle.main.bundleURL
 
@@ -247,7 +247,7 @@ extension AppDelegate {
             updater.ask = nil
             updater.notice = nil
             let settings: SettingsController = self.settings
-            let version999 = "Launcher 9.9.9 is available"
+            let version999 = "Qwerky 9.9.9 is available"
             @MainActor func buttons(in w: NSWindow?) -> [String] {
                 func walk(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(walk) }
                 return w?.contentView.map { walk($0).compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty } } ?? []

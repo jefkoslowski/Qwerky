@@ -256,7 +256,7 @@ final class IndexRefresher: @unchecked Sendable {
             pending[root] = .some(nil)
         }
         let start = scheduled.insert(root).inserted
-        let queue = queues[root] ?? DispatchQueue(label: "launcher.index." + root, qos: .utility)
+        let queue = queues[root] ?? DispatchQueue(label: "qwerky.index." + root, qos: .utility)
         queues[root] = queue
         lock.unlock()
         if start { queue.async { self.drain(root) } }

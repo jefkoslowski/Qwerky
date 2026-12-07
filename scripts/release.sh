@@ -1,11 +1,11 @@
 #!/bin/sh
-# Signs Launcher.app with the hardened runtime and no entitlements, packs build/Launcher.dmg, and with --notarize
+# Signs Qwerky.app with the hardened runtime and no entitlements, packs build/Qwerky.dmg, and with --notarize
 # submits it to Apple and staples the ticket.
 #   scripts/release.sh             dry run: ad-hoc signature, no keychain, no network (checks the pipeline only)
-#   scripts/release.sh --notarize  needs LAUNCHER_SIGN_IDENTITY ("Developer ID Application: ...") and
-#                                  LAUNCHER_NOTARY_PROFILE (a `xcrun notarytool store-credentials` profile)
-# Set LAUNCHER_VERSION (and LAUNCHER_BUILD) for a release, and LAUNCHER_UPDATE_FEED with LAUNCHER_UPDATE_PUBLIC_KEY to build in update checks (see scripts/build.sh).
-# LAUNCHER_UPDATE_KEY_FILE, when set, is checked against LAUNCHER_UPDATE_PUBLIC_KEY before anything is built.
+#   scripts/release.sh --notarize  needs QWERKY_SIGN_IDENTITY ("Developer ID Application: ...") and
+#                                  QWERKY_NOTARY_PROFILE (a `xcrun notarytool store-credentials` profile)
+# Set QWERKY_VERSION (and QWERKY_BUILD) for a release, and QWERKY_UPDATE_FEED with QWERKY_UPDATE_PUBLIC_KEY to build in update checks (see scripts/build.sh).
+# QWERKY_UPDATE_KEY_FILE, when set, is checked against QWERKY_UPDATE_PUBLIC_KEY before anything is built.
 set -eu
 cd "$(dirname "$0")/.."
 MODE=dry
@@ -15,24 +15,29 @@ case "${1:-}" in
   *) echo "usage: scripts/release.sh [--notarize]" >&2; exit 2 ;;
 esac
 [ $# -le 1 ] || { echo "usage: scripts/release.sh [--notarize]" >&2; exit 2; }
+SIGN_IDENTITY=${QWERKY_SIGN_IDENTITY:-${LAUNCHER_SIGN_IDENTITY:-}}
+NOTARY_PROFILE=${QWERKY_NOTARY_PROFILE:-${LAUNCHER_NOTARY_PROFILE:-}}
+UPDATE_KEY_FILE=${QWERKY_UPDATE_KEY_FILE:-${LAUNCHER_UPDATE_KEY_FILE:-}}
+UPDATE_PUBLIC_KEY=${QWERKY_UPDATE_PUBLIC_KEY:-${LAUNCHER_UPDATE_PUBLIC_KEY:-}}
+RESTART_PROOF=${QWERKY_RESTART_PROOF:-${LAUNCHER_RESTART_PROOF:-}}
 if [ "$MODE" = notarize ]; then
   # Fail before touching the keychain or the network.
-  : "${LAUNCHER_SIGN_IDENTITY:?set LAUNCHER_SIGN_IDENTITY to a Developer ID Application identity}"
-  : "${LAUNCHER_NOTARY_PROFILE:?set LAUNCHER_NOTARY_PROFILE to a notarytool keychain profile}"
-  IDENTITY=$LAUNCHER_SIGN_IDENTITY
+  : "${SIGN_IDENTITY:?set QWERKY_SIGN_IDENTITY to a Developer ID Application identity}"
+  : "${NOTARY_PROFILE:?set QWERKY_NOTARY_PROFILE to a notarytool keychain profile}"
+  IDENTITY=$SIGN_IDENTITY
 else
   IDENTITY=-
 fi
 
 # Fail before building when the signing key is not the one the app will trust, or the app would be unable to update itself.
-if [ -n "${LAUNCHER_UPDATE_KEY_FILE:-}" ]; then
-  : "${LAUNCHER_UPDATE_PUBLIC_KEY:?set LAUNCHER_UPDATE_PUBLIC_KEY, the public key built into this release}"
-  [ "$(swift scripts/update-tool.swift public "$LAUNCHER_UPDATE_KEY_FILE")" = "$LAUNCHER_UPDATE_PUBLIC_KEY" ] || { echo "LAUNCHER_UPDATE_KEY_FILE is not the private half of LAUNCHER_UPDATE_PUBLIC_KEY" >&2; exit 1; }
+if [ -n "$UPDATE_KEY_FILE" ]; then
+  : "${UPDATE_PUBLIC_KEY:?set QWERKY_UPDATE_PUBLIC_KEY, the public key built into this release}"
+  [ "$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")" = "$UPDATE_PUBLIC_KEY" ] || { echo "QWERKY_UPDATE_KEY_FILE is not the private half of QWERKY_UPDATE_PUBLIC_KEY" >&2; exit 1; }
 fi
-[ -z "${LAUNCHER_RESTART_PROOF:-}" ] || { echo "LAUNCHER_RESTART_PROOF builds in a proof-only hook and must not be set for a release" >&2; exit 1; }
+[ -z "$RESTART_PROOF" ] || { echo "QWERKY_RESTART_PROOF builds in a proof-only hook and must not be set for a release" >&2; exit 1; }
 scripts/build.sh
-APP=build/Launcher.app
-DMG=build/Launcher.dmg
+APP=build/Qwerky.app
+DMG=build/Qwerky.dmg
 
 # No entitlements file on purpose: the hardened runtime then allows no JIT, unsigned memory or library exceptions.
 # --timestamp is required by notarization and needs the network, so the dry run skips it.
@@ -47,15 +52,15 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -quiet -volname Launcher -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+hdiutil create -quiet -volname Qwerky -srcfolder "$STAGE" -format UDZO -ov "$DMG"
 
 if [ "$MODE" = notarize ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
-  RESULT=$(xcrun notarytool submit "$DMG" --keychain-profile "$LAUNCHER_NOTARY_PROFILE" --wait --output-format json) || true
+  RESULT=$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json) || true
   echo "$RESULT"
   if [ "$(printf '%s' "$RESULT" | plutil -extract status raw -o - - 2>/dev/null)" != "Accepted" ]; then
     ID=$(printf '%s' "$RESULT" | plutil -extract id raw -o - - 2>/dev/null) || true
-    [ -n "$ID" ] && xcrun notarytool log "$ID" --keychain-profile "$LAUNCHER_NOTARY_PROFILE" || true
+    [ -n "$ID" ] && xcrun notarytool log "$ID" --keychain-profile "$NOTARY_PROFILE" || true
     echo "notarization was not accepted" >&2
     exit 1
   fi

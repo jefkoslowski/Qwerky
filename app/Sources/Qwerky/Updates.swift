@@ -90,15 +90,15 @@ struct UpdateConfig {
     static func fromBundle(proof: Bool) -> UpdateConfig {
         let info = Bundle.main.infoDictionary ?? [:]
         let env = proof ? ProcessInfo.processInfo.environment : [:]
-        let feedText = env["LAUNCHER_UPDATE_FEED"] ?? (info["LauncherUpdateFeed"] as? String) ?? ""
-        let keyText = env["LAUNCHER_UPDATE_KEY"] ?? (info["LauncherUpdatePublicKey"] as? String) ?? ""
+        let feedText = AppEnv.updateFeed(in: env) ?? (info["QwerkyUpdateFeed"] as? String) ?? (info["LauncherUpdateFeed"] as? String) ?? ""
+        let keyText = AppEnv.updateKey(in: env) ?? (info["QwerkyUpdatePublicKey"] as? String) ?? (info["LauncherUpdatePublicKey"] as? String) ?? ""
         let url = URL(string: feedText).flatMap { UpdateFeed.isAllowed($0, allowLocal: proof) ? $0 : nil }
         let key = Data(base64Encoded: keyText).flatMap { try? Curve25519.Signing.PublicKey(rawRepresentation: $0) }
         return UpdateConfig(feed: url, key: key, allowLocal: proof, current: (info["CFBundleShortVersionString"] as? String) ?? "0", bundleID: Bundle.main.bundleIdentifier ?? "", target: Bundle.main.bundleURL)
     }
 }
 
-/// Looks for, downloads, checks and installs new versions of Launcher. Nothing is sent but the requests for the list and the DMG.
+/// Looks for, downloads, checks and installs new versions of Qwerky. Nothing is sent but the requests for the list and the DMG.
 @MainActor
 final class Updater {
     enum State: Equatable {
@@ -137,7 +137,7 @@ final class Updater {
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 30
-        c.httpAdditionalHeaders = ["User-Agent": "Launcher"]
+        c.httpAdditionalHeaders = ["User-Agent": "Qwerky"]
         c.httpCookieStorage = nil
         return URLSession(configuration: c)
     }()
@@ -185,13 +185,13 @@ final class Updater {
         case .failure(let e):
             state = .failed(e.message)
             Log.shared.error("Update check: \(e.message)")
-            if askedByPerson { await info("Launcher could not check for updates", e.message) }
+            if askedByPerson { await info("Qwerky could not check for updates", e.message) }
             return
         case .success(let r): release = r
         }
         guard let release else {
             state = .upToDate
-            if askedByPerson { await info("Launcher is up to date", "You have the newest \(prefs().updateChannel.rawValue.lowercased()) version, \(config.current).") }
+            if askedByPerson { await info("Qwerky is up to date", "You have the newest \(prefs().updateChannel.rawValue.lowercased()) version, \(config.current).") }
             return
         }
         if stagedRelease == release, let staged, FileManager.default.fileExists(atPath: staged.path) {
@@ -223,11 +223,11 @@ final class Updater {
         } catch {}
     }
 
-    /// The dialog: the prototype's "Launcher 0.2.0 is available" with Download and Restart, and Later.
+    /// The dialog: "Qwerky 0.2.0 is available" with Download and Restart, and Later.
     static func alert(for r: UpdateRelease, current: String, ready: Bool) -> NSAlert {
         let a = NSAlert()
         a.icon = AppIcon.make()
-        a.messageText = "Launcher \(r.version) is available"
+        a.messageText = "Qwerky \(r.version) is available"
         a.informativeText = "You have \(current)." + (r.notes.map { " " + $0 } ?? "") + (ready ? " It is downloaded and checked." : "")
         a.addButton(withTitle: ready ? "Restart to Update" : "Download and Restart")
         a.addButton(withTitle: "Later")
@@ -262,7 +262,7 @@ final class Updater {
             let (sigText, sigResp) = try await session.data(from: URL(string: feed.absoluteString + ".sig")!)
             if let h = sigResp as? HTTPURLResponse, h.statusCode != 200 { return .failure(UpdateError("The update list has no signature.")) }
             guard let key = config.key, let sig = Data(base64Encoded: String(decoding: sigText, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)), key.isValidSignature(sig, for: data) else {
-                return .failure(UpdateError("The update list is not signed by Launcher's key."))
+                return .failure(UpdateError("The update list is not signed by Qwerky's key."))
             }
             return UpdateFeed.newest(in: data, channel: prefs().updateChannel, current: config.current, allowLocal: config.allowLocal)
         } catch {
@@ -281,7 +281,7 @@ final class Updater {
             try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
             let (tmp, resp) = try await session.download(from: r.url)
             if let h = resp as? HTTPURLResponse, h.statusCode != 200 { throw UpdateError("The download server answered \(h.statusCode).") }
-            let dmg = stageDir.appendingPathComponent("Launcher.dmg")
+            let dmg = stageDir.appendingPathComponent("Qwerky.dmg")
             try fm.moveItem(at: tmp, to: dmg)
             let size = (try? fm.attributesOfItem(atPath: dmg.path)[.size] as? Int) ?? 0
             guard size > 0, size <= Self.maxDownload else { throw UpdateError("The download has an unexpected size.") }
@@ -304,7 +304,7 @@ final class Updater {
 
     // MARK: Checking and installing
 
-    /// Opens the signed DMG read-only, copies the app out and checks that it is Launcher at the version the list promised.
+    /// Opens the signed DMG read-only, copies the app out and checks that it is Qwerky at the version the list promised.
     nonisolated static func extractApp(from dmg: URL, into dir: URL, release: UpdateRelease, config: UpdateConfig) async throws -> URL {
         try await Task.detached {
             let fm = FileManager.default
@@ -312,19 +312,19 @@ final class Updater {
             try fm.createDirectory(at: mount, withIntermediateDirectories: true)
             guard run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path]) else { throw UpdateError("The download could not be opened.") }
             defer { _ = run("/usr/bin/hdiutil", ["detach", "-force", mount.path]); try? fm.removeItem(at: mount) }
-            let source = mount.appendingPathComponent("Launcher.app")
-            let out = dir.appendingPathComponent("Launcher.app")
-            guard fm.fileExists(atPath: source.path), run("/usr/bin/ditto", [source.path, out.path]) else { throw UpdateError("The download has no Launcher app.") }
+            let source = mount.appendingPathComponent("Qwerky.app")
+            let out = dir.appendingPathComponent("Qwerky.app")
+            guard fm.fileExists(atPath: source.path), run("/usr/bin/ditto", [source.path, out.path]) else { throw UpdateError("The download has no Qwerky app.") }
             if let why = appProblem(out, release: release, config: config) { throw UpdateError(why) }
             return out
         }.value
     }
 
-    /// nil when the app is Launcher, at exactly the version the signed list named and newer than the running one (so an old, validly built DMG
+    /// nil when the app is Qwerky, at exactly the version the signed list named and newer than the running one (so an old, validly built DMG
     /// cannot pass as a new one), with an intact code signature.
     nonisolated static func appProblem(_ app: URL, release: UpdateRelease, config: UpdateConfig) -> String? {
         let plist = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
-        guard (plist?["CFBundleIdentifier"] as? String) == config.bundleID else { return "The download is not Launcher." }
+        guard (plist?["CFBundleIdentifier"] as? String) == config.bundleID else { return "The download is not Qwerky." }
         guard (plist?["CFBundleShortVersionString"] as? String) == release.version, UpdateVersion.isNewer(release.version, than: config.current) else {
             return "The download is not the version the update list named."
         }
@@ -362,25 +362,25 @@ final class Updater {
     }
 
     /// Puts the checked app next to the running one, then starts a helper that swaps them once this process has quit and opens the new one.
-    /// The copy happens first so a folder Launcher cannot write to is reported while the person can still read it.
+    /// The copy happens first so a folder Qwerky cannot write to is reported while the person can still read it.
     func install(waitFor pid: Int32, relaunch: Bool) throws -> Process {
         guard let staged, case .ready(let release) = state else { throw UpdateError("There is no downloaded update to install.") }
         let parent = config.target.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: parent.path) else {
-            throw UpdateError("Launcher cannot change \(parent.path). Open the downloaded DMG from the website and drag Launcher over the old one.")
+            throw UpdateError("Qwerky cannot change \(parent.path). Open the downloaded DMG from the website and drag Qwerky over the old one.")
         }
-        let incoming = parent.appendingPathComponent(".Launcher-incoming.app")
+        let incoming = parent.appendingPathComponent(".Qwerky-incoming.app")
         try? FileManager.default.removeItem(at: incoming)
-        guard Self.run("/usr/bin/ditto", [staged.path, incoming.path]) else { throw UpdateError("The update could not be copied next to Launcher.") }
+        guard Self.run("/usr/bin/ditto", [staged.path, incoming.path]) else { throw UpdateError("The update could not be copied next to Qwerky.") }
         // The staged copy sat in the data folder since the download, so it is checked again where it will run from.
         if let why = Self.appProblem(incoming, release: release, config: config) {
             try? FileManager.default.removeItem(at: incoming)
             throw UpdateError(why)
         }
-        // A failed swap puts the old app back and opens it, so Launcher is never left closed.
+        // A failed swap puts the old app back and opens it, so Qwerky is never left closed.
         let script = """
         while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-        old="$2"; new="$3"; bak="$(dirname "$old")/.Launcher-old.app"
+        old="$2"; new="$3"; bak="$(dirname "$old")/.Qwerky-old.app"
         rm -rf "$bak"
         if mv "$old" "$bak" && mv "$new" "$old"; then
           rm -rf "$bak" "$5"; ok=0
@@ -407,7 +407,7 @@ final class Updater {
         switch state {
         case .idle: return "Not checked yet."
         case .checking: return "Checking…"
-        case .upToDate: return "Launcher is up to date."
+        case .upToDate: return "Qwerky is up to date."
         case .available(let r): return "Version \(r.version) is available."
         case .downloading(let r): return "Downloading version \(r.version)…"
         case .ready(let r): return "Version \(r.version) is downloaded and ready."
@@ -432,7 +432,7 @@ enum AppIcon {
             NSBezierPath(roundedRect: body, xRadius: body.width * 0.225, yRadius: body.width * 0.225).fill()
             NSGraphicsContext.restoreGraphicsState()
             let config = NSImage.SymbolConfiguration(pointSize: body.width * 0.5, weight: .semibold).applying(.init(paletteColors: [.white]))
-            if let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Launcher")?.withSymbolConfiguration(config) {
+            if let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Qwerky")?.withSymbolConfiguration(config) {
                 bolt.draw(in: NSRect(x: rect.midX - bolt.size.width / 2, y: rect.midY - bolt.size.height / 2, width: bolt.size.width, height: bolt.size.height))
             }
             return true

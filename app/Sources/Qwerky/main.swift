@@ -35,8 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncMenuKeys()
     }
 
-    /// A menu item shows its shortcut only while Launcher holds it, so the menu never promises one another app owns or that Pause let go of.
-    /// Open Launcher shows the main shortcut when its key has a name a menu can draw (Space or one character).
+    /// A menu item shows its shortcut only while Qwerky holds it, so the menu never promises one another app owns or that Pause let go of.
+    /// Open Qwerky shows the main shortcut when its key has a name a menu can draw (Space or one character).
     func syncMenuKeys() {
         let held = !hotkeys.paused
         let ck = prefs.clipboardHotkey
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             hotkeys.pause()
         }
-        pauseItem?.title = hotkeys.paused ? "Resume Launcher" : "Pause Launcher"
+        pauseItem?.title = hotkeys.paused ? "Resume Qwerky" : "Pause Qwerky"
         item.button?.appearsDisabled = hotkeys.paused
         syncMenuKeys()
     }
@@ -81,20 +81,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let resultsPause: TimeInterval = 0.5
     let args = CommandLine.arguments
     let dataDir: String
+    private let migrationError: String?
     var prefs: Prefs
     let hotkeys = HotkeyCenter()
     let history: ClipboardHistory
     var updater: Updater!
 
     override init() {
-        let dir = ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"]
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Launcher").path
-        dataDir = dir
-        prefs = Prefs.load(dir: dir)
-        core = Core(storePath: dir + "/learned.bin")
-        plugins = Plugins(userDir: dir + "/plugins")
-        history = ClipboardHistory(dir: dir)
-        themes = ThemeStore(dataDir: dir)
+        let resolved = Migration.resolveDataDir(migrateDefaults: !args.contains(where: { $0.hasPrefix("--") }))
+        dataDir = resolved.path
+        if case .failed(let msg) = resolved.dataOutcome { migrationError = msg } else { migrationError = nil }
+        prefs = Prefs.load(dir: resolved.path)
+        core = Core(storePath: resolved.path + "/learned.bin")
+        plugins = Plugins(userDir: resolved.path + "/plugins")
+        history = ClipboardHistory(dir: resolved.path)
+        themes = ThemeStore(dataDir: resolved.path)
         super.init()
     }
 
@@ -102,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(prefs.showDockIcon ? .regular : .accessory)
         // Settings that reach the core are applied before the first folder is read.
         Log.shared.setLevel(prefs.logLevel)
+        if let migrationError { Log.shared.error("Migration from Launcher data folder failed: \(migrationError)") }
         core.setSkipHidden(prefs.ignoreHidden)
         core.setLearning(prefs.learn)
         core.prune(days: prefs.keepDays == 0 ? nil : prefs.keepDays)
@@ -112,15 +114,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         history.prune()
         // The proofs name a mode of their own with a --flag; only a normal run watches the real clipboard.
         if !args.contains(where: { $0.hasPrefix("--") }) { history.start() }
-        // --update-restart-proof runs a normal launcher whose update address is a scratch file (see scripts/update-restart-proof.sh). It exists only in a
-        // build made with LAUNCHER_RESTART_PROOF=1: anywhere else it would let any program make an installed Launcher replace itself with its own app.
+        // --update-restart-proof runs a normal Qwerky whose update address is a scratch file (see scripts/update-restart-proof.sh). It exists only in a
+        // build made with QWERKY_RESTART_PROOF=1: anywhere else it would let any program make an installed Qwerky replace itself with its own app.
         #if RESTART_PROOF
         let restartFlags = ["--update-restart-proof"]
         #else
         let restartFlags: [String] = []
         #endif
         let restartProof = args.contains(where: restartFlags.contains)
-        if restartProof && ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The update restart proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+        if restartProof && AppEnv.dataDir() == nil { print("The update restart proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
         updater = Updater(config: .fromBundle(proof: args.contains("--update-proof") || restartProof), dataDir: dataDir) { [unowned self] in self.prefs }
         updater.onChange = { [weak self] in self?.settings?.refreshUpdates() }
         updater.present = { [weak self] alert, done in MainActor.assumeIsolated { self?.settings.present(alert, done) } }
@@ -128,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if RESTART_PROOF
         if restartProof {
             // Stands in for a person: presses the update dialog's first button once it is on screen. Everything after it is the real install.
-            if let o = ProcessInfo.processInfo.environment["LAUNCHER_UPDATE_OPENER"] { updater.opener = o }
+            if let o = AppEnv.updateOpener() { updater.opener = o }
             let updater = self.updater!
             // Common modes: a modal alert runs the loop in its own mode.
             let press = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -189,10 +191,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Launcher")
+        item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Qwerky")
         item.isVisible = prefs.showMenuIcon
         let menu = NSMenu()
-        let open = menu.addItem(withTitle: "Open Launcher", action: #selector(showPanel), keyEquivalent: "")
+        let open = menu.addItem(withTitle: "Open Qwerky", action: #selector(showPanel), keyEquivalent: "")
         open.target = self
         openItem = open
         let clip = menu.addItem(withTitle: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
@@ -202,13 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncClipboardHotkey()
         syncMenuKeys()
         menu.addItem(.separator())
-        let pause = menu.addItem(withTitle: "Pause Launcher", action: #selector(togglePause), keyEquivalent: "")
+        let pause = menu.addItem(withTitle: "Pause Qwerky", action: #selector(togglePause), keyEquivalent: "")
         pause.target = self
         pauseItem = pause
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         if updater.isConfigured { menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesNow), keyEquivalent: "").target = self }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Launcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Qwerky", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
         // Apps installed or removed show up within the 0.5 s FSEvents latency plus a rescan.
@@ -219,14 +221,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
-        // read folders; the proofs read only LAUNCHER_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
+        // read folders; the proofs read only QWERKY_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
         let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof")
-        if indexProof && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] == nil {
-            print("The index proofs need LAUNCHER_INDEX_DIRS, so they never read the real folders."); exit(2)
+        if indexProof && AppEnv.indexDirs() == nil {
+            print("The index proofs need QWERKY_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
         // --real-downloads-proof is the one proof that reads the real folders, and should run only with the consent of the person whose folders it reads, since it writes a file in their Downloads.
         // The contrast and modes proofs read the scratch folders only when given them, for file and folder states.
-        let optionalIndex = (args.contains("--contrast-proof") || args.contains("--modes-proof")) && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil
+        let optionalIndex = (args.contains("--contrast-proof") || args.contains("--modes-proof")) && AppEnv.indexDirs() != nil
         readsIndex = indexProof || optionalIndex || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
         // Wait until first run finishes before reading index folders, so macOS asks for folder access after setup.
         let firstRunPending = !args.contains { $0.hasPrefix("--") } && !FileManager.default.fileExists(atPath: Prefs.path(in: dataDir))
@@ -351,9 +353,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if args.contains("--real-downloads-proof") {
             // Creates one empty disposable file in the real ~/Downloads, finds it through the panel's search and deletes it again, whatever happens.
             Task { @MainActor in
-                let file = NSHomeDirectory() + "/Downloads/foto-launcher-proof.png"
+                let file = NSHomeDirectory() + "/Downloads/foto-qwerky-proof.png"
                 // Never touch a file that is not this proof's own.
-                if FileManager.default.fileExists(atPath: file) { print("~/Downloads/foto-launcher-proof.png already exists; not touching it."); exit(3) }
+                if FileManager.default.fileExists(atPath: file) { print("~/Downloads/foto-qwerky-proof.png already exists; not touching it."); exit(3) }
                 print("index status at start: \(core.indexStatus.map { "\($0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) files=\($0.files) access=\($0.access)" })"); fflush(stdout)
                 // The first read can wait on macOS folder prompts: wait until the counts stop changing for 3 s.
                 var last = -1, steady = 0
@@ -369,13 +371,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let t1 = DispatchTime.now().uptimeNanoseconds
                 var rows: [Hit] = []
                 while DispatchTime.now().uptimeNanoseconds - t1 < 5_000_000_000 {
-                    rows = core.searchAll("foto-launcher-proof")
+                    rows = core.searchAll("foto-qwerky-proof")
                     if rows.first?.path == file { break }
                     try? await Task.sleep(for: .milliseconds(20))
                 }
                 print(String(format: "first row after %.2f s: %@ kind=%@ path=%@", Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e9, rows.first?.name ?? "none", rows.first?.kind ?? "-", (rows.first?.path ?? "-").replacingOccurrences(of: NSHomeDirectory(), with: "~")))
                 panel.toggle(); try? await Task.sleep(for: .milliseconds(400))
-                for c in "foto-launcher-proof" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(30)) }
+                for c in "foto-qwerky-proof" { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(30)) }
                 try? await Task.sleep(for: .milliseconds(600))
                 print("panel list: \(panel.debugList)"); fflush(stdout)
                 panel.hide()
@@ -433,8 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let i = args.firstIndex(of: "--settings-tabs-proof"), args.count > i + 1 {
             // Every canvas Settings section and confirmation sheet, driven through the real controls over scratch folders; pictures are screen captures of the window in dark and light appearances.
             let dir = args[i + 1]
-            let env = ProcessInfo.processInfo.environment
-            if env["LAUNCHER_DATA_DIR"] == nil || env["LAUNCHER_INDEX_DIRS"] == nil || env["LAUNCHER_LOG_DIR"] == nil { print("The Settings proof needs LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS and LAUNCHER_LOG_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil || AppEnv.indexDirs() == nil || AppEnv.logDir() == nil { print("The Settings proof needs QWERKY_DATA_DIR, QWERKY_INDEX_DIRS and QWERKY_LOG_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             Task { @MainActor in
                 var failed = 0
@@ -462,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 settings.window?.appearance = nil
 
-                // 1. General: Panel size, Appear on, Show results, Show Launcher in (including Neither + ⌘, + reopen).
+                // 1. General: Panel size, Appear on, Show results, Show Qwerky in (including Neither + ⌘, + reopen).
                 settings.show(.general); await pause(0.4)
                 check("General defaults Show results to After a pause", prefs.resultsAfterPause)
                 settings.debugUse(row: "Show results", segment: 0); await pause(0.15)
@@ -476,9 +477,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.debugUse(row: "Appear on", segment: 1)
                 check("Appear on Main display", prefs.appearOn == .main && panel.opensOnMainDisplay)
                 settings.debugUse(row: "Appear on", segment: 0)
-                // Show Launcher in: Neither allowed; config.toml parses cleanly; ⌘, in panel and reopen open Settings.
-                settings.debugUse(row: "Show Launcher in", segment: 3); await pause(0.3)
-                check("Show Launcher in Neither hides menu bar and Dock", !prefs.showMenuIcon && !prefs.showDockIcon && !item.isVisible && NSApp.activationPolicy() == .accessory)
+                // Show Qwerky in: Neither allowed; config.toml parses cleanly; ⌘, in panel and reopen open Settings.
+                settings.debugUse(row: "Show Qwerky in", segment: 3); await pause(0.3)
+                check("Show Qwerky in Neither hides menu bar and Dock", !prefs.showMenuIcon && !prefs.showDockIcon && !item.isVisible && NSApp.activationPolicy() == .accessory)
                 let savedToml = (try? String(contentsOfFile: Prefs.path(in: dataDir), encoding: .utf8)) ?? ""
                 if case .success(let reparsed) = Prefs.parse(savedToml) {
                     check("Neither persists and reparses cleanly in config.toml", !reparsed.showMenuIcon && !reparsed.showDockIcon)
@@ -488,11 +489,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.debugClose(); await pause(0.2)
                 panel.show(); await pause(0.2)
                 panel.debugKey(",", code: 43, modifiers: .command); await pause(0.4)
-                check("⌘, in the panel opens Settings when Show Launcher in is Neither", settings.window?.isVisible == true)
+                check("⌘, in the panel opens Settings when Show Qwerky in is Neither", settings.window?.isVisible == true)
                 settings.debugClose(); await pause(0.2)
                 _ = self.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false); await pause(0.3)
-                check("Reopening the app opens Settings when Show Launcher in is Neither", settings.window?.isVisible == true)
-                settings.show(.general); settings.debugUse(row: "Show Launcher in", segment: 0); await pause(0.2)
+                check("Reopening the app opens Settings when Show Qwerky in is Neither", settings.window?.isVisible == true)
+                settings.show(.general); settings.debugUse(row: "Show Qwerky in", segment: 0); await pause(0.2)
 
                 // 2. Appearance: Liquid rename + legacy liquid-dark, Appearance Auto/Light/Dark, Material Solid, Ring follows mode, Animations Off.
                 let legacy = themes.load("liquid-dark")
@@ -536,12 +537,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 3. Keyboard: global + clipboard shortcut recorders & conflicts, visual Leader UI (form, inline errors, click+Backspace, drag-and-drop), Aliases, no Mode rows.
                 settings.show(.keyboard); await pause(0.3)
                 check("Keyboard omits Mode rows", !settings.debugPageText.contains("Search mode"))
-                settings.debugClick(row: "Open Launcher", button: "Record"); await pause(0.5)
+                settings.debugClick(row: "Open Qwerky", button: "Record"); await pause(0.5)
                 settings.debugKeyDown(code: UInt16(kVK_ANSI_L), modifiers: [.control, .option, .command]); await pause(0.6)
                 check("Record sets global shortcut to ⌃ ⌥ ⌘ L", prefs.hotkey.text == "⌃ ⌥ ⌘ L", "got \(prefs.hotkey.text)")
                 let other = HotkeyCenter()
                 _ = other.register(Hotkey(key: UInt32(kVK_ANSI_J), mods: UInt32(optionKey | cmdKey)))
-                settings.debugClick(row: "Open Launcher", button: "Record"); await pause(0.5)
+                settings.debugClick(row: "Open Qwerky", button: "Record"); await pause(0.5)
                 settings.debugKeyDown(code: UInt16(kVK_ANSI_J), modifiers: [.option, .command]); await pause(0.7)
                 check("Conflict sheet offers alternative", settings.debugHasSheet && settings.debugSheetText.contains("already used"))
                 settings.debugClickSheet(startingWith: "Use "); await pause(0.6)
@@ -709,7 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 // 8. About: centered icon, version, signing state, Licenses sheet.
                 settings.show(.about); await pause(0.3)
-                check("About shows version and signing state", settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed"))
+                check("About shows Qwerky, version and signing state", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed"))
                 settings.debugClick("Licenses"); await pause(0.4)
                 check("Licenses opens sheet", settings.debugHasSheet)
                 settings.debugClick("OK"); await pause(0.2)
@@ -797,7 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 check("first run has exactly three steps (Permissions, Shortcut, Try it) and no folders step", FirstRunController.Step.allCases == [.permissions, .shortcut, .tryIt])
                 let names = ["1-permissions", "2-shortcut", "3-tryit"]
-                let titles = ["Two permissions, both explained", "How do you want to open Launcher?", "Try it once"]
+                let titles = ["Two permissions, both explained", "How do you want to open Qwerky?", "Try it once"]
                 for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                     f.debugSetAppearance(appearance)
                     for (n, s) in FirstRunController.Step.allCases.enumerated() {
@@ -902,7 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSApp.sendEvent(e)
                 }
                 check("Try it shows all three checklist instructions",
-                      f.debugTexts.contains("Type sfi: Launcher finds Safari")
+                      f.debugTexts.contains("Type sfi: Qwerky finds Safari")
                       && f.debugTexts.contains("Press ⇥ to pick a verb")
                       && f.debugTexts.contains("Press ↵ to run it"))
                 // Adverse: Tab and Return before typing sfi do not tick checklist items or close the window.
@@ -961,25 +962,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let menu = item.menu!
                 func menuTitles() -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
                 print("menu: \(menuTitles())")
-                check("menu groups Open Launcher and Clipboard History, then Pause Launcher with Settings…, then Quit Launcher apart", menuTitles().filter { $0 != "Check for Updates…" } == ["Open Launcher", "Clipboard History", "-", "Pause Launcher", "Settings…", "-", "Quit Launcher"])
+                check("menu groups Open Qwerky and Clipboard History, then Pause Qwerky with Settings…, then Quit Qwerky apart", menuTitles().filter { $0 != "Check for Updates…" } == ["Open Qwerky", "Clipboard History", "-", "Pause Qwerky", "Settings…", "-", "Quit Qwerky"])
                 let open = menu.items[0]
-                check("Open Launcher shows no key for a shortcut a menu cannot draw (\(prefs.hotkey.text))", open.keyEquivalent == "" && open.keyEquivalentModifierMask == [.control, .option], "\(open.keyEquivalent) \(open.keyEquivalentModifierMask)")
+                check("Open Qwerky shows no key for a shortcut a menu cannot draw (\(prefs.hotkey.text))", open.keyEquivalent == "" && open.keyEquivalentModifierMask == [.control, .option], "\(open.keyEquivalent) \(open.keyEquivalentModifierMask)")
                 change { $0.hotkey = Hotkey.standard }
                 _ = hotkeys.register(Hotkey.standard)
-                check("Open Launcher shows ⇧⌘Space with the new default shortcut", open.keyEquivalent == " " && open.keyEquivalentModifierMask == [.command, .shift], "\(open.keyEquivalent.debugDescription) \(open.keyEquivalentModifierMask)")
-                let settingsItem = menu.items.first { $0.title == "Settings…" }, quitItem = menu.items.first { $0.title == "Quit Launcher" }
-                check("Settings… has ⌘, and Quit Launcher has ⌘Q", settingsItem?.keyEquivalent == "," && quitItem?.keyEquivalent == "q" && quitItem?.keyEquivalentModifierMask == [.command])
+                check("Open Qwerky shows ⇧⌘Space with the new default shortcut", open.keyEquivalent == " " && open.keyEquivalentModifierMask == [.command, .shift], "\(open.keyEquivalent.debugDescription) \(open.keyEquivalentModifierMask)")
+                let settingsItem = menu.items.first { $0.title == "Settings…" }, quitItem = menu.items.first { $0.title == "Quit Qwerky" }
+                check("Settings… has ⌘, and Quit Qwerky has ⌘Q", settingsItem?.keyEquivalent == "," && quitItem?.keyEquivalent == "q" && quitItem?.keyEquivalentModifierMask == [.command])
+                // Capture the real status-bar menu on dark and light backgrounds.
+                panel.hide()
+                for (name, appearance, bg) in [
+                    ("menu-dark", NSAppearance.Name.darkAqua, NSColor(srgbRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)),
+                    ("menu-light", NSAppearance.Name.aqua, NSColor.white),
+                ] {
+                    NSApp.appearance = NSAppearance(named: appearance)
+                    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 240), styleMask: .borderless, backing: .buffered, defer: false)
+                    w.appearance = NSAppearance(named: appearance)
+                    w.backgroundColor = bg
+                    w.isOpaque = true
+                    w.hasShadow = false
+                    w.level = .floating
+                    w.setFrameTopLeftPoint(NSPoint(x: 40, y: NSScreen.screens[0].frame.maxY - 80))
+                    w.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                    await pause(0.25)
+                    let top = NSScreen.screens[0].frame.maxY
+                    let f = w.frame
+                    let menuPath = "\(dir)/\(name).png"
+                    let timer = Timer(timeInterval: 0.35, repeats: false) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            let p = Process()
+                            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                            p.arguments = ["-x", "-R", "\(Int(f.minX)),\(Int(top - f.maxY)),\(Int(f.width)),\(Int(f.height))", menuPath]
+                            try? p.run(); p.waitUntilExit()
+                            self?.item.menu?.cancelTracking()
+                        }
+                    }
+                    RunLoop.main.add(timer, forMode: .common)
+                    menu.popUp(positioning: nil, at: NSPoint(x: 56, y: f.height - 28), in: w.contentView)
+                    timer.invalidate()
+                    w.orderOut(nil)
+                }
+                NSApp.appearance = nil
                 change { $0.clipboardOn = true }
                 check("Clipboard History shows ⇧⌘V while the history is on", menu.items[1].keyEquivalent == "v" && menu.items[1].keyEquivalentModifierMask == [.command, .shift])
                 menu.performActionForItem(at: 3)
-                check("Pause releases every shortcut and the item reads Resume Launcher", hotkeys.paused && !hotkeys.clipboardHeld && menu.items[3].title == "Resume Launcher" && prefs.hotkey == Hotkey.standard)
+                check("Pause releases every shortcut and the item reads Resume Qwerky", hotkeys.paused && !hotkeys.clipboardHeld && menu.items[3].title == "Resume Qwerky" && prefs.hotkey == Hotkey.standard)
                 check("while paused the menu shows no shortcut it does not hold", menu.items[0].keyEquivalent == "" && menu.items[1].keyEquivalent == "")
                 // While paused another app's combination is still refused, so Resume never ends with no shortcut.
                 var other: EventHotKeyRef?
                 let otherCombo = Hotkey(key: UInt32(kVK_F11), mods: UInt32(controlKey | optionKey))
                 RegisterEventHotKey(otherCombo.key, otherCombo.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 9), GetApplicationEventTarget(), 0, &other)
                 check("while paused a combination another app holds is refused and the shortcut stays", !setHotkey(otherCombo) && prefs.hotkey == Hotkey.standard)
-                // Pause released the launcher's own shortcuts, but a duplicate of one of them is refused as when they are held.
+                // Pause released Qwerky's own shortcuts, but a duplicate of one of them is refused as when they are held.
                 check("while paused the main shortcut is refused as an item shortcut, and ⇧⌘V as the main one", !setItems(ItemPrefs(pinned: [], hidden: [], hotkeys: [ItemHotkey(hotkey: Hotkey.standard, path: "/Applications")])) && !setHotkey(Hotkey(key: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey))) && prefs.hotkey == Hotkey.standard && prefs.items.hotkeys.isEmpty)
                 if let other { UnregisterEventHotKey(other) }
                 // While paused the combination is free: another registration of it works.
@@ -988,14 +1024,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let probe { UnregisterEventHotKey(probe) }
                 check("paused, ⇧⌘Space can be registered by another app", freeNow)
                 menu.performActionForItem(at: 3)
-                check("Resume takes them back and the item reads Pause Launcher", !hotkeys.paused && hotkeys.clipboardHeld && hotkeyOK && menu.items[3].title == "Pause Launcher")
+                check("Resume takes them back and the item reads Pause Qwerky", !hotkeys.paused && hotkeys.clipboardHeld && hotkeyOK && menu.items[3].title == "Pause Qwerky")
                 check("after Resume the menu shows ⇧⌘Space and ⇧⌘V again", menu.items[0].keyEquivalent == " " && menu.items[1].keyEquivalent == "v")
                 var probe2: EventHotKeyRef?
                 let heldAgain = RegisterEventHotKey(Hotkey.standard.key, Hotkey.standard.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 8), GetApplicationEventTarget(), 0, &probe2) != noErr
                 if let probe2 { UnregisterEventHotKey(probe2) }
-                check("after Resume, ⇧⌘Space is held by Launcher again", heldAgain)
+                check("after Resume, ⇧⌘Space is held by Qwerky again", heldAgain)
                 focus(); menu.performActionForItem(at: 0); await pause(0.4)
-                check("Open Launcher shows the panel", panel.isVisible)
+                check("Open Qwerky shows the panel", panel.isVisible)
                 panel.hide()
                 menu.performActionForItem(at: 4); await pause(0.4)
                 check("Settings… opens Settings", settings.isKey || settings.windowFrame != nil)
@@ -1004,8 +1040,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(failed ? 1 : 0)
             }
         } else if args.contains("--drift-proof") {
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("needs LAUNCHER_DATA_DIR"); exit(2) }
+            if AppEnv.dataDir() == nil { print("needs QWERKY_DATA_DIR"); exit(2) }
             runDriftProof(dir: args[(args.firstIndex(of: "--drift-proof") ?? 0) + 1])
+        } else if let i = args.firstIndex(of: "--migration-proof"), args.count > i + 1 {
+            // Migrating an existing Launcher install's data folder and bundle defaults to Qwerky over scratch folders and scratch domains.
+            if AppEnv.dataDir() == nil { print("The migration proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            runMigrationProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--settings-scroll-proof"), args.count > i + 1 {
             // In-page Settings changes keep scroll position while tab switches and fresh opens start at the top.
             panel.animates = false
@@ -1013,51 +1053,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let i = args.firstIndex(of: "--actions-proof"), args.count > i + 1 {
             // Actions by item type, ⌘K, Quit confirmation and per-item shortcuts, through the panel window's key dispatch, over scratch data and index folders.
             let dir = args[i + 1]
-            let env = ProcessInfo.processInfo.environment
-            if env["LAUNCHER_DATA_DIR"] == nil { print("The actions proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The actions proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runActionsProof(dir: dir)
         } else if let i = args.firstIndex(of: "--clipboard-proof"), args.count > i + 1 {
             // Clipboard history over a scratch data folder and a private pasteboard, through the panel window's key dispatch.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The clipboard proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The clipboard proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runClipboardProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--contrast-proof"), args.count > i + 1 {
             // Secondary labels and selected rows measured over a dark and a light backdrop in every mode, over a scratch data folder and a private clipboard.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The contrast proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The contrast proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid", "daylight", "quicksilver-classic", "retro-phosphor"]
             let states = args.firstIndex(of: "--states").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil }
             runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid", "liquid-dark", "daylight"], stateNames: states)
         } else if let i = args.firstIndex(of: "--update-proof"), args.count > i + 1 {
             // Update checks, downloads, signature checks, the dialog and the install over scratch files; never reads a real feed.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The update proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The update proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runUpdateProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
             // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The modes proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The modes proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runModesProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--motion-proof"), args.count > i + 1 {
             // The panel's motion, measured from the layers while it runs over a scratch data folder.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The motion proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The motion proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runMotionProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--esc-proof"), args.count > i + 1 {
             // Esc steps back one layer at a time; over a scratch data folder, through the panel window's key dispatch.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The Esc proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The Esc proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runEscProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--fallbacks-proof"), args.count > i + 1 {
             // The no-result fallbacks; over scratch data and index folders, through the panel window's key dispatch, with the browser and Finder stood in for.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The fallbacks proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The fallbacks proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runFallbacksProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--sheet-proof"), args.count > i + 1 {
             // Holding ⌘ shows the shortcut sheet; over a scratch data folder, through the panel window's event dispatch.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The sheet proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The sheet proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runSheetProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--pause-proof"), args.count > i + 1 {
             // Search holds its list until a pause after the last key; over a scratch data folder, through the panel window's key dispatch.
-            if ProcessInfo.processInfo.environment["LAUNCHER_DATA_DIR"] == nil { print("The pause proof needs LAUNCHER_DATA_DIR, so it never touches real data."); exit(2) }
+            if AppEnv.dataDir() == nil { print("The pause proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runPauseProof(dir: args[i + 1])
         } else if args.contains("--enter-proof") {
             // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
@@ -1183,7 +1222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.debugState(query: q)
                 panel.snapshot(to: "\(dir)/\(name).png")
             }
-            let scratch = NSPasteboard(name: NSPasteboard.Name("local.launcher.snapshot"))
+            let scratch = NSPasteboard(name: NSPasteboard.Name("local.qwerky.snapshot"))
             panel.pasteboard = scratch
             for q in ["12*3", ":heart"] {
                 panel.debugState(query: q)

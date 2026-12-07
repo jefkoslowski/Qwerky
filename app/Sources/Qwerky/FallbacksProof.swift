@@ -18,7 +18,7 @@ extension AppDelegate {
             @MainActor func fresh() async { panel.hide(); await wait(0.4); panel.toggle(); await wait(0.5) }
 
             // An empty folder in the scratch index, for the empty-folder case below.
-            if let root = ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"]?.split(separator: ":").first {
+            if let root = AppEnv.indexDirs()?.split(separator: ":").first {
                 try? FileManager.default.createDirectory(atPath: "\(root)/vacantdir", withIntermediateDirectories: true)
             }
             var urls: [URL] = [], searched: [String] = []

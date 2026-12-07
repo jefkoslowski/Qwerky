@@ -207,6 +207,31 @@ fn chosen_folders_replace_the_defaults_and_null_restores_them() {
 }
 
 #[test]
+fn qwerky_index_dirs_overrides_defaults_and_legacy_launcher_index_dirs() {
+    // Intent: LAUN-130 - QWERKY_INDEX_DIRS replaces defaults and takes precedence over legacy LAUNCHER_INDEX_DIRS.
+    let _g = GLOBAL.lock().unwrap();
+    let prev_q = std::env::var_os("QWERKY_INDEX_DIRS");
+    let prev_l = std::env::var_os("LAUNCHER_INDEX_DIRS");
+    set_index_roots(None);
+
+    std::env::remove_var("QWERKY_INDEX_DIRS");
+    std::env::set_var("LAUNCHER_INDEX_DIRS", "/tmp/legacy-one:/tmp/legacy-two");
+    assert_eq!(index_roots_for_tests(), [Path::new("/tmp/legacy-one"), Path::new("/tmp/legacy-two")]);
+
+    std::env::set_var("QWERKY_INDEX_DIRS", "/tmp/qwerky-one:/tmp/qwerky-two");
+    assert_eq!(index_roots_for_tests(), [Path::new("/tmp/qwerky-one"), Path::new("/tmp/qwerky-two")]);
+
+    match prev_q {
+        Some(v) => std::env::set_var("QWERKY_INDEX_DIRS", v),
+        None => std::env::remove_var("QWERKY_INDEX_DIRS"),
+    }
+    match prev_l {
+        Some(v) => std::env::set_var("LAUNCHER_INDEX_DIRS", v),
+        None => std::env::remove_var("LAUNCHER_INDEX_DIRS"),
+    }
+}
+
+#[test]
 fn dropping_a_folder_removes_its_names() {
     let d = dir("drop");
     fs::write(d.join("a.txt"), b"x").unwrap();

@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let core: Core
     private let plugins: Plugins
-    private let pluginQueue = DispatchQueue(label: "launcher.plugins")
-    private let fileQueue = DispatchQueue(label: "launcher.files", qos: .userInitiated)
+    private let pluginQueue = DispatchQueue(label: "qwerky.plugins")
+    private let fileQueue = DispatchQueue(label: "qwerky.files", qos: .userInitiated)
     /// Changes with each query and each show; a late plugin answer for an older number keeps its warnings but its rows are dropped.
     private var generation = 0
     /// Newest query number, readable from the plugin queue so superseded searches skip themselves.
@@ -217,7 +217,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// False for snapshots, which capture a settled panel.
     var animates = true
     private var moves: Bool { animates && !Motion.reduced && !Motion.off }
-    /// Opens Settings when the person presses ⌘, inside the panel (keeps Settings reachable even when Show Launcher in is Neither).
+    /// Opens Settings when the person presses ⌘, inside the panel (keeps Settings reachable even when Show Qwerky in is Neither).
     var onSettings: (() -> Void)?
     /// Seconds after the last key before Search draws its result list; 0 draws it with every key. Only the real app and `--pause-proof` set it,
     /// so every other proof and snapshot sees the list at once.
@@ -983,8 +983,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 let status = history?.access ?? .off
                 let notice: String? = switch status {
                 case .off: "Clipboard history is off. Turn it on in Settings › Clipboard."
-                case .waiting: "Waiting for you to allow Launcher under Privacy & Security › Paste from Other Apps."
-                case .denied: "macOS is blocking Launcher from reading the clipboard. Change it under Privacy & Security › Paste from Other Apps."
+                case .waiting: "Waiting for you to allow Qwerky under Privacy & Security › Paste from Other Apps."
+                case .denied: "macOS is blocking Qwerky from reading the clipboard. Change it under Privacy & Security › Paste from Other Apps."
                 case .ok: nil
                 }
                 if let notice { caption(notice, wraps: true) }
@@ -1820,7 +1820,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func paste(what: String, write: (NSPasteboard) -> Void) {
         write(pasteboard)
         guard pasteGate(true) else {
-            notify("Copied \(what). Allow Launcher in Privacy & Security › Accessibility to paste", typed: "", path: "")
+            notify("Copied \(what). Allow Qwerky in Privacy & Security › Accessibility to paste", typed: "", path: "")
             finish()
             return
         }

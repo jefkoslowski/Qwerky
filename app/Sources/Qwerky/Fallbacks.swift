@@ -54,7 +54,7 @@ enum WebEngine: String, CaseIterable {
 }
 
 /// "Search inside files": a saved search that Finder opens as a search window for the typed words, over the contents Spotlight already indexed.
-/// Launcher reads and stores nothing itself.
+/// Qwerky reads and stores nothing itself.
 enum InsideFilesSearch {
     /// The Spotlight query Finder's own Contents search uses, with the words quoted so none of them is read as syntax.
     static func query(for words: String) -> String {
@@ -82,7 +82,7 @@ enum InsideFilesSearch {
 
     /// Writes the saved search under the user's temporary folder. Files from earlier searches are pruned after a day, never at once:
     /// Finder's open window still reads its own file.
-    static func write(words: String, folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Launcher-search")) -> URL? {
+    static func write(words: String, folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Qwerky-search")) -> URL? {
         guard let data = savedSearch(for: words) else { return nil }
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)

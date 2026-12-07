@@ -61,6 +61,7 @@ import AppKit
 /// Owns the one global shortcut. Another app holding the combination makes `register` fail, and the previous shortcut keeps working.
 @MainActor
 final class HotkeyCenter {
+    static let signature = OSType(0x5157524B)
     private var ref: EventHotKeyRef?
     private var installed = false
     private(set) var current: Hotkey?
@@ -84,7 +85,7 @@ final class HotkeyCenter {
     private func canHold(_ k: Hotkey, others: [Hotkey?]) -> Bool {
         if others.contains(where: { $0 == k }) { return false }
         var probe: EventHotKeyRef?
-        guard RegisterEventHotKey(k.key, k.mods, EventHotKeyID(signature: OSType(0x4C4E4348), id: 999), GetApplicationEventTarget(), 0, &probe) == noErr, let probe else { return false }
+        guard RegisterEventHotKey(k.key, k.mods, EventHotKeyID(signature: Self.signature, id: 999), GetApplicationEventTarget(), 0, &probe) == noErr, let probe else { return false }
         UnregisterEventHotKey(probe)
         return true
     }
@@ -119,7 +120,7 @@ final class HotkeyCenter {
         let oldWanted = wantedClipboard
         if let r = clipboardRef { UnregisterEventHotKey(r); clipboardRef = nil }
         var next: EventHotKeyRef?
-        let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: 1000)
+        let id = EventHotKeyID(signature: Self.signature, id: 1000)
         if RegisterEventHotKey(k.key, k.mods, id, GetApplicationEventTarget(), 0, &next) == noErr, let next {
             clipboardRef = next
             wantedClipboard = k
@@ -157,7 +158,7 @@ final class HotkeyCenter {
         itemRefs = []
         return list.enumerated().map { i, k in
             var ref: EventHotKeyRef?
-            let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: UInt32(i + 2))
+            let id = EventHotKeyID(signature: Self.signature, id: UInt32(i + 2))
             guard RegisterEventHotKey(k.key, k.mods, id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return false }
             itemRefs.append(ref)
             return true
@@ -187,7 +188,7 @@ final class HotkeyCenter {
         let previous = ref
         if let previous { UnregisterEventHotKey(previous); ref = nil }
         var next: EventHotKeyRef?
-        let id = EventHotKeyID(signature: OSType(0x4C4E4348), id: 1)
+        let id = EventHotKeyID(signature: Self.signature, id: 1)
         if RegisterEventHotKey(key.key, key.mods, id, GetApplicationEventTarget(), 0, &next) == noErr {
             ref = next
             current = key

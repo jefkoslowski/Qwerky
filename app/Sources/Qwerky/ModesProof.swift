@@ -17,7 +17,7 @@ extension AppDelegate {
             @MainActor func fresh() async { panel.hide(); await pause(0.3); panel.toggle(); await pause(0.4) }
             @MainActor func rows() -> [String] { panel.debugListWithBadges }
 
-            let pb = NSPasteboard(name: NSPasteboard.Name("launcher-modes-proof"))
+            let pb = NSPasteboard(name: NSPasteboard.Name("qwerky-modes-proof"))
             panel.pasteboard = pb
             var pasteAsked: [Bool] = []
             var pasteSent = 0
@@ -185,8 +185,8 @@ extension AppDelegate {
             await key("1", 18, .command)
             check("⌘1 goes back to Search", panel.debugMode == .search)
 
-            // Folder browsing (when LAUNCHER_INDEX_DIRS provides a scratch index root).
-            if let root = core.indexRoots.first, ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil {
+            // Folder browsing (when QWERKY_INDEX_DIRS provides a scratch index root).
+            if let root = core.indexRoots.first, AppEnv.indexDirs() != nil {
                 let proj = root + "/zzprojects/zzlauncher"
                 try? FileManager.default.createDirectory(atPath: proj + "/core", withIntermediateDirectories: true)
                 try? FileManager.default.createDirectory(atPath: proj + "/app", withIntermediateDirectories: true)

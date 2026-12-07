@@ -4,18 +4,18 @@ enum LogLevel: String, CaseIterable, Sendable {
     case off = "Off", errors = "Errors", debug = "Debug"
 }
 
-/// A plain text log in `~/Library/Logs/Launcher` (`LAUNCHER_LOG_DIR` replaces the folder, for tests). Nothing leaves the Mac.
+/// A plain text log in `~/Library/Logs/Qwerky` (`QWERKY_LOG_DIR` replaces the folder, for tests). Nothing leaves the Mac.
 final class Log: @unchecked Sendable {
     static let shared = Log()
     private let lock = NSLock()
     private var level: LogLevel = .errors
-    /// Larger than this, the file moves to `launcher.log.1` and a new one starts, so logs never grow without bound.
+    /// Larger than this, the file moves to `qwerky.log.1` and a new one starts, so logs never grow without bound.
     private static let maxBytes = 1_000_000
 
     static var directory: String {
-        ProcessInfo.processInfo.environment["LAUNCHER_LOG_DIR"] ?? NSHomeDirectory() + "/Library/Logs/Launcher"
+        AppEnv.logDir() ?? NSHomeDirectory() + "/Library/Logs/Qwerky"
     }
-    static var file: String { directory + "/launcher.log" }
+    static var file: String { directory + "/qwerky.log" }
 
     func setLevel(_ l: LogLevel) { lock.lock(); level = l; lock.unlock() }
 

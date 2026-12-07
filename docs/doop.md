@@ -13,7 +13,7 @@ Doop (https://doop.design/c/q0gHAILYF0/proto) is the launcher's tool for prototy
 
 Doop is built from real captures of the built app, not from memory of it. Build with `scripts/build.sh`, then capture with the proofs, which use scratch data folders:
 
-- Theme screens: `build/Launcher.app/Contents/MacOS/Launcher --theme <id> --snapshot <dir>` (ids: `liquid-dark`, `daylight`, `quicksilver-classic`, `retro-phosphor`).
+- Theme screens: `build/Qwerky.app/Contents/MacOS/Qwerky --theme <id> --snapshot <dir>` (ids: `liquid-dark`, `daylight`, `quicksilver-classic`, `retro-phosphor`).
 - Settings, all nine tabs and their alerts: `LAUNCHER_DATA_DIR`, `LAUNCHER_INDEX_DIRS` and `LAUNCHER_LOG_DIR` set to scratch folders, then `--settings-tabs-proof <dir>`.
 - Modes (Search, Text, Leader, Emoji): `LAUNCHER_DATA_DIR` set to a scratch folder, then `--modes-proof <dir>`.
 - Actions and the ⌘K menu: `--actions-proof <dir>` (it refuses to run while TextEdit is open).
@@ -34,7 +34,7 @@ These are known limits. Each is listed so a designer does not read a Doop mock-u
 | Motion | The panel fades and scales in, panes slide in, and Reduce Motion leaves only fades. | Timing and easing in Doop are approximations. Reduce Motion cannot be switched on from Doop. |
 | Live data | The app index comes from the real Applications, Desktop, Documents, Downloads and Pictures folders. Running apps and their window counts are read from the system. | Doop uses sample data. Real counts, icons and file names are not reproduced. |
 | Currency and time zones | Currency uses the European Central Bank's reference rates bundled with each version (`Rates.swift`), dated. Time zones come from the system. | Doop cannot run the app's calculation or clock. It shows sample values only. |
-| Updates | Launcher asks a website for a signed list of versions, downloads the DMG, checks it and swaps itself in. | Doop cannot reach a server or replace an app. The About controls and the update dialog are static samples. |
+| Updates | Qwerky asks a website for a signed list of versions, downloads the DMG, checks it and swaps itself in. | Doop cannot reach a server or replace an app. The About controls and the update dialog are static samples. |
 | Plugins | Plugins run in a sandboxed Luau VM, with a 50 ms limit per call. | Doop cannot run plugin code. Plugin result rows are shown as static samples. |
 | Clipboard, Paste and Accessibility | Copy writes the clipboard. Paste sends ⌘V to the app in front and asks for the Accessibility permission. | Doop cannot touch the clipboard or send keystrokes to other apps. Paste and permission prompts are shown as static screens. |
 | Global shortcuts | ⌘ Space opens the panel. Global shortcuts for items are registered with the system. | Doop cannot register system-wide shortcuts. Key presses are shown as static keys or clickable prototypes. |

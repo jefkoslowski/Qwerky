@@ -16,14 +16,14 @@ struct ClipEntry: Codable, Equatable, Sendable {
     var key: String { image ?? text }
 }
 
-/// What the system lets Launcher do with the clipboard of other apps (macOS 15.4 and later asks the person).
+/// What the system lets Qwerky do with the clipboard of other apps (macOS 15.4 and later asks the person).
 enum ClipboardAccess: Equatable {
     case off, ok, waiting, denied
 }
 
 /// What the Mac has copied, kept in `clipboard.json` in the data folder and nowhere else. The system gives no notice when the clipboard
 /// changes, so a timer reads its change counter twice a second (a number, not the contents) and reads the contents only when it moved.
-/// Text and pictures are kept. It reads nothing until the person turns it on, and then only while macOS allows Launcher to read the clipboard.
+/// Text and pictures are kept. It reads nothing until the person turns it on, and then only while macOS allows Qwerky to read the clipboard.
 @MainActor
 final class ClipboardHistory {
     nonisolated static let fileName = "clipboard.json"
@@ -72,7 +72,7 @@ final class ClipboardHistory {
     nonisolated static let thumbSide = 88, previewSide = 560
     private var seen = 0
     private var timer: Timer?
-    private let writer = DispatchQueue(label: "launcher.clipboard.write")
+    private let writer = DispatchQueue(label: "qwerky.clipboard.write")
 
     init(dir: String) {
         path = dir + "/" + Self.fileName
@@ -130,7 +130,7 @@ final class ClipboardHistory {
         capture()
     }
 
-    /// Call after Launcher itself put something on the watched clipboard to paste it, so the paste is not counted as a new copy.
+    /// Call after Qwerky itself put something on the watched clipboard to paste it, so the paste is not counted as a new copy.
     func markSeen() { seen = pasteboard.changeCount }
 
     private func capture() {

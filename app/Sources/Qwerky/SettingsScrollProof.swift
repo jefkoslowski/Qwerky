@@ -5,9 +5,8 @@ extension AppDelegate {
     /// In-page changes and refreshes across Settings leave each scrollable page where it was (clamped when a list shrinks),
     /// while switching tabs or reopening a closed Settings window starts at the top. Runs over scratch data, index and log folders.
     func runSettingsScrollProof(dir: String) {
-        let env = ProcessInfo.processInfo.environment
-        if env["LAUNCHER_DATA_DIR"] == nil || env["LAUNCHER_INDEX_DIRS"] == nil || env["LAUNCHER_LOG_DIR"] == nil {
-            print("The Settings scroll proof needs LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS and LAUNCHER_LOG_DIR, so it never touches real data.")
+        if AppEnv.dataDir() == nil || AppEnv.indexDirs() == nil || AppEnv.logDir() == nil {
+            print("The Settings scroll proof needs QWERKY_DATA_DIR, QWERKY_INDEX_DIRS and QWERKY_LOG_DIR, so it never touches real data.")
             exit(2)
         }
         Task { @MainActor in

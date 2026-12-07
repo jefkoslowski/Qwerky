@@ -15,13 +15,13 @@ extension SettingsController {
         return [
             header("Startup"),
             group([
-                row("Open at login", "Start Launcher when you sign in.", control: toggle(SMAppService.mainApp.status == .enabled, accessibility: "Open at login") { [unowned self] on in setLogin(on) }),
-                row("Show Launcher in", control: segmented(["Menu bar", "Dock", "Both", "Neither"], selected: showInIdx, accessibility: "Show Launcher in") { [unowned self] i in
+                row("Open at login", "Start Qwerky when you sign in.", control: toggle(SMAppService.mainApp.status == .enabled, accessibility: "Open at login") { [unowned self] on in setLogin(on) }),
+                row("Show Qwerky in", control: segmented(["Menu bar", "Dock", "Both", "Neither"], selected: showInIdx, accessibility: "Show Qwerky in") { [unowned self] i in
                     host.change {
                         $0.showMenuIcon = (i == 0 || i == 2)
                         $0.showDockIcon = (i == 1 || i == 2)
                     }
-                    if i == 3 { tell("Press ⌘, in the panel or reopen Launcher to open Settings.") } else { tell("") }
+                    if i == 3 { tell("Press ⌘, in the panel or reopen Qwerky to open Settings.") } else { tell("") }
                 }),
             ]),
             header("Panel"),
@@ -172,9 +172,9 @@ extension SettingsController {
     func keyboardPage() -> [NSView] {
         let p = host.prefs
         var globalRows: [NSView] = [
-            row("Open Launcher", control: buttons([
+            row("Open Qwerky", control: buttons([
                 keycaps(p.hotkey.modifierSymbols + [p.hotkey.keyName]),
-                button("Record", accessibility: "Record Open Launcher shortcut") { [unowned self] in recordShortcut { self.useShortcut($0) } },
+                button("Record", accessibility: "Record Open Qwerky shortcut") { [unowned self] in recordShortcut { self.useShortcut($0) } },
             ])),
         ]
         if !host.hotkeyOK {
@@ -183,7 +183,7 @@ extension SettingsController {
             }))
         }
         let clipSub: String = p.clipboardOn
-            ? (host.clipboardHotkeyOK ? "Only while the clipboard history is on." : "Another app holds \(p.clipboardHotkey.text), so Launcher cannot use it.")
+            ? (host.clipboardHotkeyOK ? "Only while the clipboard history is on." : "Another app holds \(p.clipboardHotkey.text), so Qwerky cannot use it.")
             : "Only while the clipboard history is on."
         globalRows.append(row("Clipboard history", clipSub, control: buttons([
             keycaps(p.clipboardHotkey.modifierSymbols + [p.clipboardHotkey.keyName]),
@@ -500,7 +500,7 @@ extension SettingsController {
         let alt = k.alternative
         let alert = NSAlert()
         alert.messageText = "“\(k.text)” is already used by another app"
-        alert.informativeText = host.hotkeyOK ? "Launcher cannot use it, and your shortcut stays \(host.prefs.hotkey.text)." : "Launcher cannot use it. Choose another shortcut."
+        alert.informativeText = host.hotkeyOK ? "Qwerky cannot use it, and your shortcut stays \(host.prefs.hotkey.text)." : "Qwerky cannot use it. Choose another shortcut."
         alert.addButton(withTitle: "Use \(alt.text) instead")
         alert.addButton(withTitle: "Cancel")
         present(alert) { [unowned self] r in
@@ -515,7 +515,7 @@ extension SettingsController {
             return
         }
         if k == host.prefs.hotkey {
-            tell("\(k.text) already opens Launcher.")
+            tell("\(k.text) already opens Qwerky.")
             return
         }
         if let other = host.prefs.items.hotkeys.first(where: { $0.hotkey == k }) {
@@ -530,7 +530,7 @@ extension SettingsController {
         let alt = k.alternative
         let alert = NSAlert()
         alert.messageText = "“\(k.text)” is already used by another app"
-        alert.informativeText = "Launcher cannot use it, and your clipboard shortcut stays \(host.prefs.clipboardHotkey.text)."
+        alert.informativeText = "Qwerky cannot use it, and your clipboard shortcut stays \(host.prefs.clipboardHotkey.text)."
         alert.addButton(withTitle: "Use \(alt.text) instead")
         alert.addButton(withTitle: "Cancel")
         present(alert) { [unowned self] r in
@@ -556,7 +556,7 @@ extension SettingsController {
 
     func assignItemHotkey(_ k: Hotkey, to path: String) {
         var next = host.prefs.items
-        if k == host.prefs.hotkey { tell("\(k.text) already opens Launcher."); return }
+        if k == host.prefs.hotkey { tell("\(k.text) already opens Qwerky."); return }
         if let other = next.hotkeys.first(where: { $0.hotkey == k && $0.path != path }) { tell("\(k.text) already opens \(itemName(other.path))."); return }
         next.hotkeys.removeAll { $0.path == path }
         next.hotkeys.append(ItemHotkey(hotkey: k, path: path))
@@ -720,7 +720,7 @@ extension SettingsController {
         open.canChooseFiles = false
         open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.message = "Choose folders whose file and folder names Launcher should search"
+        open.message = "Choose folders whose file and folder names Qwerky should search"
         open.beginSheetModal(for: w) { [unowned self] r in
             guard r == .OK else { return }
             let chosen = open.urls.map(\.path)
@@ -772,7 +772,7 @@ extension SettingsController {
     private func confirmClearClipboard() {
         let alert = NSAlert()
         alert.messageText = "Clear clipboard history?"
-        alert.informativeText = "This erases every saved copy and image from Launcher's clipboard history. Your current system clipboard stays."
+        alert.informativeText = "This erases every saved copy and image from Qwerky's clipboard history. Your current system clipboard stays."
         alert.alertStyle = .warning
         let go = alert.addButton(withTitle: "Clear History"); go.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -942,7 +942,7 @@ extension SettingsController {
 
         let note = NSTextField(wrappingLabelWithString: "")
         let attr = NSMutableAttributedString(string: "Everything stays on this Mac. ", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
-        attr.append(NSAttributedString(string: "Launcher reads only names of files and folders you chose, and what you copy while the clipboard history is on. It contacts the network only to check for updates.", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))
+        attr.append(NSAttributedString(string: "Qwerky reads only names of files and folders you chose, and what you copy while the clipboard history is on. It contacts the network only to check for updates.", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))
         note.attributedStringValue = attr
         let noteRow = NSStackView(views: [note])
         noteRow.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
@@ -997,7 +997,7 @@ extension SettingsController {
     private func confirmDeleteAll() {
         let alert = NSAlert()
         alert.messageText = "Delete all data?"
-        alert.informativeText = "This erases everything Launcher learned, your aliases, your clipboard history and your settings, and goes back to the default theme. Plugins and theme files you added stay."
+        alert.informativeText = "This erases everything Qwerky learned, your aliases, your clipboard history and your settings, and goes back to the default theme. Plugins and theme files you added stay."
         alert.alertStyle = .warning
         let go = alert.addButton(withTitle: "Delete all data"); go.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -1084,7 +1084,7 @@ extension SettingsController {
         guard let w = window else { return }
         host.change { _ in }
         let save = NSSavePanel()
-        save.nameFieldStringValue = "launcher-config.toml"
+        save.nameFieldStringValue = "qwerky-config.toml"
         save.beginSheetModal(for: w) { [unowned self] r in
             guard r == .OK, let url = save.url else { return }
             do {
@@ -1101,7 +1101,7 @@ extension SettingsController {
         open.canChooseFiles = true
         open.canChooseDirectories = false
         open.allowsMultipleSelection = false
-        open.message = "Choose a Launcher configuration file (.toml)"
+        open.message = "Choose a Qwerky configuration file (.toml)"
         open.beginSheetModal(for: w) { [unowned self] r in
             guard r == .OK, let url = open.url else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { self.importConfig(from: url.path) } }
@@ -1167,7 +1167,7 @@ extension SettingsController {
         iconBox.layer?.shadowOffset = .zero
         iconBox.translatesAutoresizingMaskIntoConstraints = false
         let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
-        let glyph = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Launcher icon")?.withSymbolConfiguration(cfg) ?? NSImage())
+        let glyph = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Qwerky icon")?.withSymbolConfiguration(cfg) ?? NSImage())
         glyph.contentTintColor = .white
         glyph.translatesAutoresizingMaskIntoConstraints = false
         iconBox.addSubview(glyph)
@@ -1176,7 +1176,7 @@ extension SettingsController {
             glyph.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
         ])
 
-        let appName = label("Launcher", size: 18, weight: .bold)
+        let appName = label("Qwerky", size: 18, weight: .bold)
         let versionLine = label("Version \(ver) · free and open source", size: 12, color: .secondaryLabelColor)
         let signLine = label(v.detail, size: 12, color: .secondaryLabelColor)
 
@@ -1203,7 +1203,7 @@ extension SettingsController {
 
     private func showLicenses() {
         let text = """
-        Launcher is free and open source software.
+        Qwerky is free and open source software.
 
         Libraries built into the app:
         • mlua and Luau (plugins): MIT

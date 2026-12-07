@@ -128,6 +128,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        w.title = "Qwerky"
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.isMovableByWindowBackground = true
@@ -368,7 +369,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         )
 
         let stack = NSStackView(views: [
-            pageHeading("Two permissions, both explained", "Launcher works without them. Each one turns on one thing, and nothing leaves your Mac."),
+            pageHeading("Two permissions, both explained", "Qwerky works without them. Each one turns on one thing, and nothing leaves your Mac."),
             axCard,
             fdaCard,
         ])
@@ -466,7 +467,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         }
 
         var views: [NSView] = [
-            pageHeading("How do you want to open Launcher?", "Pick a shortcut. You can change it later in Settings › Keyboard."),
+            pageHeading("How do you want to open Qwerky?", "Pick a shortcut. You can change it later in Settings › Keyboard."),
             shiftCard,
             spotlightCard,
             recordBtn,
@@ -674,7 +675,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         ])
 
         let items = [
-            ChecklistRowView(text: "Type sfi: Launcher finds Safari"),
+            ChecklistRowView(text: "Type sfi: Qwerky finds Safari"),
             ChecklistRowView(text: "Press ⇥ to pick a verb"),
             ChecklistRowView(text: "Press ↵ to run it"),
         ]
@@ -702,7 +703,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         refreshPracticeViews(pulseAction: false)
 
         let stack = NSStackView(views: [
-            pageHeading("Try it once", "Launcher works like a sentence: first what, then what to do with it."),
+            pageHeading("Try it once", "Qwerky works like a sentence: first what, then what to do with it."),
             backdrop,
         ])
         stack.orientation = .vertical
@@ -1264,7 +1265,7 @@ private final class ChecklistRowView: NSView {
     }
 }
 
-/// Whether macOS gave Launcher Full Disk Access, read by opening a file only that permission lets through.
+/// Whether macOS gave Qwerky Full Disk Access, read by opening a file only that permission lets through.
 enum FullDiskAccess {
     static var state: String {
         for f in ["/Library/Preferences/com.apple.TimeMachine.plist", NSHomeDirectory() + "/Library/Safari/Bookmarks.plist"] {

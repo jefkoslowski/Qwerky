@@ -172,12 +172,12 @@ pub struct FolderStatus {
     pub access: Access,
 }
 
-/// The chosen folders. `LAUNCHER_INDEX_DIRS` (colon-separated) replaces the defaults, for tests and proofs.
+/// The chosen folders. `QWERKY_INDEX_DIRS` (or legacy `LAUNCHER_INDEX_DIRS`, colon-separated) replaces the defaults, for tests and proofs.
 pub fn index_roots() -> Vec<PathBuf> {
     if let Some(v) = CHOSEN.lock().unwrap().clone() {
         return v;
     }
-    if let Some(v) = std::env::var_os("LAUNCHER_INDEX_DIRS") {
+    if let Some(v) = std::env::var_os("QWERKY_INDEX_DIRS").or_else(|| std::env::var_os("LAUNCHER_INDEX_DIRS")) {
         return std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect();
     }
     let mut v = vec![PathBuf::from("/Applications")];
@@ -188,7 +188,7 @@ pub fn index_roots() -> Vec<PathBuf> {
     v
 }
 
-/// Folders the person chose in Settings; replaces the defaults and `LAUNCHER_INDEX_DIRS`. None means "use those".
+/// Folders the person chose in Settings; replaces the defaults and `QWERKY_INDEX_DIRS`. None means "use those".
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 pub fn set_index_roots(roots: Option<Vec<PathBuf>>) {

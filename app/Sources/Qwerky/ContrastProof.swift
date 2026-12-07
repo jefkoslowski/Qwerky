@@ -108,7 +108,7 @@ extension AppDelegate {
                 for _ in 0..<40 where panel.debugToastFace.visible { await pause(0.1) }
                 guard others.isEmpty, cover.isEmpty, shown, let (shot, frame) = captured else {
                     failed += 1
-                    print("FAIL \(id) \(b.name) toast: \(!shown ? "the notice was gone before the capture" : !others.isEmpty ? "another Launcher was running" : !cover.isEmpty ? "a window of \(cover.sorted().joined(separator: ", ")) covers the notice" : "the screen could not be captured")")
+                    print("FAIL \(id) \(b.name) toast: \(!shown ? "the notice was gone before the capture" : !others.isEmpty ? "another Qwerky was running" : !cover.isEmpty ? "a window of \(cover.sorted().joined(separator: ", ")) covers the notice" : "the screen could not be captured")")
                     fflush(stdout)
                     return
                 }
@@ -135,7 +135,7 @@ extension AppDelegate {
 
             panel.staysOpen = true
             // A private clipboard and macOS's answer stood in for, so nothing real is read; three entries as a person would have them.
-            history.pasteboard = NSPasteboard(name: NSPasteboard.Name("launcher-contrast-proof"))
+            history.pasteboard = NSPasteboard(name: NSPasteboard.Name("qwerky-contrast-proof"))
             history.behavior = { .alwaysAllow }
             let start = Date()
             for (text, app, ago) in [("delta", "Terminal", 4000.0), ("https://example.com/launcher", "Safari", 900), ("Meeting notes: ship the clipboard history on Friday", "Notes", 120)] {
@@ -178,8 +178,8 @@ extension AppDelegate {
                 ("clipboard-off", { await open(.clipboard, history: false) }),
                 ("emoji", { await open(.emoji) }),
             ]
-            // A file in the scratch index shows the red group (Move to Trash), its selected row, the third tile and the strip; it needs LAUNCHER_INDEX_DIRS.
-            if let root = core.indexRoots.first, ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil {
+            // A file in the scratch index shows the red group (Move to Trash), its selected row, the third tile and the strip; it needs QWERKY_INDEX_DIRS.
+            if let root = core.indexRoots.first, AppEnv.indexDirs() != nil {
                 FileManager.default.createFile(atPath: root + "/zzcontrast.txt", contents: Data("x".utf8))
                 try? FileManager.default.createDirectory(atPath: root + "/zzfolder/sub", withIntermediateDirectories: true)
                 FileManager.default.createFile(atPath: root + "/zzfolder/readme.txt", contents: Data("x".utf8))
@@ -236,11 +236,11 @@ extension AppDelegate {
                         let coverBefore = coveringWindows(panel.panel.frame)
                         let captured = captureRegion(panel.panel.frame, to: path)
                         // The panel is measured as a person sees it while typing in it; another app taking the keyboard spoils the capture,
-                        // and another Launcher opens its panel at the same place on the screen.
+                        // and another Qwerky opens its panel at the same place on the screen.
                         let others = othersBefore + otherLaunchers()
                         guard others.isEmpty else {
                             failed += 1
-                            print("FAIL \(id) \(b.name) \(s.name): another Launcher (process \(Set(others).sorted())) was running and can draw its panel over this one"); fflush(stdout)
+                            print("FAIL \(id) \(b.name) \(s.name): another Qwerky (process \(Set(others).sorted())) was running and can draw its panel over this one"); fflush(stdout)
                             continue
                         }
                         // A system alert or another app's window above the panel would be measured in its place.
@@ -298,7 +298,7 @@ extension AppDelegate {
     /// An idle copy sitting in the menu bar has no panel on screen and cannot cover or tint this capture.
     private func otherLaunchers() -> [pid_t] {
         let me = ProcessInfo.processInfo.processIdentifier
-        let name = Bundle.main.executableURL?.lastPathComponent ?? "Launcher"
+        let name = Bundle.main.executableURL?.lastPathComponent ?? "Qwerky"
         let pids = Set(NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != me && $0.executableURL?.lastPathComponent == name }.map(\.processIdentifier))
         guard !pids.isEmpty,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }

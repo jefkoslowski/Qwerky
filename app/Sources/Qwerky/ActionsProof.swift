@@ -33,7 +33,7 @@ extension AppDelegate {
                 while !ok() && Double(DispatchTime.now().uptimeNanoseconds - t) / 1e9 < s { await pause(0.1) }
                 return ok()
             }
-            let pb = NSPasteboard(name: NSPasteboard.Name("launcher-actions-proof"))
+            let pb = NSPasteboard(name: NSPasteboard.Name("qwerky-actions-proof"))
             panel.pasteboard = pb
             try? fm.createDirectory(atPath: root + "/Viagem", withIntermediateDirectories: true)
             try? fm.createDirectory(atPath: root + "/" + rubble, withIntermediateDirectories: true)
@@ -279,12 +279,12 @@ extension AppDelegate {
             if case .success(let back) = Prefs.parse(round.toml()) { check("pins, hidden items and shortcuts survive a write and read of config.toml", back.items == round.items, "\(back.items)") } else { check("config.toml with item settings can be read again", false) }
             var probe: EventHotKeyRef?
             let taken = RegisterEventHotKey(38, UInt32(cmdKey | optionKey | controlKey), EventHotKeyID(signature: 1, id: 99), GetApplicationEventTarget(), 0, &probe)
-            check("the system holds that shortcut for Launcher", taken != noErr, "register status \(taken)")
+            check("the system holds that shortcut for Qwerky", taken != noErr, "register status \(taken)")
             if let probe { UnregisterEventHotKey(probe) }
             // The pressed-shortcut event, as Carbon delivers it, goes through the real handler.
             var ev: EventRef?
             CreateEvent(nil, UInt32(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &ev)
-            var id = EventHotKeyID(signature: OSType(0x4C4E4348), id: 2)
+            var id = EventHotKeyID(signature: HotkeyCenter.signature, id: 2)
             SetEventParameter(ev, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id)
             SendEventToEventTarget(ev, GetApplicationEventTarget())
             check("pressing it opens the item", await waitFor(8) { edit() != nil })
