@@ -259,7 +259,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             row.addArrangedSubview(item)
 
             if index < Step.allCases.count - 1 {
-                let line = FillView(fill: NSColor.labelColor.withAlphaComponent(0.18), radius: 0.5)
+                let line = FillView(fill: NSColor.dynamicTint(.labelColor, alpha: 0.18), radius: 0.5)
                 line.translatesAutoresizingMaskIntoConstraints = false
                 line.setContentHuggingPriority(.init(1), for: .horizontal)
                 NSLayoutConstraint.activate([
@@ -290,8 +290,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         } else if active {
             circle = FillView(fill: .controlAccentColor, radius: size / 2)
         } else {
-            circle = FillView(fill: .clear, radius: size / 2, border: .tertiaryLabelColor)
-            circle.layer?.borderWidth = 1
+            circle = FillView(fill: .clear, radius: size / 2, border: .tertiaryLabelColor, borderWidth: 1)
         }
         circle.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -390,7 +389,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         prominentAction: Bool,
         pane: String
     ) -> NSView {
-        let card = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 12, border: .separatorColor)
+        let card = FillView(fill: NSColor.dynamicTint(.labelColor, alpha: 0.05), radius: 12, border: .separatorColor)
 
         let icon = chip(symbol, iconColor, size: 36)
 
@@ -507,7 +506,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
     ) -> NSView {
         let selected = shortcutChoice == choice
         let card = ClickableCardView(
-            fill: selected ? NSColor.controlAccentColor.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.05),
+            fill: selected ? NSColor.dynamicTint(.controlAccentColor, alpha: 0.10) : NSColor.dynamicTint(.labelColor, alpha: 0.05),
             radius: 12,
             border: selected ? .controlAccentColor : .separatorColor,
             borderWidth: selected ? 1.5 : 0.5
@@ -568,9 +567,9 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         let outer = FillView(
             fill: selected ? .controlAccentColor : .clear,
             radius: 9,
-            border: selected ? nil : .tertiaryLabelColor
+            border: selected ? nil : .tertiaryLabelColor,
+            borderWidth: 1.5
         )
-        if !selected { outer.layer?.borderWidth = 1.5 }
         outer.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             outer.widthAnchor.constraint(equalToConstant: 18),
@@ -1019,7 +1018,7 @@ private final class ClickableCardView: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = fill.cgColor
             layer?.borderColor = border?.cgColor
-            layer?.borderWidth = border == nil ? 0 : borderWidth
+            layer?.borderWidth = border == nil ? 0 : alignedBorderWidth(borderWidth)
         }
     }
 
@@ -1051,7 +1050,6 @@ private final class PracticeBackdropView: NSView {
         layer?.cornerRadius = 14
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        layer?.borderWidth = 0.5
         gradient.startPoint = CGPoint(x: 0, y: 0)
         gradient.endPoint = CGPoint(x: 1, y: 1)
         layer?.insertSublayer(gradient, at: 0)
@@ -1069,6 +1067,7 @@ private final class PracticeBackdropView: NSView {
     override func updateLayer() {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderWidth = alignedBorderWidth(0.5)
             if dark {
                 gradient.colors = [
                     NSColor(srgbRed: 0.09, green: 0.10, blue: 0.15, alpha: 1).cgColor,
@@ -1093,7 +1092,6 @@ private final class PracticeTrayView: NSView {
         wantsLayer = true
         layer?.cornerRadius = 18
         layer?.cornerCurve = .continuous
-        layer?.borderWidth = 0.5
     }
     required init?(coder: NSCoder) { fatalError() }
     override var wantsUpdateLayer: Bool { true }
@@ -1102,6 +1100,7 @@ private final class PracticeTrayView: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = (dark ? NSColor.black.withAlphaComponent(0.28) : NSColor.white.withAlphaComponent(0.72)).cgColor
             layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).cgColor
+            layer?.borderWidth = alignedBorderWidth(0.5)
         }
     }
 }
@@ -1193,15 +1192,15 @@ private final class PracticeTileView: NSView {
             if isCompletedTile {
                 layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(dark ? 0.22 : 0.16).cgColor
                 layer?.borderColor = NSColor.systemGreen.cgColor
-                layer?.borderWidth = Shell.ringWidth
+                layer?.borderWidth = alignedBorderWidth(Shell.ringWidth)
             } else if isFocusedTile {
                 layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(dark ? 0.22 : 0.15).cgColor
                 layer?.borderColor = NSColor.controlAccentColor.cgColor
-                layer?.borderWidth = Shell.ringWidth
+                layer?.borderWidth = alignedBorderWidth(Shell.ringWidth)
             } else {
                 layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.78)).cgColor
                 layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)).cgColor
-                layer?.borderWidth = 0.5
+                layer?.borderWidth = alignedBorderWidth(0.5)
             }
         }
     }
@@ -1210,7 +1209,7 @@ private final class PracticeTileView: NSView {
 /// One checklist item in Step 3: hollow circle when pending, filled green checkmark when done.
 @MainActor
 private final class ChecklistRowView: NSView {
-    private let circle = FillView(fill: .clear, radius: 9, border: .tertiaryLabelColor)
+    private let circle = FillView(fill: .clear, radius: 9, border: .tertiaryLabelColor, borderWidth: 1.5)
     private let checkIcon = NSImageView()
     private let label: NSTextField
     private(set) var done = false
@@ -1218,7 +1217,6 @@ private final class ChecklistRowView: NSView {
     init(text: String) {
         self.label = Widgets.label(text, size: 13, weight: .regular, color: .labelColor)
         super.init(frame: .zero)
-        circle.layer?.borderWidth = 1.5
         circle.translatesAutoresizingMaskIntoConstraints = false
         checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Done")?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .bold))
@@ -1253,13 +1251,13 @@ private final class ChecklistRowView: NSView {
         if isDone {
             circle.fill = .systemGreen
             circle.border = nil
-            circle.layer?.borderWidth = 0
+            circle.borderWidth = 0
             checkIcon.isHidden = false
             label.textColor = .secondaryLabelColor
         } else {
             circle.fill = .clear
             circle.border = .tertiaryLabelColor
-            circle.layer?.borderWidth = 1.5
+            circle.borderWidth = 1.5
             checkIcon.isHidden = true
             label.textColor = .labelColor
         }

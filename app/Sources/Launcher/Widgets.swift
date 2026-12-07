@@ -1,18 +1,40 @@
 import AppKit
 
+extension NSColor {
+    /// A dynamic alpha-tinted color that resolves against the active drawing appearance instead of flattening at init time.
+    static func dynamicTint(_ base: NSColor, alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var resolved = base
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = base.withAlphaComponent(alpha)
+            }
+            return resolved
+        }
+    }
+}
+
+extension NSView {
+    /// Rounds a border width up to a whole backing pixel so top and left edges never drop at 1x scale.
+    func alignedBorderWidth(_ width: CGFloat) -> CGFloat {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        return ceil(width * scale) / scale
+    }
+}
+
 /// A view whose fill and border follow the appearance of the window it is in, also when the appearance changes while it is shown.
 /// A colour resolved once, outside the window, would stay the one it had then (a light-mode fill that is invisible on a dark window).
 final class FillView: NSView {
     var fill: NSColor { didSet { needsDisplay = true } }
     var border: NSColor? { didSet { needsDisplay = true } }
-    init(fill: NSColor, radius: CGFloat, border: NSColor? = nil) {
+    var borderWidth: CGFloat { didSet { needsDisplay = true } }
+    init(fill: NSColor, radius: CGFloat, border: NSColor? = nil, borderWidth: CGFloat = 0.5) {
         self.fill = fill
         self.border = border
+        self.borderWidth = borderWidth
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
-        if border != nil { layer?.borderWidth = 0.5 }
     }
     required init?(coder: NSCoder) { fatalError() }
     override var wantsUpdateLayer: Bool { true }
@@ -20,6 +42,7 @@ final class FillView: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = fill.cgColor
             layer?.borderColor = border?.cgColor
+            layer?.borderWidth = border == nil ? 0 : alignedBorderWidth(borderWidth)
         }
     }
 }
@@ -58,7 +81,7 @@ enum Widgets {
     static func keycaps(_ symbols: [String], large: Bool = false) -> NSView {
         let caps: [NSView] = symbols.map { s in
             let l = label(s, size: large ? 15 : 12, weight: .medium, color: .secondaryLabelColor)
-            let box = FillView(fill: NSColor.labelColor.withAlphaComponent(0.08), radius: 5)
+            let box = FillView(fill: NSColor.dynamicTint(.labelColor, alpha: 0.08), radius: 5)
             l.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(l)
             let h: CGFloat = large ? 10 : 7, v: CGFloat = large ? 4 : 2
