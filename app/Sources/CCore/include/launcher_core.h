@@ -25,6 +25,11 @@ char *lc_index_roots(void);
 size_t lc_index_scan(Handle *h, const char *root);
 // Reads again only the folders in `changed_json` (a JSON array of paths) under the chosen folder `root`, in one update, keeping every other name as it is. Returns the number of names now indexed.
 size_t lc_index_rescan(Handle *h, const char *root, const char *changed_json);
+// Swaps in the saved names of `root` when its saved copy is intact and was made on the volume `volume`. Returns JSON `{"event_id", "stale"}` (the change stream
+// resumes after that id; stale means the folder should be read in full again meanwhile), or null when nothing usable was saved.
+char *lc_index_load(Handle *h, const char *root, const char *volume);
+// Saves the names held for `root`, current as of `event_id` on `volume`. The write runs on the calling thread and holds no lock. Returns whether it was saved.
+bool lc_index_save(Handle *h, const char *root, const char *volume, uint64_t event_id);
 // JSON array of `FolderStatus`.
 char *lc_index_status(Handle *h);
 // Reads the visible children of `dir`; call it off the main thread.

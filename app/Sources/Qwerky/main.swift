@@ -247,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only QWERKY_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
         #if PROOFS
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof") || args.contains("--index-cache-proof")
         if indexProof && AppEnv.indexDirs() == nil {
             print("The index proofs need QWERKY_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
@@ -1090,6 +1090,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print(failed ? "FIRST-RUN PROOF FAILED" : "FIRST-RUN PROOF PASSED")
                 exit(failed ? 1 : 0)
             }
+        } else if let i = args.firstIndex(of: "--index-cache-proof"), args.count > i + 1 {
+            if AppEnv.dataDir() == nil { print("The index cache proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            runIndexCacheProof(phase: args[i + 1])
         } else if args.contains("--drift-proof") {
             if AppEnv.dataDir() == nil { print("needs QWERKY_DATA_DIR"); exit(2) }
             runDriftProof(dir: args[(args.firstIndex(of: "--drift-proof") ?? 0) + 1])
@@ -1339,8 +1342,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             core.dropIndexRoot(gone)
         }
         for root in roots where indexWatchers[root] == nil {
-            refresher.request(root: root)
-            indexWatchers[root] = AppWatcher(roots: [root], onPaths: { dirs, lost in refresher.request(root: root, changed: lost ? nil : dirs) })
+            // A saved copy is searchable at once; the stream then replays what changed since it was saved, which reads only those folders. Without one (or when it is
+            // over a week since the last full read) the folder is read in full in the background.
+            let saved = EventCursor.volume(of: root).flatMap { volume in core.indexLoad(root: root, volume: volume) }
+            if saved == nil || saved?.stale == true { refresher.request(root: root) }
+            indexWatchers[root] = AppWatcher(roots: [root], since: saved?.eventId, onPaths: { dirs, lost, id in refresher.request(root: root, changed: lost ? nil : dirs, eventId: id) })
         }
         panel.reload()
     }

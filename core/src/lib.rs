@@ -67,6 +67,8 @@ pub struct Engine {
     learned_names: Arc<HashSet<String>>,
     learned: Arc<Learned>,
     writer: Option<Writer>,
+    /// Where saved file indexes live: next to the learned-data file. None keeps nothing on disk.
+    index_dir: Option<PathBuf>,
     warning: Option<String>,
     /// Off: choosing an item records nothing.
     learning: bool,
@@ -350,7 +352,7 @@ impl Engine {
             Some(p) => store::load(p),
             None => (Learned::default(), None),
         };
-        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), writer: store.map(Writer::new), warning, learning: true };
+        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), index_dir: store.as_ref().and_then(|p| p.parent()).map(|d| d.join("index")), writer: store.map(Writer::new), warning, learning: true };
         e.rebuild_names();
         e
     }
@@ -543,9 +545,16 @@ impl Engine {
         }
     }
 
-    /// Stops indexing a folder and drops its names.
+    /// Stops indexing a folder and drops its names and its saved copy.
     pub fn drop_root(&mut self, root: &Path) {
         self.roots.retain(|r| r.root != root);
+        if let Some(d) = &self.index_dir {
+            let _ = files::forget_snapshot(d, root);
+        }
+    }
+
+    pub fn index_dir(&self) -> Option<&Path> {
+        self.index_dir.as_deref()
     }
 
     /// Erases everything learned, aliases included, and deletes the learned-data file.

@@ -151,6 +151,17 @@ final class Core: @unchecked Sendable {
         Int(CoreBoundary.run { lc_index_rescan(handle, root, CoreBoundary.json(changed, empty: "[]")) })
     }
 
+    /// Swaps in the saved names of `root` when its saved copy is intact and belongs to `volume`. `eventId` is where the change stream resumes; `stale` asks for a full read
+    /// in the background meanwhile. Nil when nothing usable was saved.
+    func indexLoad(root: String, volume: String) -> (eventId: UInt64, stale: Bool)? {
+        struct Loaded: Decodable { let event_id: UInt64; let stale: Bool }
+        guard let l = CoreBoundary.decode(CoreBoundary.run { lc_index_load(handle, root, volume) }, as: Loaded.self) else { return nil }
+        return (l.event_id, l.stale)
+    }
+
+    /// Saves the names held for `root`, current as of `eventId` on `volume`, on the calling thread.
+    @discardableResult func indexSave(root: String, volume: String, eventId: UInt64) -> Bool { CoreBoundary.run { lc_index_save(handle, root, volume, eventId) } }
+
     var indexRoots: [String] { CoreBoundary.decode(CoreBoundary.run { lc_index_roots() }, as: [String].self) ?? [] }
 
     typealias Folder = Wire.FolderStatus
@@ -208,9 +219,19 @@ final class IndexRefresher: @unchecked Sendable {
     private var queues: [String: DispatchQueue] = [:]
     /// For each chosen folder, the changed folders to read again; `.some(nil)` means all of it.
     private var pending: [String: Set<String>?] = [:]
+    /// Newest FSEvents id among the requests waiting for each folder: the names saved after reading them are current as of it.
+    private var cursor: [String: UInt64] = [:]
     private var scheduled = Set<String>()
     private var active = Set<String>()
     private let onDone: @Sendable () -> Void
+    private var fullReads = 0
+
+    /// How many times a whole folder was walked (not just changed folders read again); the index cache proof uses it to show a launch did not walk.
+    var fullReadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return fullReads
+    }
 
     /// True while any root is queued or currently scanning.
     var isBusy: Bool {
@@ -224,9 +245,11 @@ final class IndexRefresher: @unchecked Sendable {
         self.onDone = onDone
     }
 
-    /// `changed` nil reads the whole folder (launch, Rebuild, or FSEvents losing track of what changed).
-    func request(root: String, changed: [String]? = nil) {
+    /// `changed` nil reads the whole folder (launch, Rebuild, or FSEvents losing track of what changed). `eventId` is the newest FSEvents id the request covers;
+    /// a full read is current as of the moment it was asked for, since it starts after that.
+    func request(root: String, changed: [String]? = nil, eventId: UInt64? = nil) {
         lock.lock()
+        cursor[root] = max(cursor[root] ?? 0, eventId ?? EventCursor.now)
         if let changed, let had = pending[root] {
             if let had { pending[root] = had.union(changed) }
         } else if let changed {
@@ -244,6 +267,8 @@ final class IndexRefresher: @unchecked Sendable {
     private func drain(_ root: String) {
         lock.lock()
         let work = pending.removeValue(forKey: root) ?? nil
+        let readAt = cursor.removeValue(forKey: root) ?? 0
+        if work == nil { fullReads += 1 }
         scheduled.remove(root)
         active.insert(root)
         lock.unlock()
@@ -254,7 +279,10 @@ final class IndexRefresher: @unchecked Sendable {
         }
         lock.lock()
         active.remove(root)
+        // A burst of changes is saved once, after its last read; a folder that is read again right away would only overwrite it.
+        let settled = pending[root] == nil
         lock.unlock()
+        if settled, readAt > 0, let volume = EventCursor.volume(of: root) { core.indexSave(root: root, volume: volume, eventId: readAt) }
         onDone()
     }
 }

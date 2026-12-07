@@ -165,6 +165,7 @@ fn c_type(ty: &str, pointees: &mut BTreeSet<String>) -> Result<String, String> {
         "*mut c_char" => "char *".into(),
         "usize" => "size_t".into(),
         "u32" => "uint32_t".into(),
+        "u64" => "uint64_t".into(),
         "bool" => "bool".into(),
         t if t.starts_with("*mut ") => {
             let n = t.trim_start_matches("*mut ").to_string();

@@ -1,6 +1,9 @@
 //! In-memory index of file and folder names under the chosen folders. Only names are read, never file contents.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+mod snapshot;
+pub use snapshot::{forget_snapshot, load_snapshot, save_snapshot, Loaded, INDEX_RULES};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +30,7 @@ type Ignores = std::sync::Arc<Vec<String>>;
 /// Longest name stored: lengths are 16-bit and lowercasing can lengthen a name.
 const MAX_NAME_BYTES: usize = 20_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     App,
     Folder,
@@ -55,13 +58,13 @@ pub enum Access {
 }
 
 /// A folder the walk entered. Entries keep only the folder's number, so a name costs bytes, not a whole path.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Dir {
     parent: u32,
     name: Box<str>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Entry {
     dir: u32,
     name_off: u32,
@@ -80,11 +83,13 @@ pub struct RootIndex {
     pub entries: Vec<Entry>,
     names: String,
     lowers: String,
+    /// Unix seconds of the last walk of the whole folder. Reading a few folders again keeps it, so a saved index can tell how long ago it was last checked in full.
+    pub scanned_at: u64,
 }
 
 impl RootIndex {
     fn new(root: &Path, access: Access) -> Self {
-        RootIndex { root: root.to_path_buf(), access, dirs: vec![Dir { parent: u32::MAX, name: "".into() }], entries: Vec::new(), names: String::new(), lowers: String::new() }
+        RootIndex { root: root.to_path_buf(), access, dirs: vec![Dir { parent: u32::MAX, name: "".into() }], entries: Vec::new(), names: String::new(), lowers: String::new(), scanned_at: crate::now() }
     }
 
     /// The name as the file system has it (an app keeps `.app`).
@@ -211,6 +216,10 @@ static SKIP_HIDDEN: AtomicBool = AtomicBool::new(true);
 /// Whether names starting with a dot are left out of the index (the default). Takes effect at the next read of a folder.
 pub fn set_skip_hidden(skip: bool) {
     SKIP_HIDDEN.store(skip, Ordering::Relaxed);
+}
+
+fn skip_hidden() -> bool {
+    SKIP_HIDDEN.load(Ordering::Relaxed)
 }
 
 fn skipped(name: &str) -> bool {
@@ -412,6 +421,7 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
     let mut new_id = vec![u32::MAX; old.dirs.len()];
     let mut kept: std::collections::HashMap<u32, std::collections::HashSet<&str>> = Default::default();
     let mut out = RootIndex::new(root, Access::Ok);
+    out.scanned_at = old.scanned_at;
     new_id[0] = 0;
     for (i, d) in old.dirs.iter().enumerate().skip(1) {
         let removed = entered.get(&d.parent).map_or(false, |names| !names.contains(&*d.name));

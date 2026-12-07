@@ -163,6 +163,36 @@ pub extern "C" fn lc_index_rescan(h: *mut Handle, root: *const c_char, changed_j
     })
 }
 
+/// Swaps in the saved names of `root` when its saved copy is intact and was made on the volume `volume`. Returns JSON `{"event_id", "stale"}` (the change stream
+/// resumes after that id; stale means the folder should be read in full again meanwhile), or null when nothing usable was saved.
+#[no_mangle]
+pub extern "C" fn lc_index_load(h: *mut Handle, root: *const c_char, volume: *const c_char) -> *mut c_char {
+    guard("lc_index_load", std::ptr::null_mut, || {
+        let Some(h) = (unsafe { h.as_ref() }) else { return std::ptr::null_mut() };
+        let dir = lock(&h.0).index_dir().map(|d| d.to_path_buf());
+        let Some(loaded) = dir.and_then(|d| files::load_snapshot(&d, std::path::Path::new(&s(root)), &s(volume))) else { return std::ptr::null_mut() };
+        let out = format!("{{\"event_id\":{},\"stale\":{}}}", loaded.event_id, loaded.stale);
+        lock(&h.0).set_root(loaded.index);
+        cstr(out)
+    })
+}
+
+/// Saves the names held for `root`, current as of `event_id` on `volume`. The write runs on the calling thread and holds no lock. Returns whether it was saved.
+#[no_mangle]
+pub extern "C" fn lc_index_save(h: *mut Handle, root: *const c_char, volume: *const c_char, event_id: u64) -> bool {
+    guard("lc_index_save", || false, || {
+        let Some(h) = (unsafe { h.as_ref() }) else { return false };
+        let (dir, idx) = {
+            let e = lock(&h.0);
+            (e.index_dir().map(|d| d.to_path_buf()), e.root_index(std::path::Path::new(&s(root))))
+        };
+        match (dir, idx) {
+            (Some(d), Some(i)) => files::save_snapshot(&d, &i, &s(volume), event_id).is_ok(),
+            _ => false,
+        }
+    })
+}
+
 /// JSON array of `FolderStatus`.
 #[no_mangle]
 pub extern "C" fn lc_index_status(h: *mut Handle) -> *mut c_char {
