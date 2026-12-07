@@ -1,0 +1,58 @@
+{
+  "fill": {
+    "solid": "srgb:0.10196,0.10588,0.11765,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "cream-key.svg",
+          "name": "Q keycap",
+          "position": {
+            "scale": 1.15,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "red-key.svg",
+          "name": "Esc red key",
+          "position": {
+            "scale": 1.15,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

@@ -21,6 +21,13 @@ VERSION=${QWERKY_VERSION:-${LAUNCHER_VERSION:-0.1.0}}
 BUILD=${QWERKY_BUILD:-${LAUNCHER_BUILD:-1}}
 UPDATE_FEED=${QWERKY_UPDATE_FEED:-${LAUNCHER_UPDATE_FEED:-}}
 UPDATE_PUBLIC_KEY=${QWERKY_UPDATE_PUBLIC_KEY:-${LAUNCHER_UPDATE_PUBLIC_KEY:-}}
+# The app icon is an Icon Composer document; actool (Xcode 26 or newer) compiles it into the asset catalog and the .icns fallback.
+xcrun actool --version >/dev/null 2>&1 || { echo "building the app icon needs Xcode 26 or newer (xcrun actool)" >&2; exit 1; }
+ICON_OUT=$(mktemp -d)
+trap 'rm -rf "$ICON_OUT"' EXIT
+xcrun actool app/Resources/AppIcon.icon --compile "$ICON_OUT" --app-icon AppIcon --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx --minimum-deployment-target 15.0 --output-partial-info-plist "$ICON_OUT/partial.plist" >/dev/null || { echo "actool could not compile app/Resources/AppIcon.icon; Xcode 26 or newer is required" >&2; exit 1; }
+mkdir -p "$APP/Contents/Resources"
+cp "$ICON_OUT/Assets.car" "$ICON_OUT/AppIcon.icns" "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,6 +43,8 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Qwerky asks Finder for the files you have selected when you use the Finder Selection or Finder Folder proxy objects.</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleIconName</key><string>AppIcon</string>
 </dict></plist>
 P
 if [ -n "$UPDATE_FEED" ] || [ -n "$UPDATE_PUBLIC_KEY" ]; then
