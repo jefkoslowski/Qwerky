@@ -1131,6 +1131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AppEnv.dataDir() == nil { print("The mouse proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runMouseProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--quicklook-proof"), args.count > i + 1 {
+            if AppEnv.dataDir() == nil { print("The Quick Look proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runQuickLookProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--rows-proof"), args.count > i + 1 {
             if AppEnv.dataDir() == nil { print("The rows proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
