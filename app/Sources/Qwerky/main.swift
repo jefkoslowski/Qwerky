@@ -122,8 +122,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let restartFlags: [String] = []
         #endif
         let restartProof = args.contains(where: restartFlags.contains)
+        #if PROOFS
+        let updateProofFlag = args.contains("--update-proof")
+        #else
+        let updateProofFlag = false
+        #endif
         if restartProof && AppEnv.dataDir() == nil { print("The update restart proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
-        updater = Updater(config: .fromBundle(proof: args.contains("--update-proof") || restartProof), dataDir: dataDir) { [unowned self] in self.prefs }
+        updater = Updater(config: .fromBundle(proof: updateProofFlag || restartProof), dataDir: dataDir) { [unowned self] in self.prefs }
         updater.onChange = { [weak self] in self?.settings?.refreshUpdates() }
         updater.present = { [weak self] alert, done in MainActor.assumeIsolated { self?.settings.present(alert, done) } }
         if !args.contains(where: { $0.hasPrefix("--") && !restartFlags.contains($0) }) { updater.startSchedule() }
@@ -160,7 +165,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.reopensLastCommand = prefs.reopenLastCommand
         panel.fallbacks = prefs.fallbacks
         panel.webEngine = prefs.webEngine
+        #if PROOFS
         pausesResults = !args.contains { $0.hasPrefix("--") } || args.contains("--pause-proof")
+        #else
+        pausesResults = !args.contains { $0.hasPrefix("--") }
+        #endif
         panel.listPause = pausesResults && prefs.resultsAfterPause ? Self.resultsPause : 0
         panel.leaderDir = dataDir
         panel.history = history
@@ -222,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only QWERKY_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
+        #if PROOFS
         let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof")
         if indexProof && AppEnv.indexDirs() == nil {
             print("The index proofs need QWERKY_INDEX_DIRS, so they never read the real folders."); exit(2)
@@ -230,11 +240,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The contrast and modes proofs read the scratch folders only when given them, for file and folder states.
         let optionalIndex = (args.contains("--contrast-proof") || args.contains("--modes-proof")) && AppEnv.indexDirs() != nil
         readsIndex = indexProof || optionalIndex || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
+        #else
+        readsIndex = !args.contains { $0.hasPrefix("--") }
+        #endif
         // Wait until first run finishes before reading index folders, so macOS asks for folder access after setup.
         let firstRunPending = !args.contains { $0.hasPrefix("--") } && !FileManager.default.fileExists(atPath: Prefs.path(in: dataDir))
-        if readsIndex && !firstRunPending && !args.contains("--first-run-proof") { watchIndexRoots() }
+        #if PROOFS
+        let firstRunProof = args.contains("--first-run-proof")
+        #else
+        let firstRunProof = false
+        #endif
+        if readsIndex && !firstRunPending && !firstRunProof { watchIndexRoots() }
         if firstRunPending { startFirstRun() }
 
+        #if PROOFS
         if args.contains("--measure") {
             Task { @MainActor in
                 await runMeasure(panel: panel, core: core)
@@ -1238,6 +1257,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if args.contains("--show") {
             panel.show()
         }
+        #else
+        if args.contains("--show") { panel.show() }
+        #endif
     }
 
     /// A copy, pin or delete queued just before Quit is still written.

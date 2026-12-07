@@ -1,3 +1,4 @@
+#if PROOFS
 import AppKit
 import Carbon
 
@@ -205,3 +206,4 @@ extension AppDelegate {
         }
     }
 }
+#endif

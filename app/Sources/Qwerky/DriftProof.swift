@@ -1,3 +1,4 @@
+#if PROOFS
 import AppKit
 
 // `--drift-proof <dir>`: the panel stays centred where it opened while results change, and the list's surface stays drawn between the
@@ -114,3 +115,4 @@ extension AppDelegate {
         }
     }
 }
+#endif

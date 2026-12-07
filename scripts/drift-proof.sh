@@ -18,6 +18,8 @@ mkdir -p "$L/exports/renders" "$L/Backups/Browser Profiles/Production Snapshots/
 mkdir -p "$L/Workspaces/Client Projects/Multi Region Infrastructure/Archive/Safehouse_Long_Folder_Name_With_Trailing_Chevron_Indicator_For_Browsing_Check"
 printf '%s\n' 'hotkey_key_code = 80' 'hotkey_modifiers = ["control", "option"]' 'show_menu_icon = false' 'show_dock_icon = false' 'panel_size = "regular"' 'appear_on = "main"' 'default_mode = "search"' 'learn_from_use = false' 'clipboard_history = false' 'check_for_updates = false' 'theme = "liquid-dark"' > "$T/data/config.toml"
 BIN=build/Qwerky.app/Contents/MacOS/Qwerky
+# A release-style build has no proof modes and would just open the panel and wait.
+nm "$BIN" 2>/dev/null | grep -q "runDriftProof" || { echo "build the app with the proof modes first: QWERKY_PROOFS=1 scripts/build.sh" >&2; exit 2; }
 rc=0
 for anim in on off; do
   echo "== animations $anim"

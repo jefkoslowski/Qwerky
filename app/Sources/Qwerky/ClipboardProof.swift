@@ -1,3 +1,4 @@
+#if PROOFS
 import AppKit
 
 extension AppDelegate {
@@ -431,3 +432,4 @@ private final class FrontBox {
     var id: String? = "com.apple.Notes"
     var name: String? = "Notes"
 }
+#endif
