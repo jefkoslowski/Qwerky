@@ -276,7 +276,7 @@ fn extension_is_package(name: &str) -> bool {
     name.rsplit_once('.').map_or(false, |(_, e)| PACKAGES.iter().any(|p| e.eq_ignore_ascii_case(p)))
 }
 
-fn kind_of(name: &str, is_dir: bool) -> Kind {
+pub(crate) fn kind_of(name: &str, is_dir: bool) -> Kind {
     if is_dir && extension_is_package(name) {
         if name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".app") {
             return Kind::App;

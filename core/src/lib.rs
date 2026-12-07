@@ -2,6 +2,7 @@
 
 pub mod ffi;
 pub mod files;
+pub mod operators;
 pub mod plugins;
 pub mod store;
 pub mod theme;
@@ -239,11 +240,14 @@ pub struct FilesView {
 
 impl FilesView {
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
-        let q = Query::new(query);
-        if q.q.is_empty() {
+        let t = now();
+        let (text, filter) = operators::parse(query, t as i64);
+        let q = Query::new(&text);
+        if q.q.is_empty() && !filter.selects() {
             return Vec::new();
         }
-        let t = now();
+        // Only a date asks for the file system's answer, so it is read last, and for a list without name text it also orders the list, newest first.
+        let by_date = q.q.is_empty() && filter.needs_date();
         let limit = limit.max(1);
         let l = &*self.learned;
         // Names that learning mentions get a full path and their boost; they are few.
@@ -266,23 +270,32 @@ impl FilesView {
         for (ri, r) in self.roots.iter().enumerate() {
             for (ei, e) in r.entries.iter().enumerate() {
                 let lower = r.lower(e);
+                if !filter.accepts(r.file_name(e), lower, e.kind) {
+                    continue;
+                }
                 let in_order = q.in_order_in(lower);
                 let chosen = !forced.is_empty() && forced.contains(&r.file_name(e));
                 if !in_order && !chosen {
                     continue;
                 }
-                let base = if in_order { base_score(&q, lower) } else { None };
+                let base = if q.q.is_empty() { Some(0.0) } else if in_order { base_score(&q, lower) } else { None };
                 if chosen || self.names.contains(r.file_name(e)) {
                     let path = r.path(e);
                     if e.kind == files::Kind::App && self.app_paths.contains(&path) {
                         continue;
                     }
+                    let Some(mtime) = filter.modified_ok(&path) else { continue };
                     if let Some((score, reason)) = score(l, &q, t, &path, base) {
+                        let score = if by_date { score + mtime as f64 } else { score };
                         learned.push(Hit { name: r.name(e).to_string(), path, score, reason, kind: e.kind.as_str() });
                     }
                     continue;
                 }
-                let Some(b) = base else { continue };
+                let Some(mut b) = base else { continue };
+                if by_date {
+                    let Some(mtime) = filter.modified_ok(&r.path(e)) else { continue };
+                    b = mtime as f64;
+                }
                 let cand = (b, ri, ei);
                 if top.len() == limit && b < top[limit - 1].0 {
                     continue;
@@ -292,6 +305,9 @@ impl FilesView {
                     continue;
                 }
                 if e.kind == files::Kind::App && self.app_paths.contains(&r.path(e)) {
+                    continue;
+                }
+                if !by_date && filter.needs_date() && filter.modified_ok(&r.path(e)).is_none() {
                     continue;
                 }
                 top.insert(at, cand);
@@ -381,13 +397,19 @@ impl Engine {
 
     /// Matches among apps only; instant. Files come from `files_view().search`.
     pub fn search_apps(&self, query: &str, limit: usize) -> Vec<Hit> {
-        let q = Query::new(query);
         let t = now();
-        let mut hits: Vec<Hit> = Vec::new();
+        let (text, filter) = operators::parse(query, t as i64);
+        let q = Query::new(&text);
+        let mut hits: Vec<Hit> = operators::path_hit(query).into_iter().collect();
+        let by_date = q.q.is_empty() && filter.needs_date();
         for p in &self.apps {
-            if let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base_score(&q, &p.lower)) {
-                hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app" });
+            if !filter.accepts(&format!("{}.app", p.item.name), &p.lower, files::Kind::App) {
+                continue;
             }
+            let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base_score(&q, &p.lower)) else { continue };
+            let Some(mtime) = filter.modified_ok(&p.item.path) else { continue };
+            let score = if by_date { score + mtime as f64 } else { score };
+            hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app" });
         }
         hits.sort_by(hit_order);
         hits.truncate(limit);
