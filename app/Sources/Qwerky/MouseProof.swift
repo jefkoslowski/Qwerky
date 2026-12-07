@@ -30,6 +30,10 @@ extension AppDelegate {
             panel.openPath = { opened.append($0) }
             panel.revealPath = { revealed.append($0) }
             panel.usesSyntheticDrag = true
+            // Another window taking the keys (another app, or another proof on the same screen) would close the panel through
+            // windowDidResignKey, which no gesture here sends, and the file-drag and Reset Position checks would find it hidden. Every
+            // closing this proof checks, such as the click in the clear margin, calls hide() directly, which this does not stop.
+            panel.staysOpen = true
             panel.debugDismissMenus = true
             panel.leaderOpen = { opened.append($0); return true }
             let pb = NSPasteboard(name: NSPasteboard.Name("launcher-mouse-proof"))

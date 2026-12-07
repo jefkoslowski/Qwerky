@@ -283,7 +283,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var rowView = NSView()
     /// True while the panel is open only to show a theme change made in Settings; it closes with that window.
     var previewing = false
-    /// Set by the contrast proof: the panel stays up when another app takes the keyboard, so a capture never finds it gone.
+    /// Set by the proofs: the panel stays up when another app takes the keyboard, so a capture or check never finds it gone.
     var staysOpen = false
     var pendingTheme: Theme?
     /// True during the 140 ms close: the panel still shows, but it is closing, so the shortcut reopens it and keys are ignored.
