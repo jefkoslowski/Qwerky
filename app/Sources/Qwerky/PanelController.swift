@@ -788,6 +788,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         generation += 1
         let gen = generation
         latest.set(gen)
+        // A file search still running for the previous text stops at its next check instead of finishing a list nobody reads.
+        core.cancelSearch()
         pendingAnswers = 0
         scroll = 0
         fallbackIdx = 0

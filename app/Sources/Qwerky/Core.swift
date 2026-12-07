@@ -127,6 +127,11 @@ final class Core: @unchecked Sendable {
         hits(CoreBoundary.run { lc_search_all(handle, query, limit) })
     }
 
+    /// Stops the file searches running now: the text changed, so their lists would be dropped. Safe from any thread.
+    func cancelSearch() {
+        CoreBoundary.run { lc_cancel_search(handle) }
+    }
+
     private func hits(_ p: UnsafeMutablePointer<CChar>?) -> [Hit] {
         (CoreBoundary.decode(p, as: [Wire.Hit].self) ?? []).map(Hit.init)
     }

@@ -10,10 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 3] = b"QIX";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 /// Bump when the rules for what is indexed change (what is skipped, what counts as a package, how names are folded for matching), so an index saved under the old rules is read again.
-pub const INDEX_RULES: u32 = 2;
+pub const INDEX_RULES: u32 = 3;
 
 /// A saved index older than this since its last full walk is used at once but read in full again in the background: the change journal that would replay what
 /// happened in between is not kept forever.
@@ -31,7 +31,7 @@ struct Disk {
     dirs: Vec<Dir>,
     entries: Vec<Entry>,
     names: String,
-    lowers: String,
+    lowers: Vec<u8>,
 }
 
 /// A saved index that passed every check.
@@ -113,13 +113,14 @@ fn consistent(idx: &RootIndex) -> bool {
         let (a, b) = (off as usize, off as usize + len);
         b <= s.len() && s.is_char_boundary(a) && s.is_char_boundary(b)
     };
-    idx.entries.iter().all(|e| {
+    let names_ok = idx.entries.iter().all(|e| {
         let raw_ok = ok_span(&idx.names, e.name_off, e.name_len as usize);
-        let lower_ok = e.lower_len == 0 || ok_span(&idx.lowers, e.lower_off, e.lower_len as usize);
         // An app's shown name cuts four bytes (`.app`) off the end.
         let app_ok = e.kind != Kind::App || (e.name_len as usize > 4 && idx.names.is_char_boundary(e.name_off as usize + e.name_len as usize - 4));
-        (e.dir as usize) < idx.dirs.len() && raw_ok && lower_ok && app_ok
-    })
+        (e.dir as usize) < idx.dirs.len() && raw_ok && app_ok
+    });
+    // The scan reads the folded names as one blob and counts on the entries standing in its order.
+    names_ok && idx.blob_is_consistent()
 }
 
 #[cfg(test)]
@@ -138,7 +139,7 @@ mod tests {
         assert!(load_snapshot(&dir, root, "VOL").is_some());
 
         // `é` is two bytes: an offset into the middle of it is not a boundary.
-        for bad in [|e: &mut Entry| e.name_off = 9_999, |e: &mut Entry| e.name_len = 9_999, |e: &mut Entry| e.dir = 5, |e: &mut Entry| e.name_len = 6] {
+        for bad in [|e: &mut Entry| e.name_off = 9_999, |e: &mut Entry| e.name_len = 9_999, |e: &mut Entry| e.dir = 5, |e: &mut Entry| e.name_len = 6, |e: &mut Entry| e.lower_off = 3, |e: &mut Entry| e.lower_len = 2] {
             let mut broken = RootIndex::new(root, Access::Ok);
             broken.push(0, "Relatório 2026.pdf", Kind::File);
             bad(&mut broken.entries[0]);

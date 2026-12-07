@@ -10,9 +10,11 @@ use crate::{default_roots, files, scan, Engine};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-pub struct Handle(Mutex<Engine>);
+/// The engine, and a counter that `lc_cancel_search` raises: a file search that sees it change since it started was typed past and stops.
+pub struct Handle(Mutex<Engine>, AtomicU64);
 
 /// The newest unreported panic: the function it happened in and its message.
 static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
@@ -58,7 +60,7 @@ pub extern "C" fn lc_new(store_path: *const c_char) -> *mut Handle {
     let build = |store: Option<PathBuf>| {
         let mut e = Engine::new(store);
         e.set_apps(scan(&default_roots()));
-        Box::into_raw(Box::new(Handle(Mutex::new(e))))
+        Box::into_raw(Box::new(Handle(Mutex::new(e), AtomicU64::new(0))))
     };
     let store = if store_path.is_null() { None } else { Some(PathBuf::from(s(store_path))) };
     // A store that panics while loading must not leave the app without a search: fall back to an engine that does not persist.
@@ -97,19 +99,34 @@ pub extern "C" fn lc_search(h: *mut Handle, query: *const c_char, limit: usize) 
 }
 
 /// Like `lc_search` with files and folders ranked in. The file search runs without the engine's lock, so it never holds up `lc_search`.
+/// A call to `lc_cancel_search` while it runs makes it stop early and return `[]`; the caller drops that answer, since it already has a newer query.
 #[no_mangle]
 pub extern "C" fn lc_search_all(h: *mut Handle, query: *const c_char, limit: usize) -> *mut c_char {
     guard("lc_search_all", || cstr("[]".into()), || {
         let q = s(query);
         match unsafe { h.as_ref() } {
             Some(h) => {
+                let started = h.1.load(Ordering::SeqCst);
                 let (apps, view) = {
                     let e = lock(&h.0);
                     (e.search_apps(&q, limit), e.files_view())
                 };
-                json_out(&crate::merge(apps, view.search(&q, limit), limit), "[]")
+                match view.search_until(&q, limit, &|| h.1.load(Ordering::SeqCst) != started) {
+                    Some(files) => json_out(&crate::merge(apps, files, limit), "[]"),
+                    None => cstr("[]".into()),
+                }
             }
             None => cstr("[]".into()),
+        }
+    })
+}
+
+/// Tells the file searches running now that the person typed past them: each stops at its next check and returns `[]`. Call it when the query changes, before starting the next search.
+#[no_mangle]
+pub extern "C" fn lc_cancel_search(h: *mut Handle) {
+    guard("lc_cancel_search", || (), || {
+        if let Some(h) = unsafe { h.as_ref() } {
+            h.1.fetch_add(1, Ordering::SeqCst);
         }
     })
 }

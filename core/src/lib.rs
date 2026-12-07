@@ -13,7 +13,7 @@ use files::{FolderStatus, RootIndex};
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::fs;
 use std::path::{Path, PathBuf};
 use store::{Learned, Pair, Writer};
@@ -68,6 +68,7 @@ pub struct Engine {
     /// File names (last path component) that learning mentions, so a search builds a full path only for those.
     learned_names: Arc<HashSet<String>>,
     learned: Arc<Learned>,
+    narrow: Arc<Mutex<NarrowCache>>,
     writer: Option<Writer>,
     /// Where saved file indexes live: next to the learned-data file. None keeps nothing on disk.
     index_dir: Option<PathBuf>,
@@ -167,23 +168,13 @@ pub(crate) struct Query {
     pub(crate) q: String,
     toks: Vec<String>,
     /// The query's letters without spaces: any match needs them in this order inside the name.
-    letters: Vec<char>,
+    pub(crate) letters: Vec<char>,
 }
 
 impl Query {
     pub(crate) fn new(q: &str) -> Self {
         let q = fold(q.trim());
         Query { toks: q.split_whitespace().map(String::from).collect(), letters: q.chars().filter(|c| !c.is_whitespace()).collect(), q }
-    }
-
-    fn in_order_in(&self, n: &str) -> bool {
-        let mut i = 0;
-        for c in n.chars() {
-            if i < self.letters.len() && c == self.letters[i] {
-                i += 1;
-            }
-        }
-        i == self.letters.len()
     }
 }
 
@@ -425,8 +416,38 @@ pub fn merge(mut apps: Vec<Hit>, files: Vec<Hit>, limit: usize) -> Vec<Hit> {
     apps
 }
 
+/// The names the last file search matched by letters alone, per folder. A query that extends it (the letters typed so far are still in it, in order) can
+/// only match names the last one matched, so it looks at those instead of every name. Folders are held weakly: a changed index is a different folder
+/// and the cache is dropped, never read against names it was not made from.
+#[derive(Default)]
+pub(crate) struct NarrowCache {
+    letters: Vec<char>,
+    roots: Vec<(std::sync::Weak<RootIndex>, Vec<u32>)>,
+    /// How many searches in a row started from this cache rather than from every name, for tests.
+    #[cfg(test)]
+    narrowed: u32,
+}
+
+/// Beyond this many names a cache costs more memory than the scan it saves.
+const NARROW_CACHE_MAX: usize = 400_000;
+
+fn is_subsequence(short: &[char], long: &[char]) -> bool {
+    let mut it = long.iter();
+    short.iter().all(|c| it.any(|x| x == c))
+}
+
+impl NarrowCache {
+    fn usable_for(&self, letters: &[char], roots: &[Arc<RootIndex>]) -> bool {
+        !self.letters.is_empty()
+            && self.roots.len() == roots.len()
+            && is_subsequence(&self.letters, letters)
+            && self.roots.iter().zip(roots).all(|((w, _), r)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(r)))
+    }
+}
+
 /// A snapshot of the file index and of what learning knows, searchable without the engine's lock.
 pub struct FilesView {
+    narrow: Arc<Mutex<NarrowCache>>,
     roots: Vec<Arc<RootIndex>>,
     learned: Arc<Learned>,
     names: Arc<HashSet<String>>,
@@ -435,11 +456,16 @@ pub struct FilesView {
 
 impl FilesView {
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
+        self.search_until(query, limit, &|| false).unwrap_or_default()
+    }
+
+    /// Like `search`, but stops as soon as `cancelled` answers true (the person typed past this query) and returns None then.
+    pub fn search_until(&self, query: &str, limit: usize, cancelled: &dyn Fn() -> bool) -> Option<Vec<Hit>> {
         let t = now();
         let (text, filter) = operators::parse(query, t as i64);
         let q = Query::new(&text);
         if q.q.is_empty() && !filter.selects() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         // Only a date asks for the file system's answer, so it is read last, and for a list without name text it also orders the list, newest first.
         let by_date = q.q.is_empty() && filter.needs_date();
@@ -463,17 +489,39 @@ impl FilesView {
             let (na, nb) = (ra.name(&ra.entries[a.2]), rb.name(&rb.entries[b.2]));
             b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then(na.len().cmp(&nb.len())).then(na.cmp(nb))
         };
+        // Names whose letters hold the query's in order: from the last search's matches when the query only grew, otherwise from all names.
+        let prior = if q.q.is_empty() {
+            None
+        } else {
+            let mut c = crate::sync::lock(&self.narrow);
+            if c.usable_for(&q.letters, &self.roots) { Some(std::mem::take(&mut *c)) } else { None }
+        };
+        let mut matched: Vec<(std::sync::Weak<RootIndex>, Vec<u32>)> = Vec::new();
         for (ri, r) in self.roots.iter().enumerate() {
-            for (ei, e) in r.entries.iter().enumerate() {
+            if cancelled() {
+                return None;
+            }
+            let by_letters: Vec<u32> = if q.q.is_empty() {
+                (0..r.entries.len() as u32).collect()
+            } else {
+                r.in_order_matches(&q.letters, prior.as_ref().map(|p| p.roots[ri].1.as_slice()), cancelled)?
+            };
+            // A name that learning chose for this query is found whatever its letters look like.
+            let extra: Vec<u32> = if forced.is_empty() {
+                Vec::new()
+            } else {
+                (0..r.entries.len() as u32).filter(|&i| forced.contains(&r.file_name(&r.entries[i as usize])) && by_letters.binary_search(&i).is_err()).collect()
+            };
+            for (n, (ei, in_order)) in by_letters.iter().map(|&i| (i as usize, true)).chain(extra.iter().map(|&i| (i as usize, false))).enumerate() {
+                if n % 4096 == 0 && cancelled() {
+                    return None;
+                }
+                let e = &r.entries[ei];
                 let lower = r.lower(e);
                 if !filter.accepts(r.file_name(e), lower, e.kind) {
                     continue;
                 }
-                let in_order = q.in_order_in(lower);
                 let chosen = !forced.is_empty() && forced.contains(&r.file_name(e));
-                if !in_order && !chosen {
-                    continue;
-                }
                 let base = if q.q.is_empty() { Some(0.0) } else if in_order { base_score(&q, lower, r.name(e)) } else { None };
                 if chosen || self.names.contains(r.file_name(e)) {
                     let path = r.path(e);
@@ -509,6 +557,15 @@ impl FilesView {
                 top.insert(at, cand);
                 top.truncate(limit);
             }
+            if !q.q.is_empty() {
+                matched.push((Arc::downgrade(r), by_letters));
+            }
+        }
+        if !matched.is_empty() && matched.iter().map(|m| m.1.len()).sum::<usize>() <= NARROW_CACHE_MAX {
+            let mut c = crate::sync::lock(&self.narrow);
+            #[cfg(test)]
+            let narrowed = prior.as_ref().map_or(0, |p| p.narrowed + 1);
+            *c = NarrowCache { letters: q.letters.clone(), roots: matched, #[cfg(test)] narrowed };
         }
         let mut hits = learned;
         hits.extend(top.iter().map(|c| {
@@ -520,7 +577,7 @@ impl FilesView {
         }));
         hits.sort_by(hit_order);
         hits.truncate(limit);
-        hits
+        Some(hits)
     }
 }
 
@@ -532,7 +589,7 @@ impl Engine {
             Some(p) => store::load(p),
             None => (Learned::default(), None),
         };
-        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), index_dir: store.as_ref().and_then(|p| p.parent()).map(|d| d.join("index")), writer: store.map(Writer::new), warning, learning: true };
+        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), narrow: Arc::default(), index_dir: store.as_ref().and_then(|p| p.parent()).map(|d| d.join("index")), writer: store.map(Writer::new), warning, learning: true };
         e.rebuild_names();
         e
     }
@@ -620,7 +677,7 @@ impl Engine {
 
     /// Everything a file search needs, cheap to take; the search itself holds no lock.
     pub fn files_view(&self) -> FilesView {
-        FilesView { roots: self.roots.clone(), learned: self.learned.clone(), names: self.learned_names.clone(), app_paths: self.app_paths.clone() }
+        FilesView { narrow: self.narrow.clone(), roots: self.roots.clone(), learned: self.learned.clone(), names: self.learned_names.clone(), app_paths: self.app_paths.clone() }
     }
 
     /// Apps and files together.
@@ -755,5 +812,78 @@ impl Engine {
         if let Some(w) = &self.writer {
             w.submit(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    use super::*;
+
+    fn tree(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("launcher-narrow-{}-{}", tag, std::process::id())).join("Documents");
+        let _ = fs::remove_dir_all(d.parent().unwrap());
+        fs::create_dir_all(&d).unwrap();
+        for n in ["Relatório 2026.pdf", "readme.md", "README", "resumo.txt", "report-final.docx", "foto-praia.png", "Activity Monitor notes.txt", "rascunho.txt", "arquivo.zip"] {
+            fs::write(d.join(n), b"x").unwrap();
+        }
+        d
+    }
+
+    fn names(hits: &[Hit]) -> Vec<String> {
+        hits.iter().map(|h| h.name.clone()).collect()
+    }
+
+    // Intent: LAUN-107 RICE #5 - typing "r", "re", "rep", "repo" gives the same results as searching each text from scratch, and the later keys start from the cache.
+    #[test]
+    fn typing_one_more_letter_gives_the_results_of_a_fresh_search_and_starts_from_the_cache() {
+        let d = tree("typing");
+        let mut e = Engine::new(None);
+        e.set_root(files::scan_root(&d, usize::MAX));
+        let typed = e.files_view();
+        for (n, q) in ["r", "re", "rep", "repo", "repor"].iter().enumerate() {
+            let fresh = Engine { narrow: Arc::default(), ..Engine::new(None) };
+            let mut fresh = fresh;
+            fresh.set_root(files::scan_root(&d, usize::MAX));
+            assert_eq!(names(&typed.search(q, 9)), names(&fresh.files_view().search(q, 9)), "query {q:?}");
+            assert_eq!(crate::sync::lock(&typed.narrow).narrowed, n as u32, "key {n}");
+        }
+        assert_eq!(names(&typed.search("report", 9)), ["report-final.docx"]);
+    }
+
+    // Intent: LAUN-107 RICE #5 - backspacing or a different word must not reuse matches that belong to another query.
+    #[test]
+    fn a_shorter_or_different_query_scans_everything_again() {
+        let d = tree("different");
+        let mut e = Engine::new(None);
+        e.set_root(files::scan_root(&d, usize::MAX));
+        let v = e.files_view();
+        assert_eq!(names(&v.search("report", 9)), ["report-final.docx"]);
+        let rep = names(&v.search("rep", 9));
+        assert!(rep.contains(&"report-final.docx".to_string()) && rep.contains(&"Relatório 2026.pdf".to_string()));
+        assert_eq!(names(&v.search("foto", 9)), ["foto-praia.png"]);
+        assert_eq!(crate::sync::lock(&v.narrow).narrowed, 0);
+    }
+
+    // Intent: LAUN-107 RICE #5 - after the names change (a new file in the folder), a longer query must find it rather than read an out-of-date cache.
+    #[test]
+    fn a_changed_index_drops_the_cache() {
+        let d = tree("changed");
+        let mut e = Engine::new(None);
+        e.set_root(files::scan_root(&d, usize::MAX));
+        assert!(!names(&e.files_view().search("re", 9)).is_empty());
+        fs::write(d.join("recibo-novo.pdf"), b"x").unwrap();
+        e.set_root(files::scan_root(&d, usize::MAX));
+        assert!(names(&e.files_view().search("recibo", 9)).contains(&"recibo-novo.pdf".to_string()));
+    }
+
+    // Intent: LAUN-107 RICE #5 - a search the person typed past returns nothing and leaves no cache behind for the next one.
+    #[test]
+    fn a_cancelled_search_returns_none_and_the_next_search_is_unharmed() {
+        let d = tree("cancel");
+        let mut e = Engine::new(None);
+        e.set_root(files::scan_root(&d, usize::MAX));
+        let v = e.files_view();
+        assert!(v.search_until("re", 9, &|| true).is_none());
+        assert_eq!(names(&v.search_until("readme", 9, &|| false).unwrap()), ["README", "readme.md"]);
     }
 }

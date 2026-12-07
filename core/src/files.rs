@@ -27,6 +27,10 @@ const SF_DATALESS: u32 = 0x4000_0000;
 
 /// Folder names a `.gitignore` lists, for the folders under the one holding it.
 type Ignores = std::sync::Arc<Vec<String>>;
+/// Ends every folded name in `RootIndex::lowers`. It is never a byte of valid UTF-8, so no name contains it and a scan can tell where one name stops.
+pub(crate) const NAME_END: u8 = 0xFF;
+/// How many blob bytes a scan covers between two looks at whether it was cancelled.
+const CANCEL_STRIDE: usize = 1 << 20;
 /// Longest name stored: lengths are 16-bit and lowercasing can lengthen a name.
 const MAX_NAME_BYTES: usize = 20_000;
 
@@ -70,26 +74,27 @@ pub struct Entry {
     name_off: u32,
     name_len: u16,
     lower_off: u32,
-    /// 0 when the lowercase form is the name itself, which is stored once.
     lower_len: u16,
     pub kind: Kind,
 }
 
-/// The names under one chosen folder. Names live in two shared strings (as they are, and lowercase) so half a million of them stay small.
+/// The names under one chosen folder. Names live in two shared buffers so half a million of them stay small: as they are, and folded to lowercase.
+/// The folded buffer is one flat blob, each name followed by `NAME_END` and in the same order as `entries`, so a search can run over it with SIMD byte scans
+/// instead of visiting names one by one.
 pub struct RootIndex {
     pub root: PathBuf,
     pub access: Access,
     dirs: Vec<Dir>,
     pub entries: Vec<Entry>,
     names: String,
-    lowers: String,
+    lowers: Vec<u8>,
     /// Unix seconds of the last walk of the whole folder. Reading a few folders again keeps it, so a saved index can tell how long ago it was last checked in full.
     pub scanned_at: u64,
 }
 
 impl RootIndex {
     fn new(root: &Path, access: Access) -> Self {
-        RootIndex { root: root.to_path_buf(), access, dirs: vec![Dir { parent: u32::MAX, name: "".into() }], entries: Vec::new(), names: String::new(), lowers: String::new(), scanned_at: crate::now() }
+        RootIndex { root: root.to_path_buf(), access, dirs: vec![Dir { parent: u32::MAX, name: "".into() }], entries: Vec::new(), names: String::new(), lowers: Vec::new(), scanned_at: crate::now() }
     }
 
     /// The name as the file system has it (an app keeps `.app`).
@@ -112,8 +117,8 @@ impl RootIndex {
     }
 
     pub fn lower(&self, e: &Entry) -> &str {
-        if e.lower_len == 0 { return self.raw_shown(e); }
-        &self.lowers[e.lower_off as usize..e.lower_off as usize + e.lower_len as usize]
+        let b = &self.lowers[e.lower_off as usize..e.lower_off as usize + e.lower_len as usize];
+        std::str::from_utf8(b).unwrap_or("")
     }
 
     pub fn path(&self, e: &Entry) -> String {
@@ -138,38 +143,90 @@ impl RootIndex {
     }
 
     fn push(&mut self, dir: u32, name: &str, kind: Kind) {
-        let lower = if kind == Kind::App { crate::fold(&name[..name.len() - 4]) } else { crate::fold(name) };
         let shown = if kind == Kind::App { &name[..name.len() - 4] } else { name };
-        let same = lower == shown;
-        self.entries.push(Entry {
-            dir,
-            name_off: self.names.len() as u32,
-            name_len: name.len() as u16,
-            lower_off: self.lowers.len() as u32,
-            lower_len: if same { 0 } else { lower.len() as u16 },
-            kind,
-        });
+        let lower = crate::fold(shown);
+        self.entries.push(Entry { dir, name_off: self.names.len() as u32, name_len: name.len() as u16, lower_off: self.lowers.len() as u32, lower_len: lower.len() as u16, kind });
         self.names.push_str(name);
-        if !same {
-            self.lowers.push_str(&lower);
-        }
+        self.lowers.extend_from_slice(lower.as_bytes());
+        self.lowers.push(NAME_END);
     }
 
-    /// Adds `e` of `from` under folder `dir`, copying its stored strings instead of lowercasing the name again.
+    /// Adds `e` of `from` under folder `dir`, copying its stored strings instead of folding the name again.
     fn copy_entry(&mut self, from: &RootIndex, e: &Entry, dir: u32) {
-        let same = e.lower_len == 0;
-        self.entries.push(Entry {
-            dir,
-            name_off: self.names.len() as u32,
-            name_len: e.name_len,
-            lower_off: self.lowers.len() as u32,
-            lower_len: e.lower_len,
-            kind: e.kind,
-        });
+        self.entries.push(Entry { dir, name_off: self.names.len() as u32, name_len: e.name_len, lower_off: self.lowers.len() as u32, lower_len: e.lower_len, kind: e.kind });
         self.names.push_str(from.raw(e));
-        if !same {
-            self.lowers.push_str(&from.lowers[e.lower_off as usize..e.lower_off as usize + e.lower_len as usize]);
+        self.lowers.extend_from_slice(&from.lowers[e.lower_off as usize..e.lower_off as usize + e.lower_len as usize + 1]);
+    }
+
+    /// The entries whose folded name holds `letters` in order, as entry numbers, best narrowed first: with `within` only those entries are looked at (a query that
+    /// extends an earlier one can only match what the earlier one matched), otherwise the whole blob is scanned. None when `cancelled` said stop.
+    pub(crate) fn in_order_matches(&self, letters: &[char], within: Option<&[u32]>, cancelled: &dyn Fn() -> bool) -> Option<Vec<u32>> {
+        let mut out = Vec::new();
+        if letters.is_empty() {
+            return Some(out);
         }
+        let ascii: Option<Vec<u8>> = letters.iter().map(|c| u8::try_from(*c).ok().filter(u8::is_ascii)).collect();
+        let Some(ascii) = ascii else {
+            // A letter outside ASCII is several bytes in the blob; those queries are rare enough to compare name by name.
+            let step = |i: u32| letters_in_order(letters, self.lower(&self.entries[i as usize]));
+            match within {
+                Some(w) => {
+                    for (n, &i) in w.iter().enumerate() {
+                        if n % 8192 == 0 && cancelled() { return None; }
+                        if step(i) { out.push(i); }
+                    }
+                }
+                None => {
+                    for i in 0..self.entries.len() as u32 {
+                        if i % 8192 == 0 && cancelled() { return None; }
+                        if step(i) { out.push(i); }
+                    }
+                }
+            }
+            return Some(out);
+        };
+        match within {
+            Some(w) => {
+                for (n, &i) in w.iter().enumerate() {
+                    if n % 8192 == 0 && cancelled() { return None; }
+                    let e = &self.entries[i as usize];
+                    let name = &self.lowers[e.lower_off as usize..e.lower_off as usize + e.lower_len as usize];
+                    if bytes_in_order(&ascii, name) { out.push(i); }
+                }
+            }
+            None => {
+                let blob = &self.lowers[..];
+                let (mut pos, mut next_check, mut idx) = (0usize, CANCEL_STRIDE, 0usize);
+                while pos < blob.len() {
+                    if pos >= next_check {
+                        if cancelled() { return None; }
+                        next_check = pos + CANCEL_STRIDE;
+                    }
+                    // The first letter is looked for across many names at once; only a name that has it is looked at further.
+                    let Some(rel) = memchr::memchr(ascii[0], &blob[pos..]) else { break };
+                    let at = pos + rel;
+                    let end = at + memchr::memchr(NAME_END, &blob[at..]).unwrap_or(blob.len() - at);
+                    if bytes_in_order(&ascii[1..], &blob[at + 1..end]) {
+                        // Entries and names are in the same order, so the entry stands at the nearest offset not after `at`.
+                        idx += self.entries[idx..].partition_point(|e| (e.lower_off as usize) <= at) - 1;
+                        out.push(idx as u32);
+                    }
+                    pos = end + 1;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether every entry has its folded name in `lowers`, at the offset the entries imply, ended by `NAME_END`.
+    pub(crate) fn blob_is_consistent(&self) -> bool {
+        let mut off = 0usize;
+        self.entries.iter().all(|e| {
+            let end = off + e.lower_len as usize;
+            let ok = e.lower_off as usize == off && self.lowers.get(end) == Some(&NAME_END) && std::str::from_utf8(&self.lowers[off..end]).is_ok();
+            off = end + 1;
+            ok
+        }) && off == self.lowers.len()
     }
 
     fn shrink(&mut self) {
@@ -178,6 +235,28 @@ impl RootIndex {
         self.names.shrink_to_fit();
         self.lowers.shrink_to_fit();
     }
+}
+
+/// Whether `letters` appear in `name` in this order, not necessarily next to each other.
+fn bytes_in_order(letters: &[u8], name: &[u8]) -> bool {
+    let mut from = 0;
+    for &c in letters {
+        match memchr::memchr(c, &name[from..]) {
+            Some(i) => from += i + 1,
+            None => return false,
+        }
+    }
+    true
+}
+
+fn letters_in_order(letters: &[char], name: &str) -> bool {
+    let mut i = 0;
+    for c in name.chars() {
+        if i < letters.len() && c == letters[i] {
+            i += 1;
+        }
+    }
+    i == letters.len()
 }
 
 //@wire
@@ -504,4 +583,96 @@ pub fn narrow(children: &[Child], query: &str, limit: usize) -> Vec<(usize, f64)
     v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     v.truncate(limit);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Real-looking names, accents and apps included; many share letters so a scan has to tell neighbours apart.
+    const NAMES: &[(&str, Kind)] = &[
+        ("Relatório 2026.pdf", Kind::File), ("foto-praia.png", Kind::File), ("IMG_2041.HEIC", Kind::File), ("Activity Monitor.app", Kind::App),
+        ("ActivityMonitor.swift", Kind::File), ("readme.md", Kind::File), ("README", Kind::File), ("Safari.app", Kind::App), ("Documentos", Kind::Folder),
+        ("a", Kind::File), ("日本語のメモ.txt", Kind::File), ("Œuvres complètes.epub", Kind::File), ("resumo.txt", Kind::File), ("resume.txt", Kind::File),
+    ];
+
+    fn index_of(names: &[(&str, Kind)]) -> RootIndex {
+        let mut idx = RootIndex::new(Path::new("/Users/someone/Documents"), Access::Ok);
+        for (n, k) in names {
+            idx.push(0, n, *k);
+        }
+        idx
+    }
+
+    fn letters(q: &str) -> Vec<char> {
+        crate::Query::new(q).letters
+    }
+
+    fn oracle(idx: &RootIndex, q: &[char]) -> Vec<u32> {
+        (0..idx.entries.len() as u32).filter(|&i| letters_in_order(q, idx.lower(&idx.entries[i as usize]))).collect()
+    }
+
+    // Intent: LAUN-107 RICE #5 - scanning the flat blob with SIMD finds exactly the names a name-by-name check finds, with the right entry numbers.
+    #[test]
+    fn the_blob_scan_finds_the_same_entries_as_checking_each_name() {
+        let idx = index_of(NAMES);
+        assert!(idx.blob_is_consistent());
+        for q in ["r", "re", "rea", "read", "relat", "act", "amon", "a", "ac", "pdf", "oe", "oeuvre", "relatorio", "x", "zz", "txt", "メモ", "resum", "esumo", "sf"] {
+            let l = letters(q);
+            assert_eq!(idx.in_order_matches(&l, None, &|| false).unwrap(), oracle(&idx, &l), "query {q:?}");
+        }
+        // Spot check by name: "act" holds in order in both the app and the Swift file, not in Safari.
+        let hit: Vec<&str> = idx.in_order_matches(&letters("act"), None, &|| false).unwrap().iter().map(|&i| idx.name(&idx.entries[i as usize])).collect();
+        assert_eq!(hit, ["Activity Monitor", "ActivityMonitor.swift"]);
+    }
+
+    // Intent: LAUN-107 RICE #5 - a query that extends an earlier one only needs the earlier one's matches, and finds the same entries as a full scan.
+    #[test]
+    fn narrowing_from_the_previous_matches_equals_a_full_scan() {
+        let idx = index_of(NAMES);
+        let mut prior = idx.in_order_matches(&letters("r"), None, &|| false).unwrap();
+        for q in ["re", "rea", "read", "readm"] {
+            let l = letters(q);
+            let narrowed = idx.in_order_matches(&l, Some(&prior), &|| false).unwrap();
+            assert_eq!(narrowed, idx.in_order_matches(&l, None, &|| false).unwrap(), "query {q:?}");
+            assert!(narrowed.len() <= prior.len());
+            prior = narrowed;
+        }
+    }
+
+    // Intent: LAUN-107 RICE #5 - a search the person typed past stops instead of walking the rest of the names.
+    #[test]
+    fn a_cancelled_scan_stops_before_the_end_of_the_blob() {
+        let names: Vec<String> = (0..100_000).map(|i| format!("holiday-photo-{i:06}.jpeg")).collect();
+        let mut idx = RootIndex::new(Path::new("/Users/someone/Pictures"), Access::Ok);
+        for n in &names {
+            idx.push(0, n, Kind::File);
+        }
+        assert!(idx.lowers.len() > 2 * CANCEL_STRIDE);
+        let looks = std::cell::Cell::new(0);
+        let stop_at_second_look = || {
+            looks.set(looks.get() + 1);
+            looks.get() >= 2
+        };
+        // Every name matches "jpeg", so a finished scan would return 100,000 entries.
+        assert_eq!(idx.in_order_matches(&letters("jpeg"), None, &stop_at_second_look), None);
+        assert_eq!(looks.get(), 2);
+        assert_eq!(idx.in_order_matches(&letters("jpeg"), None, &|| false).unwrap().len(), 100_000);
+    }
+
+    // Intent: LAUN-107 RICE #5 - an index rebuilt from another's names (a rescan of one folder) keeps the blob in step with its entries.
+    #[test]
+    fn a_rescanned_index_keeps_its_blob_in_step_with_its_entries() {
+        let a = index_of(NAMES);
+        let mut b = RootIndex::new(a.root.as_path(), Access::Ok);
+        for e in a.entries.iter().rev() {
+            b.copy_entry(&a, e, 0);
+        }
+        assert!(b.blob_is_consistent());
+        let l = letters("re");
+        let found: Vec<&str> = b.in_order_matches(&l, None, &|| false).unwrap().iter().map(|&i| b.file_name(&b.entries[i as usize])).collect();
+        let mut want: Vec<&str> = a.in_order_matches(&l, None, &|| false).unwrap().iter().map(|&i| a.file_name(&a.entries[i as usize])).collect();
+        want.reverse();
+        assert_eq!(found, want);
+    }
 }

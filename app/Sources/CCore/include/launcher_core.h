@@ -17,7 +17,10 @@ size_t lc_rescan(Handle *h);
 // JSON array of app hits (`Hit`). Instant: files are searched by `lc_search_all`.
 char *lc_search(Handle *h, const char *query, size_t limit);
 // Like `lc_search` with files and folders ranked in. The file search runs without the engine's lock, so it never holds up `lc_search`.
+// A call to `lc_cancel_search` while it runs makes it stop early and return `[]`; the caller drops that answer, since it already has a newer query.
 char *lc_search_all(Handle *h, const char *query, size_t limit);
+// Tells the file searches running now that the person typed past them: each stops at its next check and returns `[]`. Call it when the query changes, before starting the next search.
+void lc_cancel_search(Handle *h);
 // JSON array of the chosen folders whose names are indexed (strings).
 char *lc_index_roots(void);
 // Reads the names under `root` (every chosen folder when null) and swaps them in; the walk holds no lock.
