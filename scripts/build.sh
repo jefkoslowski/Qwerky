@@ -34,6 +34,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>Qwerky asks Finder for the files you have selected when you use the Finder Selection or Finder Folder proxy objects.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P

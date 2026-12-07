@@ -102,7 +102,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var keeping: String?
     private static let maxRows = Shell.maxRows
     /// What the Action pane offers depends on the item: apps, files and folders each get their own list (`actionList`).
-    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit, trash, copyText, paste, useSubject, upper }
+    private enum Act { case open, openWith, browse, show, copyPath, alias, hide, quit, trash, copyText, paste, useSubject, upper, parent, contents }
     /// The canvas groups actions as Suggested, the item's own, and what cannot be undone (shown in red).
     private enum Group { case suggested, item, danger }
     private struct ActionRow {
@@ -120,7 +120,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let actionField = NSTextField()
     /// The strip under the tray that asks before something that cannot be undone; nil when nothing waits for a second Return.
     private enum Confirm {
-        case quit(Hit), trash(Hit), forget(Hit), clip(key: String, label: String)
+        case quit([Hit]), trash([Hit]), forget(Hit), clip(key: String, label: String)
     }
     private var confirming: Confirm?
     private let strip = ConfirmStrip()
@@ -166,6 +166,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     /// The icon key each of the three tiles shows, so a late icon lands on the tile that asked for it.
     private var tileIconKeys: [String?] = [nil, nil, nil]
+    /// Items collected with the comma (or returned by an action); the next action runs on them and the item under the cursor.
+    private var held = HeldItems()
+    /// What each proxy object turned into at this opening, and the ones still being read; both start empty at every show.
+    private var proxyCache: [String: [Hit]] = [:]
+    private var proxyLoading = Set<String>()
+    var proxyResolver = ProxyResolver.live
+    /// Proofs replace this so a reveal never opens a Finder window.
+    var revealPaths: ([String]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0.map { URL(fileURLWithPath: $0) }) }
     /// The mode the panel is in; each open starts in `defaultMode`.
     private(set) var mode = Mode.search
     var defaultMode = Mode.search
@@ -210,11 +218,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     /// Every action the shown item has; `actionList` is what is left after the Action tile's filter.
     private func allActions(for h: Hit?) -> [ActionRow] {
+        if collecting { return sharedActions(subjectItems) }
         if h?.isText == true {
             return [ActionRow(act: .copyText, title: "Copy answer", keys: "↵", symbol: "doc.on.doc", group: nil), ActionRow(act: .paste, title: "Paste", keys: "⌘↵", symbol: "doc.on.clipboard", group: nil),
                     ActionRow(act: .useSubject, title: "Use as subject", keys: "→", symbol: "arrow.right", group: nil), ActionRow(act: .upper, title: "UPPERCASE", keys: "⌘U", symbol: "textformat", group: nil)]
         }
         guard let h, !h.isPlugin else { return [ActionRow(act: .open, title: "Open", keys: "↵", symbol: "arrow.up.forward.app", group: .suggested)] }
+        return allActionsForOne(h)
+    }
+    private func allActionsForOne(_ h: Hit) -> [ActionRow] {
         var r = [ActionRow(act: .open, title: "Open", keys: "↵", symbol: "arrow.up.forward.app", group: .suggested)]
         let isFile = h.kind == "file"
         if h.isFolder { r.append(ActionRow(act: .browse, title: "Browse contents", keys: "→", symbol: "chevron.right", group: .suggested)) }
@@ -226,10 +238,27 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             r.append(ActionRow(act: .hide, title: "Hide", keys: "⌘H", symbol: "eye.slash", group: .item))
             r.append(ActionRow(act: .quit, title: "Quit", keys: "⌘Q", symbol: "power", group: .danger))
         }
+        r.append(ActionRow(act: .parent, title: "Go to parent folder", keys: nil, symbol: "arrow.turn.left.up", group: .item))
+        if h.isFolder { r.append(ActionRow(act: .contents, title: "Get contents", keys: nil, symbol: "list.bullet", group: .item)) }
         if isFile || h.isFolder { r.append(ActionRow(act: .trash, title: "Move to Trash", keys: "⌘⌫", symbol: "trash", group: .danger)) }
         // Suggested first, then the item's own, then what cannot be undone; each keeps the order it was added in.
         func rank(_ g: Group?) -> Int { g == .suggested ? 0 : g == .item ? 1 : 2 }
         return r.enumerated().sorted { (rank($0.element.group), $0.offset) < (rank($1.element.group), $1.offset) }.map(\.element)
+    }
+    /// Whether the next action runs on a set: items were held with the comma, or the item under the cursor is a proxy object.
+    private var collecting: Bool { mode == .search && (!held.isEmpty || shownHit?.isProxy == true) }
+    /// The held items and what is under the cursor; a proxy object stands for the items it resolved to.
+    private var subjectItems: [Hit] {
+        let shown: [Hit]
+        if let h = shownHit, !h.isText { shown = h.isProxy ? (proxyCache[h.path] ?? []) : [h] } else { shown = [] }
+        return held.combined(with: shown)
+    }
+    /// What every item in the set offers, in the first item's order; what needs a Target pane or a single item (Open with…, Set alias…, Browse) is left out.
+    private func sharedActions(_ items: [Hit]) -> [ActionRow] {
+        guard !items.isEmpty else { return [] }
+        let lists = items.map { allActionsForOne($0) }
+        let common = Set(Chain.common(lists.map { $0.map(\.act) }))
+        return lists[0].filter { common.contains($0.act) && ![.openWith, .browse, .alias].contains($0.act) }
     }
     private func actionList(for h: Hit?) -> [ActionRow] {
         let all = allActions(for: h)
@@ -548,6 +577,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if mode == .leader { loadLeader() }
         if mode == .emoji { emojiItems = EmojiCatalog.search("", dir: leaderDir) }
         levels = []
+        held.clear()
+        proxyCache = [:]
+        proxyLoading = []
         pendingAlias = nil
         menu = nil
         confirming = nil
@@ -786,7 +818,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return
         }
         if waitForPlugins {
-            coreHits = shape(core.searchAll(query))
+            coreHits = withProxies(shape(core.searchAll(query)), query)
             results = coreHits
             sel = selection(in: results)
             refresh()
@@ -797,7 +829,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         // then, so a name no app matches does not empty the list and shrink the panel between two keys.
         let apps = core.search(query)
         let appPaths = Set(apps.map(\.path))
-        coreHits = shape(apps + coreHits.filter { $0.kind != "app" && !appPaths.contains($0.path) && ActionFilter.matches(query, $0.name) })
+        coreHits = withProxies(shape(apps + coreHits.filter { $0.kind != "app" && !$0.isProxy && !appPaths.contains($0.path) && ActionFilter.matches(query, $0.name) }), query)
         results = coreHits
         sel = selection(in: results)
         pendingAnswers = 2
@@ -842,6 +874,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
+    /// Proxy objects whose name the typed words start come after the apps and files.
+    private func withProxies(_ hits: [Hit], _ query: String) -> [Hit] {
+        hits.filter { !$0.isProxy } + ProxyObject.matching(query).map(\.hit)
+    }
+
     private func selection(in list: [Hit]) -> Int {
         keeping.flatMap { p in list.firstIndex { $0.path == p } } ?? 0
     }
@@ -851,7 +888,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard gen == generation else { return }
         pendingAnswers -= 1
         let keep = (sel > 0 && results.indices.contains(sel) ? results[sel].path : nil) ?? keeping
-        coreHits = shape(hits)
+        coreHits = withProxies(shape(hits), words)
         results = coreHits + pluginHits
         sel = keep.flatMap { p in results.firstIndex { $0.path == p } } ?? 0
         refresh()
@@ -957,19 +994,23 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let browsing = !levels.isEmpty
         let leading = mode == .leader || mode == .emoji || mode == .clipboard
         let hit = !leading && (hasQuery || browsing) && results.indices.contains(sel) ? results[sel] : nil
-        let pluginHit = hit?.isPlugin == true
+        if let h = hit, h.isProxy { loadProxy(h) }
+        let collecting = self.collecting
+        let items = subjectItems
+        let pluginHit = hit?.isPlugin == true && !collecting
         let clipHasEntry = mode == .clipboard && confirming == nil && !results.isEmpty
         let emojiHasEntry = mode == .emoji && emojiItems.indices.contains(emojiSel)
-        let actionVisible = hit != nil || clipHasEntry || emojiHasEntry
+        let actionVisible = (hit != nil && !(collecting && items.isEmpty)) || (collecting && !items.isEmpty) || clipHasEntry || emojiHasEntry
         let acts = actionList(for: pluginHit ? nil : hit)
         actionIdx = max(0, min(actionIdx, acts.count - 1))
         // A filter that matches nothing leaves no action; the tile then says so and Return does nothing.
         let row = acts.indices.contains(actionIdx) ? acts[actionIdx] : ActionRow(act: .open, title: "No action", keys: nil, symbol: "magnifyingglass", group: nil)
         let act = row.act
         let targetVisible = hit != nil && !pluginHit && Self.needsTarget(act)
-        if focus == 2 && !targetVisible { focus = hit != nil ? 1 : 0 }
-        if focus == 1 && hit == nil { focus = 0 }
-        if hit == nil || pluginHit {
+        if focus == 2 && !targetVisible { focus = actionVisible ? 1 : 0 }
+        if focus == 1 && hit == nil && !collecting { focus = 0 }
+        if focus == 1 && collecting && items.isEmpty { focus = 0 }
+        if (hit == nil && !collecting) || pluginHit {
             menu = nil
             // A clipboard entry is asked about while no item Action tile shows.
             if case .clip = confirming {} else { confirming = nil }
@@ -990,14 +1031,23 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .emoji:
             panes[0].setEmojiTile(glyph: emojiHasEntry ? emojiItems[emojiSel].glyph : nil, query: subject, hint: subjectHint)
         default:
-            let subjectIcon = pluginHit ? nil : hit.map { icon($0) }
-            tileIconKeys[0] = subjectIcon?.key
-            panes[0].set(icon: subjectIcon?.image, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
+            if collecting {
+                // A set: held items with the one under the cursor, or a proxy object that has not answered yet.
+                let proxy = hit?.isProxy == true ? ProxyObject(path: hit!.path) : nil
+                let text = items.count > 1 || (!held.isEmpty && !items.isEmpty) ? Chain.items(items.count) : items.first?.name ?? proxy?.title ?? ""
+                let single = items.count == 1 && held.isEmpty && proxy == nil ? items.first.map { icon($0) } : nil
+                tileIconKeys[0] = single?.key
+                panes[0].set(icon: single?.image, text: text, query: subject, hint: subjectHint, showsField: true, symbol: single != nil ? nil : items.count > 1 ? "square.on.square" : proxy?.symbol ?? "square.on.square")
+            } else {
+                let subjectIcon = pluginHit ? nil : hit.map { icon($0) }
+                tileIconKeys[0] = subjectIcon?.key
+                panes[0].set(icon: subjectIcon?.image, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
+            }
         }
         // Quit and Move to Trash turn the Action tile and its ring red from the moment they are chosen, and while they wait for a second Return.
         var waiting = false
         switch confirming { case .quit, .trash: waiting = true; default: break }
-        tileRed = hit != nil && !pluginHit && row.destructive && (focus == 1 || waiting)
+        tileRed = (hit != nil || collecting) && !pluginHit && row.destructive && (focus == 1 || waiting)
         if clipHasEntry {
             panes[1].set(icon: nil, text: "Paste", subline: "↵", showsField: false, symbol: "arrow.up.forward")
         } else if emojiHasEntry {
@@ -1017,7 +1067,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             panes[2].set(icon: nil, text: "Alias", query: aliasField.stringValue, hint: "↵ to save", showsField: true, symbol: "character.cursor.ibeam", underlines: false)
         }
         // Action leaves with its result, so it returns with the default action, never a leftover choice.
-        if hit == nil { actionIdx = 0 }
+        if hit == nil && !collecting { actionIdx = 0 }
         let shown = [true, actionVisible, targetVisible]
         shownTiles = shown.filter { $0 }.count
         panes[0].setChip(mode.title, color: Shell.color(mode, theme))
@@ -1078,12 +1128,13 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if focus == 1 && pluginHit {
             add(title: "Copy", selected: true)
         } else if focus == 1 {
-            if let h = hit, !h.isText { note("Actions for “\(h.name)”", color: theme.secondary) }
+            if collecting { note("Actions for \(Chain.items(items.count))", color: theme.secondary) }
+            else if let h = hit, !h.isText { note("Actions for “\(h.name)”", color: theme.secondary) }
             if acts.isEmpty { note("No actions match “\(actionFilter)”", color: theme.secondary) }
             var last: Group?
             for (i, a) in acts.enumerated() {
                 if let g = a.group, g != last {
-                    listStack.addArrangedSubview(SectionView(g == .suggested ? "Suggested" : g == .item ? (hit?.name ?? "This item") : "Can’t be undone", theme: theme, danger: g == .danger))
+                    listStack.addArrangedSubview(SectionView(g == .suggested ? "Suggested" : g == .item ? (collecting ? "These items" : hit?.name ?? "This item") : "Can’t be undone", theme: theme, danger: g == .danger))
                 }
                 last = a.group
                 let glyph = NSImage(systemSymbolName: a.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
@@ -1101,6 +1152,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             listStack.addArrangedSubview(CenteredHint(theme: theme, lines: [typed.isEmpty ? "Type the word that should open this item." : "Typing “\(typed)” in Search will open this item first.", "↵ saves · esc goes back to the action"], width: listWidth - 28))
         } else {
             func caption(_ text: String, wraps: Bool = false, head: Bool = false) { note(text, color: theme.secondary, wraps: wraps, head: head) }
+            if !held.isEmpty {
+                let names = held.items.map(\.name).joined(separator: ", ")
+                caption("Holding \(Chain.items(held.count)) · \(names)")
+            }
             func emptyState(_ title: String, _ detail: String, symbol: String = "magnifyingglass") {
                 listStack.addArrangedSubview(EmptyStateView(theme: theme, symbol: symbol, title: title, detail: detail, width: listWidth - 28))
             }
@@ -1174,6 +1229,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     }
                     if h.isPlugin {
                         add(title: h.name, badge: h.subtitle, selected: i == sel, role: .result(i))
+                        continue
+                    }
+                    if h.isProxy {
+                        let state = proxyCache[h.path].map { $0.isEmpty ? "nothing found" : $0.count == 1 ? $0[0].name : Chain.items($0.count) } ?? "reading…"
+                        let glyph = ProxyObject(path: h.path).flatMap { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 14, weight: .regular)) }
+                        add(icon: glyph, title: h.name, badge: "Proxy object · \(state)", twoLines: true, selected: i == sel, role: .result(i))
                         continue
                     }
                     let trailText = h.reason == "alias" ? "alias \(field.stringValue.trimmingCharacters(in: .whitespaces))" : h.isFolder ? RowView.groupChevron : nil
@@ -1280,10 +1341,10 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The strip's words for what is waiting for a second Return.
     private func fillStrip(_ c: Confirm) {
         switch c {
-        case .quit(let h):
-            strip.set(title: "Quit \(h.name)?", reason: quitReason(h), theme: theme)
-        case .trash(let h):
-            strip.set(title: "Move \(h.name) to the Trash?", reason: "You can restore it from the Trash", theme: theme)
+        case .quit(let hs):
+            strip.set(title: hs.count == 1 ? "Quit \(hs[0].name)?" : "Quit \(hs.count) apps?", reason: hs.count == 1 ? quitReason(hs[0]) : "Unsaved changes may be lost", theme: theme)
+        case .trash(let hs):
+            strip.set(title: hs.count == 1 ? "Move \(hs[0].name) to the Trash?" : "Move \(hs.count) items to the Trash?", reason: "You can restore \(hs.count == 1 ? "it" : "them") from the Trash", theme: theme)
         case .forget(let h):
             strip.set(title: "Forget \(h.name)?", reason: "Typed shortcuts stop ranking it first. Aliases stay.", theme: theme)
         case .clip(_, let label):
@@ -1721,6 +1782,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             update(query: "")
             scheduleReveal()
         }
+        else if !held.isEmpty { held.clear(); heldChanged(); update(query: "") }
         else if !levels.isEmpty { leaveFolder() }
         else if mode != .search { setMode(.search) }
         else { hide() }
@@ -1761,6 +1823,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.stringValue = ""
         setPlaceholder(field, m.placeholder)
         levels = []
+        held.clear()
         pendingAlias = nil
         menu = nil
         confirming = nil
@@ -2160,6 +2223,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return true
         }
         if flags == .command && e.keyCode == 43 { hide(); onSettings?(); return true }
+        if flags.isEmpty, e.keyCode == 43, commaTrick() { return true }
         if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) { setMode(m); return true }
         if mode == .leader && flags.isSubset(of: .shift) { return leaderKey(e) }
         if mode == .emoji && flags == .command && (e.keyCode == 36 || e.keyCode == 76) { runEmoji(paste: true); return true }
@@ -2177,9 +2241,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         // Space types a space into the query, so it previews only while nothing is being typed.
         if flags.isEmpty, e.keyCode == 49, field.stringValue.isEmpty, focus == 0, menu == nil, !sideHoldsKeys { return toggleQuickLook() }
         if flags == .command, e.keyCode == 16, menu == nil { return toggleQuickLook() }
-        guard flags == .command, let hit = current else { return false }
+        guard flags == .command, let hit = current ?? held.items.last else { return false }
         switch e.keyCode {
-        case 40: toggleMenu(hit)
+        case 40: if !collecting { toggleMenu(hit) }
         case 36, 76: return trigger(.show)
         case 8:
             guard (fieldEditor?.selectedRange.length ?? 0) == 0 else { return false }
@@ -2196,14 +2260,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             menu = nil
             resetActionFilter()
             actionIdx = i
-            confirming = .quit(hit)
+            confirming = .quit(collecting ? subjectItems : [hit])
             setFocus(1)
         case 51:
             guard let i = allActions(for: hit).firstIndex(where: { $0.act == .trash }) else { return false }
             menu = nil
             resetActionFilter()
             actionIdx = i
-            confirming = .trash(hit)
+            confirming = .trash(collecting ? subjectItems : [hit])
             setFocus(1)
         default: return false
         }
@@ -2346,16 +2410,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard let c = confirming else { return }
         confirming = nil
         switch c {
-        case .quit(let h):
-            runningApp(h)?.terminate()
-            notify("Quit \(h.name)", typed: "", path: h.path)
+        case .quit(let hs):
+            for h in hs { runningApp(h)?.terminate() }
+            notify(hs.count == 1 ? "Quit \(hs[0].name)" : "Quit \(hs.count) apps", typed: "", path: hs[0].path)
             finish()
-        case .trash(let h):
-            let name = h.name
+        case .trash(let hs):
+            let name = hs.count == 1 ? hs[0].name : Chain.items(hs.count)
             // recycle keeps Finder's Put Back; the notice waits for the move so a failure is not reported as done.
-            NSWorkspace.shared.recycle([URL(fileURLWithPath: h.path)]) { [weak self] _, error in
+            NSWorkspace.shared.recycle(hs.map { URL(fileURLWithPath: $0.path) }) { [weak self] _, error in
                 DispatchQueue.main.async { MainActor.assumeIsolated {
-                    self?.notify(error == nil ? "Moved \(name) to the Trash" : "Couldn’t move \(name) to the Trash", typed: "", path: h.path)
+                    self?.notify(error == nil ? "Moved \(name) to the Trash" : "Couldn’t move \(name) to the Trash", typed: "", path: hs[0].path)
                 } }
             }
             finish()
@@ -2430,6 +2494,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if mode == .emoji { runEmoji(paste: false); return }
         if mode == .leader { return }
         let typed = field.stringValue
+        if collecting, words.isEmpty || shownHit != nil { runMany(); return }
         if results.isEmpty, !typed.isEmpty, levels.isEmpty, pendingAnswers == 0, pendingAlias == nil {
             let rows = fallbackRows
             guard rows.indices.contains(fallbackIdx) else { return }
@@ -2489,17 +2554,107 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             runningApp(hit)?.hide()
             notify("Hid \(hit.name)", typed: "", path: hit.path)
         case .quit:
-            confirming = .quit(hit)
+            confirming = .quit([hit])
             refresh()
             return
         case .trash:
-            confirming = .trash(hit)
+            confirming = .trash([hit])
             refresh()
+            return
+        case .parent, .contents:
+            chain(act, from: [hit])
             return
         case .copyText, .paste, .useSubject, .upper:
             return
         }
         finish()
+    }
+
+    /// Runs the chosen action on every item of the set (the held items and what is under the cursor).
+    private func runMany() {
+        let items = subjectItems
+        guard !items.isEmpty, actionList(for: shownHit).indices.contains(actionIdx) else { return }
+        let n = Chain.items(items.count)
+        switch actionNow.act {
+        case .open:
+            for h in items { openPath(h.path) }
+            notify("Opened \(n)", typed: "", path: items[0].path)
+        case .show:
+            revealPaths(items.map(\.path))
+            notify("Showed \(n) in Finder", typed: "", path: items[0].path)
+        case .copyPath:
+            pasteboard.clearContents()
+            pasteboard.setString(Chain.pathsText(items), forType: .string)
+            notify("Copied \(items.count == 1 ? "the path" : "\(items.count) paths")", typed: "", path: items[0].path)
+        case .hide:
+            for h in items { runningApp(h)?.hide() }
+            notify("Hid \(items.count == 1 ? items[0].name : "\(items.count) apps")", typed: "", path: items[0].path)
+        case .quit:
+            confirming = .quit(items)
+            refresh()
+            return
+        case .trash:
+            confirming = .trash(items)
+            refresh()
+            return
+        case .parent, .contents:
+            chain(actionNow.act, from: items)
+            return
+        default:
+            return
+        }
+        finish()
+    }
+
+    /// An action that returns items: they become the held set, the field is empty again and the next action runs on them.
+    private func chain(_ act: Act, from items: [Hit]) {
+        let paths = act == .parent ? Chain.parents(of: items.map(\.path)) : Chain.contents(of: items.filter(\.isFolder).map(\.path))
+        guard !paths.isEmpty else {
+            notify(act == .parent ? "Nothing above \(Chain.items(items.count))" : "Nothing inside", typed: "", path: items.first?.path ?? "")
+            return
+        }
+        held.replace(with: paths.map(Hit.item(at:)))
+        heldChanged()
+        field.stringValue = ""
+        resetActionFilter()
+        actionIdx = 0
+        sel = 0
+        setFocus(0)
+        update(query: "")
+    }
+
+    /// The field's hint says another item is expected while items are held, and goes back to the mode's own words when none are.
+    private func heldChanged() {
+        setPlaceholder(field, held.isEmpty ? (levels.isEmpty ? mode.placeholder : "filter this folder") : "add another…")
+    }
+
+    /// The comma: the item under the cursor (or a proxy's items) joins the held set and the field is ready for the next one.
+    private func commaTrick() -> Bool {
+        guard mode == .search, focus == 0, menu == nil, confirming == nil, pendingAlias == nil, !recording, let h = shownHit, !h.isText else { return false }
+        let add = h.isProxy ? (proxyCache[h.path] ?? []) : [h]
+        guard !add.isEmpty else { return false }
+        held.add(add)
+        heldChanged()
+        field.stringValue = ""
+        resetActionFilter()
+        actionIdx = 0
+        update(query: "")
+        scheduleReveal()
+        return true
+    }
+
+    private func loadProxy(_ h: Hit) {
+        guard let p = ProxyObject(path: h.path), proxyCache[h.path] == nil, proxyLoading.insert(h.path).inserted else { return }
+        let resolver = proxyResolver
+        fileQueue.async { [weak self] in
+            let found = resolver.items(p)
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let self else { return }
+                self.proxyLoading.remove(h.path)
+                self.proxyCache[h.path] = found
+                self.refresh(animated: false)
+            } }
+        }
     }
 
     /// Only a command run from the main list is repeated at the next opening; one run inside a folder would reopen without that folder.
@@ -2525,7 +2680,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func controlTextDidChange(_ obj: Notification) {
         guard !hiding else { return }
         let f = obj.object as? NSTextField
-        if f === field { menu = nil; resetActionFilter(); actionIdx = 0; update(query: field.stringValue); scheduleReveal() }
+        if f === field {
+            menu = nil; resetActionFilter(); actionIdx = 0
+            if held.replacedByTyping, !field.stringValue.isEmpty { held.clear(); heldChanged() }
+            update(query: field.stringValue); scheduleReveal()
+        }
         else if f === aliasField { refresh(animated: false) }
         else if f === actionField { actionFilter = actionField.stringValue; actionIdx = 0; refresh(animated: false) }
         else if f === side.filter { menuFilter = side.filter.stringValue; filterMenu() }
@@ -2536,12 +2695,19 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         switch sel {
         case #selector(NSResponder.cancelOperation(_:)):
             stepBack()
+        case #selector(NSResponder.deleteBackward(_:)):
+            // On an empty field ⌫ takes back the last held item.
+            guard focus == 0, textView.string.isEmpty, !held.isEmpty else { return false }
+            held.removeLast()
+            heldChanged()
+            update(query: "")
         case #selector(NSResponder.insertNewline(_:)):
             run()
         case #selector(NSResponder.insertTab(_:)):
             if mode == .clipboard { return true }
-            let hasQuery = (!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty
-            if focus == 0 && hasQuery && results[self.sel].isPlugin { return true }
+            // A held set has something to act on even when the field is empty.
+            let hasQuery = ((!field.stringValue.isEmpty || !levels.isEmpty) && !results.isEmpty) || (collecting && !subjectItems.isEmpty)
+            if focus == 0 && hasQuery && !collecting && results.indices.contains(self.sel) && results[self.sel].isPlugin { return true }
             if menu != nil { return true }
             if focus == 0 && hasQuery && pendingAlias == nil { revealList(); setFocus(1) } else if focus == 1 && Self.needsTarget(actionNow.act) { setFocus(2) }
         case #selector(NSResponder.insertBacktab(_:)):

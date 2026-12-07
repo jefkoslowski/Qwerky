@@ -247,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only QWERKY_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
         #if PROOFS
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof") || args.contains("--index-cache-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof") || args.contains("--index-cache-proof") || args.contains("--chain-proof")
         if indexProof && AppEnv.indexDirs() == nil {
             print("The index proofs need QWERKY_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
@@ -1152,6 +1152,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Esc steps back one layer at a time; over a scratch data folder, through the panel window's key dispatch.
             if AppEnv.dataDir() == nil { print("The Esc proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runEscProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--chain-proof"), args.count > i + 1 {
+            // The comma, proxy objects and chained actions; over scratch data and index folders, through the panel window's key dispatch, with Finder and opening stood in for.
+            if AppEnv.dataDir() == nil { print("The chain proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runChainProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--fallbacks-proof"), args.count > i + 1 {
             // The no-result fallbacks; over scratch data and index folders, through the panel window's key dispatch, with the browser and Finder stood in for.
             if AppEnv.dataDir() == nil { print("The fallbacks proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
