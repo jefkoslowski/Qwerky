@@ -277,6 +277,7 @@ extension PanelController {
     /// Where the focus ring is drawn right now (its x in the tray), and the list surface's current height, for the motion proof.
     var debugRingX: CGFloat { ringLine.layer?.presentation()?.frame.minX ?? ringLine.frame.minX }
     var debugListHeight: CGFloat { listHost?.frame.height ?? 0 }
+    var debugPendingAnswers: Int { pendingAnswers }
     var debugChip: (text: String, dot: NSColor?)? { panes[0].debugChip }
     /// What is drawn for the mode now, read from the views' layers: the chip's dot, the ring's outline and the selected row's fill.
     var debugRendered: (dot: NSColor?, ring: NSColor?, row: NSColor?) {

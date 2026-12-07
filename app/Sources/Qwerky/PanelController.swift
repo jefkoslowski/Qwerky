@@ -191,6 +191,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var searchInsideFiles: (String) -> Void = { _ = InsideFilesSearch.open(words: $0) }
     /// The chosen fallback row of the empty state.
     var fallbackIdx = 0
+    /// The Search list's No results as last drawn once every search had answered: its query, typed words and fallback rows. The next key
+    /// draws it again until that key's own searches answer, so the rows never blank in between. Nil while the list shows anything else.
+    var noResultsDrawn: (query: String, words: String, fallbacks: [Fallback])?
     var lastCommand: (typed: String, path: String)?
     /// Leader mode: the keys pressed so far and the tree they walk (read again at each open, so an edit to leader.txt shows at once).
     var leaderPath: [Character] = []

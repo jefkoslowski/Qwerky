@@ -333,6 +333,8 @@ extension PanelController {
             let c = CaptionView(text, theme: theme, color: color, wraps: wraps, weight: weight, head: head, width: listWidth - 28)
             listStack.addArrangedSubview(c)
         }
+        let lastNoResults = noResultsDrawn
+        noResultsDrawn = nil
         let warning = confirming != nil ? "" : ([themeWarning] + pluginWarnings.suffix(3).map { Optional($0) }).compactMap { $0 }.joined(separator: "\n")
         if !warning.isEmpty, focus != 1 {
             note(warning, color: theme.accent, wraps: true)
@@ -391,6 +393,14 @@ extension PanelController {
             func emptyState(_ title: String, _ detail: String, symbol: String = "magnifyingglass") {
                 listStack.addArrangedSubview(EmptyStateView(theme: theme, symbol: symbol, title: title, detail: detail, width: listWidth - 28))
             }
+            func offerFallbacks(_ rows: [Fallback], for typed: String) {
+                fallbackIdx = min(fallbackIdx, max(rows.count - 1, 0))
+                guard !rows.isEmpty else { return }
+                note("USE “\(typed)” WITH", color: theme.secondary, weight: .semibold)
+                for (i, f) in rows.enumerated() {
+                    add(icon: Self.fallbackIcon(f), title: f.title(typed), trailing: i == fallbackIdx ? "↵" : nil, keycap: true, selected: i == fallbackIdx, role: .fallback(i))
+                }
+            }
             if mode == .clipboard {
                 let status = history?.access ?? .off
                 let notice: String? = switch status {
@@ -429,9 +439,15 @@ extension PanelController {
                         add(icon: glyph, title: alt.label, trailing: alt.value, selected: textAlsoSel == i, role: .textAlt(i))
                     }
                 }
+            } else if mode == .search && results.isEmpty && !browsing && hasQuery && pendingAnswers > 0, let last = lastNoResults {
+                // A key typed while No results shows keeps its rows as drawn, the earlier words included, until this key's searches answer,
+                // instead of blanking them for the frames in between. Drawn with the new words they would say No results before the search ran.
+                emptyState("No results", "Nothing matches “\(last.query)”")
+                offerFallbacks(last.fallbacks, for: last.words)
+                noResultsDrawn = last
             } else if mode != .clipboard && results.isEmpty && !browsing && hasQuery && pendingAnswers > 0 {
-                // The searches have not answered yet. A blank line keeps the list's surface drawn at the height the caption will have,
-                // instead of hiding it for the frame or two before "Nothing found" appears.
+                // The searches have not answered yet and no No results is drawn to keep. A blank line keeps the list's surface up instead of
+                // hiding it for the frame or two before the empty state appears.
                 caption(" ")
             } else if mode != .clipboard && results.isEmpty && (browsing && browseReady || !browsing && hasQuery && pendingAnswers == 0) {
                 if browsing {
@@ -441,13 +457,8 @@ extension PanelController {
                     emptyState("No results", "Nothing matches “\(field.stringValue)”")
                 }
                 let rows = fallbackRows
-                fallbackIdx = min(fallbackIdx, max(rows.count - 1, 0))
-                if !rows.isEmpty {
-                    note("USE “\(words)” WITH", color: theme.secondary, weight: .semibold)
-                    for (i, f) in rows.enumerated() {
-                        add(icon: Self.fallbackIcon(f), title: f.title(words), trailing: i == fallbackIdx ? "↵" : nil, keycap: true, selected: i == fallbackIdx, role: .fallback(i))
-                    }
-                }
+                offerFallbacks(rows, for: words)
+                if mode == .search && !browsing { noResultsDrawn = (field.stringValue, words, rows) }
             }
             // Every row is in the list; the surface shows eight and the rest scroll.
             if mode != .text {

@@ -115,6 +115,28 @@ extension AppDelegate {
             check("Return then does nothing and the panel stays", urls.count == opened && panel.panel.isVisible)
             panel.fallbacks = Fallback.allCases; panel.webEngine = .duckDuckGo
 
+            // LAUN-137: a key typed while No results shows keeps those rows until the file search and the plugins answer the new words; it
+            // used to swap them for one blank line meanwhile. Their answers reach the panel on a later turn of the main queue, so the list
+            // read right after the key is the one drawn before they arrive.
+            @MainActor func noResults(_ q: String) -> [String] { ["No results | Nothing matches “\(q)”", "USE “\(q)” WITH", "Create alias “\(q)”…", "Search inside files", "Search the web"] }
+            await fresh()
+            await type("zqxj"); await wait(0.4)
+            check("“zqxj” shows No results and its fallbacks", panel.debugListWithBadges == noResults("zqxj"), "\(panel.debugListWithBadges)")
+            panel.debugKey("p", code: 0)
+            let atKey = (pending: panel.debugPendingAnswers, list: panel.debugListWithBadges)
+            check("right after the next key its searches have not answered yet", atKey.pending > 0, "\(atKey.pending) pending")
+            check("meanwhile the No results rows for “zqxj” stay drawn", atKey.list == noResults("zqxj"), "\(atKey.list)")
+            await wait(0.4)
+            check("the answers bring the rows for “zqxjp”", panel.debugListWithBadges == noResults("zqxjp"), "\(panel.debugListWithBadges)")
+            // The kept rows give way when an answer does arrive: "12*" is no sum yet, "12*3" is one the calculator plugin answers.
+            await fresh()
+            await type("12*"); await wait(0.4)
+            check("“12*” shows No results", panel.debugListWithBadges.first == "No results | Nothing matches “12*”", "\(panel.debugListWithBadges)")
+            panel.debugKey("3", code: 0)
+            check("right after 3 the rows for “12*” stay", panel.debugPendingAnswers > 0 && panel.debugListWithBadges == noResults("12*"), "\(panel.debugPendingAnswers) \(panel.debugListWithBadges)")
+            await wait(0.4)
+            check("then the calculator's answer replaces them", panel.debugListWithBadges.contains("= 36 | Calculator · 12*3") && !panel.debugListWithBadges.contains { $0.hasPrefix("No results") }, "\(panel.debugListWithBadges)")
+
             // Not offered where they make no sense (“zqxv” now has an alias, so these use “zqxk”): a folder, the other modes, a search that has results.
             await fresh()
             await type("saf"); await wait(0.4)
