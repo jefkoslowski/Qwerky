@@ -135,11 +135,15 @@ extension AppDelegate {
             }
 
             panel.staysOpen = true
-            // A private clipboard and macOS's answer stood in for, so nothing real is read; three entries as a person would have them.
+            // A private clipboard and macOS's answer stood in for, so nothing real is read; four entries as a person would have them. The oldest
+            // runs past the preview's ten lines, so `clipboard-long` shows the preview at its tallest, which makes the window taller too.
             history.pasteboard = NSPasteboard(name: NSPasteboard.Name("qwerky-contrast-proof"))
             history.behavior = { .alwaysAllow }
             let start = Date()
-            for (text, app, ago) in [("delta", "Terminal", 4000.0), ("https://example.com/launcher", "Safari", 900), ("Meeting notes: ship the clipboard history on Friday", "Notes", 120)] {
+            let checklist = "Release checklist for the clipboard history: turn it on for everyone on Friday, then watch the crash reports over the weekend.\n"
+                + ["Check the preview over light and dark windows", "Check the Clipboard page in Settings", "Update the README", "Record the demo",
+                   "Write the release notes", "Tag the release", "Publish the disk image", "Post the announcement", "Answer the first questions"].map { "- " + $0 }.joined(separator: "\n")
+            for (text, app, ago) in [(checklist, "Notes", 9000.0), ("delta", "Terminal", 4000), ("https://example.com/launcher", "Safari", 900), ("Meeting notes: ship the clipboard history on Friday", "Notes", 120)] {
                 history.now = { start.addingTimeInterval(-ago) }
                 history.add(text, app: app)
             }
@@ -176,6 +180,7 @@ extension AppDelegate {
                 ("leader", { await open(.leader) }),
                 ("leader-group", { await open(.leader); await key("a", 0) }),
                 ("clipboard", { await open(.clipboard) }),
+                ("clipboard-long", { await open(.clipboard); for _ in 0..<3 { await key("\u{F701}", 125) } }),
                 ("clipboard-off", { await open(.clipboard, history: false) }),
                 ("emoji", { await open(.emoji) }),
             ]

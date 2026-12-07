@@ -1579,6 +1579,15 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return previewStack.arrangedSubviews.dropFirst().prefix(2).map { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSImageView).map { "[picture \(Int($0.frame.width))x\(Int($0.frame.height))]" } ?? "" }.joined(separator: " | ")
     }
     var debugPreviewHeading: String { (previewStack.arrangedSubviews.first as? NSTextField)?.stringValue ?? "" }
+    /// The preview's text as laid out: how many lines it takes (its height over its font's line height) and the width its lines may fill
+    /// (its alignment rectangle; a label's frame adds 2 points of padding each side); zero when it shows a picture or nothing.
+    var debugPreviewText: (lines: Int, width: CGFloat) {
+        guard previewHost?.isHidden == false,
+              let t = previewStack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "clip-text" }) as? NSTextField, let font = t.font else { return (0, 0) }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let r = t.alignmentRect(forFrame: t.frame)
+        return (Int((r.height / NSLayoutManager().defaultLineHeight(for: font)).rounded()), r.width)
+    }
     /// Points between the last key row and the bottom of the preview's surface.
     var debugPreviewBottomGap: CGFloat {
         guard let host = previewHost, host.isHidden == false, let last = previewStack.arrangedSubviews.last else { return -1 }
@@ -1957,8 +1966,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             t.font = theme.font(-1)
             t.textColor = theme.text
             t.maximumNumberOfLines = 10
-            t.lineBreakMode = .byTruncatingTail
+            // Tail truncation as the line break mode would cut every paragraph to one line; wrapping with the last visible line
+            // truncated shows up to ten lines and ends a longer copy with an ellipsis.
+            t.cell?.truncatesLastVisibleLine = true
             t.preferredMaxLayoutWidth = inner
+            // As wide as the pane, not only its widest line: AppKit fits the last line's ellipsis inside the label's own width, so a narrower
+            // label would cut that line's last letters ("li…" for "list…") to make room.
+            t.widthAnchor.constraint(equalToConstant: inner).isActive = true
+            t.identifier = NSUserInterfaceItemIdentifier("clip-text")
             body = t
         }
         let roles: [MouseRole] = [.previewPaste, .previewCopy, .previewPin, .previewDelete]

@@ -204,7 +204,16 @@ extension AppDelegate {
             await copy(longCopy, app: "Safari", id: "com.apple.Safari")
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
             check("a long copy is cut at the end of its title and its type and age still shows", panel.debugFirstTitleCut && panel.debugSubtitlesWhole && rows().dropFirst().first?.hasSuffix("| text · just now") == true, "\(rows())")
+            check("its preview wraps it whole over several lines instead of cutting it to one", (3...9).contains(panel.debugPreviewText.lines), "\(panel.debugPreviewText.lines) lines")
             history.delete(longCopy)
+            let tallCopy = (1...40).map { "item \($0) of a long copied list" }.joined(separator: "\n")
+            await copy(tallCopy, app: "Notes", id: "com.apple.Notes")
+            await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
+            check("a copy longer than ten lines shows ten lines in the preview", panel.debugPreviewText.lines == 10, "\(panel.debugPreviewText.lines) lines")
+            check("its text spans the pane's 266 points, so the ellipsis after the tenth line has room beside it", abs(panel.debugPreviewText.width - 266) < 0.5, "\(panel.debugPreviewText.width)")
+            check("and the last key row still has at least 12 points under it", panel.debugPreviewBottomGap >= 12, "\(panel.debugPreviewBottomGap)")
+            shot("7-clipboard-tall-preview")
+            history.delete(tallCopy)
             await fresh(); panel.debugKey("4", code: 21, modifiers: .command); await pause(0.4)
 
             // preview and Copy again
@@ -212,6 +221,7 @@ extension AppDelegate {
             let clock = DateFormatter(); clock.timeStyle = .short; clock.dateStyle = .none
             let gammaTime = clock.string(from: history.entries.first { $0.text.hasPrefix("gamma") }!.date)
             check("the preview pane has its PREVIEW heading and shows the whole copy with where it was made and the time of day under it", panel.debugPreview == "gamma line one\n   line two | Copied in Safari · \(gammaTime)" && panel.debugPreviewHeading == "PREVIEW", panel.debugPreview)
+            check("a copy of two lines takes two lines in the preview", panel.debugPreviewText.lines == 2, "\(panel.debugPreviewText.lines) lines")
             check("the preview pane lists the four keys, Delete last", panel.debugPreviewKeys == ["Paste ↵", "Copy again ⌘C", "Pin ⌘P", "Delete ⌘⌫"], "\(panel.debugPreviewKeys)")
             let pf = panel.debugPreviewFrame, lf = panel.debugListFrame
             check("the preview is a 290-pt loose glass side panel 10 pt right of the list, sized to its own content", pf != nil && lf != nil && abs(pf!.width - 290) < 0.5 && abs(pf!.minX - lf!.maxX - 10) < 1.5 && abs(pf!.maxY - lf!.maxY) < 1.5 && abs(pf!.height - lf!.height) > 2, "preview=\(String(describing: pf)) list=\(String(describing: lf))")
