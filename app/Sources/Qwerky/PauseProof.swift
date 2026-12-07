@@ -114,6 +114,36 @@ extension AppDelegate {
                 check("a held list still fades in when the pause ends", midFade && (held.last?.1 ?? 0) >= 0.99, "\(held.map(\.1))")
             }
 
+            // The selected Use … with row's highlight spans the whole row with its ↵ keycap inside it in every frame, from the first key with
+            // no result through the end of the pause, and with the pause off. The bug this guards: a legacy scroller shown while the list's
+            // surface grew took 15 pt from the rows, and the highlight sized from them stayed that much short until the next refresh.
+            @MainActor func typeSampling(_ text: String, after: Double) async -> [(short: CGFloat, keycapInside: Bool?)] {
+                var out: [(short: CGFloat, keycapInside: Bool?)] = []
+                @MainActor func sample(for s: Double) async {
+                    let end = Date().addingTimeInterval(s)
+                    while Date() < end { out.append((panel.debugHighlightShort, panel.debugKeycapInsideHighlight)); await wait(0.004) }
+                }
+                for c in text { panel.debugKey(String(c), code: 0); await sample(for: 0.06) }
+                await sample(for: after)
+                return out
+            }
+            let style = panel.debugListScrollerStyle
+            for (name, file, delay) in [("after a pause", "highlight-after-pause", pause), ("as you type", "highlight-as-you-type", 0)] {
+                panel.listPause = delay
+                await fresh()
+                panel.debugListScrollerStyle = .legacy
+                // "saf" has results and "safq" onwards has none; only the Use … with row carries a keycap.
+                let rows = await typeSampling("safqzx", after: pause + 0.3).filter { $0.keycapInside != nil }
+                let lines = rows.map { String(format: "%.1f ", $0.short) + ($0.keycapInside == true ? "inside" : "outside") }
+                try? ("points_short keycap\n" + lines.joined(separator: "\n") + "\n").write(toFile: "\(dir)/\(file).txt", atomically: true, encoding: .utf8)
+                let off = rows.filter { abs($0.short) >= 0.5 || $0.keycapInside != true }
+                check("with legacy scroll bars and results \(name), the selected Use … with row's highlight reaches its right edge with ↵ inside it in every frame",
+                      panel.debugListScrollerStyle == .legacy && rows.count >= 50 && off.isEmpty,
+                      "\(off.count) of \(rows.count) samples off, up to \(off.map { abs($0.short) }.max() ?? 0) pt short; legacy \(panel.debugListScrollerStyle == .legacy)")
+            }
+            panel.listPause = pause
+            panel.debugListScrollerStyle = style
+
             await fresh()
             panel.listPause = 0
             await type("saf")

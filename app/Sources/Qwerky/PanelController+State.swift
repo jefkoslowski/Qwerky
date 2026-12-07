@@ -618,6 +618,11 @@ extension PanelController {
     /// Sizes the list's surface to its rows. With `animated` it grows or shrinks over 240 ms; its first rows also fade in from slightly shorter.
     func setListHeight(_ h: CGFloat, animated: Bool, appearing: Bool) {
         guard let c = listHeightC else { return }
+        // Only the surface glides; the scroll view inside it takes the final height at once, and the surface's edge cuts it meanwhile.
+        // A scroll view gliding with the surface would be shorter than rows that fit for those frames and show its scroller, and a legacy
+        // scroller (a Mac with a mouse, or scroll bars set to always show) takes 15 pt from the rows: the highlight, sized from the
+        // narrowed rows, would stop that far short of them once the scroller hid, with the ↵ keycap on its edge.
+        listScrollHeightC?.constant = h
         guard animated, abs(c.constant - h) > 0.5 || appearing else {
             // A glide still running would carry on past this value, so it is replaced by a zero-length one.
             if listGliding { NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0; c.animator().constant = h } }

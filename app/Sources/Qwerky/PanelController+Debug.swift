@@ -167,6 +167,19 @@ extension PanelController {
         guard let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }) else { return .infinity }
         return row.frame.maxX - highlight.frame.maxX
     }
+    /// Whether the chosen row's trailing keycap (the ↵ of a Use … with row) lies inside the highlight; nil while the chosen row has none.
+    var debugKeycapInsideHighlight: Bool? {
+        guard highlightShown, !highlight.isHidden,
+              let row = listStack.arrangedSubviews.compactMap({ $0 as? RowView }).first(where: { $0.frame.contains(CGPoint(x: highlight.frame.midX, y: highlight.frame.midY)) }),
+              row.keycap, let cap = row.trailingField?.superview, cap !== row else { return nil }
+        return highlight.frame.contains(cap.convert(cap.bounds, to: listStack))
+    }
+    /// The list's scroller style. macOS sets it from the Show scroll bars setting and the pointing device; the pause proof sets legacy,
+    /// a scroller that takes room from the rows, so its check holds on a Mac that would use overlay scrollers.
+    var debugListScrollerStyle: NSScroller.Style {
+        get { listScroll.scrollerStyle }
+        set { listScroll.scrollerStyle = newValue }
+    }
     /// Every visible text the panel draws in `t`'s secondary colour, every row's badge/subtitle (selected rows may take another colour),
     /// and the keycaps' letters in its text colour (the red Delete keycap is destructive red by design, not a secondary label), with its box in window coordinates.
     func debugSecondaryLabels(_ t: Theme) -> [(text: String, rect: NSRect)] {

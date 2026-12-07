@@ -63,6 +63,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var trayWidthC: NSLayoutConstraint?
     var listWidthC: NSLayoutConstraint?
     var listHeightC: NSLayoutConstraint?
+    /// The scroll view inside the list surface takes the list's final height at once, while `listHeightC` glides; see `setListHeight`.
+    var listScrollHeightC: NSLayoutConstraint?
     var trayHeightC: NSLayoutConstraint?
     let ringFill = PassthroughView()
     let ringLine = RingLineView()
@@ -502,7 +504,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let lw = list.host.widthAnchor.constraint(equalToConstant: listWidth)
         let lh = list.host.heightAnchor.constraint(equalToConstant: 0)
         let th = tray.host.heightAnchor.constraint(equalToConstant: trayHeight)
-        trayWidthC = tw; trayHeightC = th; listWidthC = lw; listHeightC = lh
+        let sh = listScroll.heightAnchor.constraint(equalToConstant: 0)
+        trayWidthC = tw; trayHeightC = th; listWidthC = lw; listHeightC = lh; listScrollHeightC = sh
         surfaceConstraints = [
             tray.host.topAnchor.constraint(equalTo: fx.topAnchor), tray.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor),
             tw, th,
@@ -510,7 +513,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             rowView.topAnchor.constraint(equalTo: tray.body.topAnchor, constant: Shell.inset),
             list.host.topAnchor.constraint(equalTo: tray.host.bottomAnchor, constant: Shell.listGap), list.host.centerXAnchor.constraint(equalTo: fx.centerXAnchor), lw, lh,
             listScroll.topAnchor.constraint(equalTo: list.body.topAnchor), listScroll.leadingAnchor.constraint(equalTo: list.body.leadingAnchor),
-            listScroll.trailingAnchor.constraint(equalTo: list.body.trailingAnchor), listScroll.bottomAnchor.constraint(equalTo: list.body.bottomAnchor),
+            listScroll.trailingAnchor.constraint(equalTo: list.body.trailingAnchor), sh,
             listDoc.widthAnchor.constraint(equalTo: listScroll.contentView.widthAnchor),
             listStack.topAnchor.constraint(equalTo: listDoc.topAnchor), listStack.leadingAnchor.constraint(equalTo: listDoc.leadingAnchor),
             listStack.trailingAnchor.constraint(equalTo: listDoc.trailingAnchor), listStack.bottomAnchor.constraint(equalTo: listDoc.bottomAnchor),
