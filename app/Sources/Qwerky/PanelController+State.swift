@@ -458,7 +458,7 @@ extension PanelController {
                 }
                 let rows = fallbackRows
                 offerFallbacks(rows, for: words)
-                if !browsing { noResultsDrawn = (field.stringValue, words, rows) }
+                if mode == .search && !browsing { noResultsDrawn = (field.stringValue, words, rows) }
             }
             // Every row is in the list; the surface shows eight and the rest scroll.
             if mode != .text {
