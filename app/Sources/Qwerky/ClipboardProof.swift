@@ -11,6 +11,9 @@ extension AppDelegate {
                 if !ok { failed += 1 }
                 print("\(ok ? "ok  " : "FAIL") \(what)\(ok ? "" : " — " + detail())"); fflush(stdout)
             }
+            // The panel closes when another app takes the keyboard, and another app or another Qwerky's proof on the same Mac can take it
+            // at any moment. No check here is about that, so the panel stays open, as in the other panel proofs.
+            panel.staysOpen = true
             @MainActor func pause(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
             @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) } }
             @MainActor func key(_ c: String, _ code: UInt16, _ m: NSEvent.ModifierFlags = []) async { panel.debugKey(c, code: code, modifiers: m); await pause(0.25) }
@@ -50,7 +53,8 @@ extension AppDelegate {
             try? build.run(); build.waitUntilExit()
             guard FileManager.default.isExecutableFile(atPath: tool) else { print("The copier could not be built."); exit(2) }
 
-            let name = "qwerky-clipboard-proof"
+            // Named for this run: two clipboard proofs at once would otherwise share one pasteboard and each keep the other's copies.
+            let name = "qwerky-clipboard-proof-\(ProcessInfo.processInfo.processIdentifier)"
             let pb = NSPasteboard(name: NSPasteboard.Name(name))
             pb.clearContents()
             let front = FrontBox()
@@ -349,7 +353,8 @@ extension AppDelegate {
             await key("\u{F701}", 125); await key("\u{F701}", 125); await key("\u{F701}", 125)
             check("the last row (beta) is chosen", panel.debugSelected == "beta", panel.debugSelected)
             await key("p", 35, .command)
-            check("⌘P pins it: it moves first and says Pinned", rows()[1] == "beta | Pinned · text · just now" && panel.debugSelected == "beta", "\(rows())")
+            // Its age is left out: beta was copied about a minute earlier, more on a busy Mac, and ages have their own check.
+            check("⌘P pins it: it moves first and says Pinned", rows()[1].hasPrefix("beta | Pinned · text · ") && panel.debugSelected == "beta", "\(rows())")
             shot("2-clipboard-pinned")
             await copy("epsilon", app: "Mail", id: "com.apple.mail")
             check("a newer copy stays below the pinned entry", texts(history).first == "beta" && texts(history)[1] == "epsilon", "\(texts(history))")
@@ -431,6 +436,8 @@ extension AppDelegate {
             let releasesBefore = hotkeys.clipboardReleases
             change { $0.clipboardOn = false }
             check("turning the history off gives ⇧⌘V back: it is released, no shortcut on the menu item, and nothing more is kept", hotkeys.clipboardReleases == releasesBefore + 1 && !hotkeys.clipboardHeld && !clipboardHotkeyOK && menuClip?.keyEquivalent == "" && !history.enabled, "\(hotkeys.clipboardReleases) \(hotkeys.clipboardHeld)")
+            // A named pasteboard outlives this process until it is released, and every run makes a new one.
+            pb.releaseGlobally()
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED")
             exit(failed == 0 ? 0 : 1)
         }
