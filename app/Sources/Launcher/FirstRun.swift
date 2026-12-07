@@ -32,7 +32,6 @@ final class FirstRunController: NSObject, NSWindowDelegate {
     static let slideDistance: CGFloat = 14
     static let slideDuration: CFTimeInterval = 0.20
 
-    let core: Core
     unowned let host: SettingsHost
     /// Called once when the window ends; `tryIt` is true when completed via Done after practicing, false on Skip or close.
     var onFinish: (_ tryIt: Bool) -> Void = { _ in }
@@ -53,9 +52,6 @@ final class FirstRunController: NSObject, NSWindowDelegate {
     private(set) var practiceRan = false
     private(set) var practiceFocus = 0
 
-    /// Recorded for proofs: the last step transition's horizontal slide distance and duration.
-    private(set) var lastTransition: (offset: CGFloat, duration: CFTimeInterval) = (0, 0)
-
     private let stepperBar = NSView()
     private let bodyContainer = NSView()
     private let footer = NSStackView()
@@ -68,10 +64,8 @@ final class FirstRunController: NSObject, NSWindowDelegate {
     private var subjectTile: PracticeTileView?
     private var actionTile: PracticeTileView?
     private var checklistRows: [ChecklistRowView] = []
-    private var primaryFooterButton: NSButton?
 
-    init(core: Core, host: SettingsHost) {
-        self.core = core
+    init(host: SettingsHost) {
         self.host = host
         if host.prefs.hotkey == Hotkey.standard {
             self.shortcutChoice = .shiftCommandSpace
@@ -182,7 +176,6 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         subjectTile = nil
         actionTile = nil
         checklistRows = []
-        primaryFooterButton = nil
 
         rebuildStepper()
 
@@ -204,21 +197,12 @@ final class FirstRunController: NSObject, NSWindowDelegate {
     }
 
     private func applySlideTransition(to page: NSView, from previous: Step?) {
-        guard let previous, previous != step else {
-            lastTransition = (0, 0)
-            return
-        }
-        if Motion.off {
-            lastTransition = (0, 0)
-            return
-        }
+        guard let previous, previous != step, !Motion.off else { return }
         if Motion.reduced {
-            let dur = Shell.reducedDuration
-            lastTransition = (0, dur)
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
-            fade.duration = dur
+            fade.duration = Shell.reducedDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             page.layer?.add(fade, forKey: "stepFade")
             return
@@ -226,7 +210,6 @@ final class FirstRunController: NSObject, NSWindowDelegate {
         let dir: CGFloat = step.rawValue > previous.rawValue ? 1 : -1
         let dx = Self.slideDistance * dir
         let dur = Self.slideDuration
-        lastTransition = (dx, dur)
 
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
         slide.fromValue = dx
@@ -636,6 +619,10 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             return false
 
         case .replaceSpotlight:
+            if host.prefs.hotkey == Hotkey.spotlight && host.hotkeyOK {
+                go(.tryIt)
+                return true
+            }
             let disabled = disableSpotlight()
             if host.setHotkey(Hotkey.spotlight) {
                 go(.tryIt)
@@ -896,7 +883,6 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             let next = button("Continue", accessibility: "Continue") { [unowned self] in go(.shortcut) }
             next.keyEquivalent = "\r"
             footer.addArrangedSubview(next)
-            primaryFooterButton = next
 
         case .shortcut:
             footer.addArrangedSubview(button("Skip", accessibility: "Skip setup") { [unowned self] in skip() })
@@ -905,20 +891,17 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             }
             next.keyEquivalent = "\r"
             footer.addArrangedSubview(next)
-            primaryFooterButton = next
 
         case .tryIt:
             if practiceRan {
                 let done = button("Done", accessibility: "Done") { [unowned self] in finish(tryIt: true) }
                 done.keyEquivalent = "\r"
                 footer.addArrangedSubview(done)
-                primaryFooterButton = done
             } else {
                 // No Return keyEquivalent here so pressing ↵ during practice runs the checklist instead of skipping.
                 let skipBtn = button("Skip", accessibility: "Skip setup") { [unowned self] in skip() }
                 skipBtn.bezelColor = .controlAccentColor
                 footer.addArrangedSubview(skipBtn)
-                primaryFooterButton = skipBtn
             }
         }
     }
@@ -1008,7 +991,7 @@ final class FirstRunController: NSObject, NSWindowDelegate {
 
 // MARK: supporting views
 
-/// A rounded option card that triggers its click handler anywhere inside its bounds.
+/// A rounded option card that supports pointer click, keyboard focus/Space, and VoiceOver press.
 private final class ClickableCardView: NSView {
     private let fill: NSColor
     private let border: NSColor?
@@ -1025,10 +1008,12 @@ private final class ClickableCardView: NSView {
         layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
         layer?.borderWidth = border == nil ? 0 : borderWidth
+        setAccessibilityElement(true)
     }
 
     required init?(coder: NSCoder) { fatalError() }
     override var wantsUpdateLayer: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1040,6 +1025,19 @@ private final class ClickableCardView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         onClick()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == UInt16(kVK_Space) {
+            onClick()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick()
+        return true
     }
 }
 
@@ -1169,9 +1167,13 @@ private final class PracticeTileView: NSView {
 
     func pulse() {
         guard let layer else { return }
-        let anim = CABasicAnimation(keyPath: "transform.scale")
-        anim.fromValue = 1.0
-        anim.toValue = 0.96
+        let c = CGPoint(x: bounds.midX - layer.anchorPoint.x * bounds.width, y: bounds.midY - layer.anchorPoint.y * bounds.height)
+        var m = CATransform3DMakeTranslation(c.x, c.y, 0)
+        m = CATransform3DScale(m, 0.96, 0.96, 1)
+        m = CATransform3DTranslate(m, -c.x, -c.y, 0)
+        let anim = CABasicAnimation(keyPath: "transform")
+        anim.fromValue = CATransform3DIdentity
+        anim.toValue = m
         anim.duration = 0.06
         anim.autoreverses = true
         anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -1284,6 +1286,11 @@ extension FirstRunController {
         b.performClick(nil)
         return true
     }
+    @discardableResult func debugClickCard(_ label: String) -> Bool {
+        guard let card = allViews(window?.contentView).first(where: { $0.isAccessibilityElement() && $0.accessibilityLabel() == label }) else { return false }
+        return card.accessibilityPerformPress()
+    }
+    var debugStepPageLayer: CALayer? { bodyContainer.subviews.first?.layer }
     var debugTexts: [String] { allViews(window?.contentView).compactMap { ($0 as? NSTextField)?.stringValue }.filter { !$0.isEmpty } }
     var debugButtonTitles: [String] { allViews(window?.contentView).compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty } }
     func captureScreen(to path: String) {

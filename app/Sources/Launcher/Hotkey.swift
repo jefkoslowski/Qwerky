@@ -203,20 +203,20 @@ final class HotkeyCenter {
 }
 
 /// Turns off macOS's built-in Spotlight ⌘Space shortcut (symbolic hotkey 64) in `com.apple.symbolichotkeys`.
-/// Proofs pass a scratch plist path with `activate: false` so this Mac's real Spotlight setting is never touched.
+/// Proofs pass a scratch plist path so this Mac's real Spotlight setting is never touched and `activateSettings` is not run.
 enum SpotlightShortcut {
     static let keyID = "64"
     static let domain = "com.apple.symbolichotkeys"
     static let activatePath = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
 
     @discardableResult
-    static func disable(plistPath: String? = nil, activate: Bool = true) -> Bool {
+    static func disable(plistPath: String? = nil) -> Bool {
         if let plistPath { return disableInFile(plistPath) }
         var root = (CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain as CFString) as? [String: Any]) ?? [:]
         root[keyID] = disabledEntry(from: root[keyID] as? [String: Any])
         CFPreferencesSetAppValue("AppleSymbolicHotKeys" as CFString, root as CFPropertyList, domain as CFString)
         let synced = CFPreferencesAppSynchronize(domain as CFString)
-        if activate { runActivateSettings() }
+        if synced { runActivateSettings() }
         return synced
     }
 
@@ -254,7 +254,9 @@ enum SpotlightShortcut {
         p.arguments = ["-u"]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        try? p.run()
-        p.waitUntilExit()
+        do {
+            try p.run()
+            p.waitUntilExit()
+        } catch {}
     }
 }

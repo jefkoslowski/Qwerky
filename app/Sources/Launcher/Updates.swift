@@ -416,7 +416,7 @@ final class Updater {
     }
 }
 
-/// A placeholder icon for the update alerts, the purple bolt the first-run window already draws; the app has no icon file yet, and without
+/// A placeholder icon for the update alerts and About (a purple bolt); the app has no icon file yet, and without
 /// one the alerts show macOS's blank placeholder. Drawn as macOS app icons are: a rounded square inset in its canvas (824 of 1024) with a soft shadow.
 enum AppIcon {
     static func make(size: CGFloat = 128) -> NSImage {

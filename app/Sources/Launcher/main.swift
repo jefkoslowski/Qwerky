@@ -228,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The contrast and modes proofs read the scratch folders only when given them, for file and folder states.
         let optionalIndex = (args.contains("--contrast-proof") || args.contains("--modes-proof")) && ProcessInfo.processInfo.environment["LAUNCHER_INDEX_DIRS"] != nil
         readsIndex = indexProof || optionalIndex || args.contains("--real-downloads-proof") || !args.contains { $0.hasPrefix("--") }
-        // A person starting for the first time chooses the folders first, so macOS asks for them only after that.
+        // Wait until first run finishes before reading index folders, so macOS asks for folder access after setup.
         let firstRunPending = !args.contains { $0.hasPrefix("--") } && !FileManager.default.fileExists(atPath: Prefs.path(in: dataDir))
         if readsIndex && !firstRunPending && !args.contains("--first-run-proof") { watchIndexRoots() }
         if firstRunPending { startFirstRun() }
@@ -792,7 +792,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 startFirstRun(); focus(); await pause(0.6)
                 var f = firstRun!
-                f.disableSpotlight = { SpotlightShortcut.disable(plistPath: scratchPlist, activate: false) }
+                var disableCalls = 0
+                f.disableSpotlight = { disableCalls += 1; return SpotlightShortcut.disable(plistPath: scratchPlist) }
 
                 check("first run has exactly three steps (Permissions, Shortcut, Try it) and no folders step", FirstRunController.Step.allCases == [.permissions, .shortcut, .tryIt])
                 let names = ["1-permissions", "2-shortcut", "3-tryit"]
@@ -807,27 +808,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 f.debugSetAppearance(nil)
 
-                // Step slide animation: 14 pt over 200 ms forward/back, fade-only under Reduce Motion, instant under Off.
+                // Step slide animation: inspect real CAAnimation attached to the rendered step layer (Full, Reduced, Off).
+                func slideXFromValue(_ layer: CALayer?) -> Double? {
+                    guard let group = layer?.animation(forKey: "stepSlide") as? CAAnimationGroup,
+                          let slide = group.animations?.compactMap({ $0 as? CABasicAnimation }).first(where: { $0.keyPath == "transform.translation.x" }) else { return nil }
+                    return (slide.fromValue as? NSNumber)?.doubleValue
+                }
                 f.go(.permissions, animate: false)
                 f.go(.shortcut, animate: true)
-                check("forward transition slides +14 pt over 200 ms", f.lastTransition.offset == 14 && abs(f.lastTransition.duration - 0.20) < 0.001, "\(f.lastTransition)")
+                let fwdGroup = f.debugStepPageLayer?.animation(forKey: "stepSlide") as? CAAnimationGroup
+                check("forward transition attaches +14 pt / 200 ms stepSlide animation",
+                      slideXFromValue(f.debugStepPageLayer) == 14 && abs((fwdGroup?.duration ?? 0) - 0.20) < 0.001,
+                      "dx=\(String(describing: slideXFromValue(f.debugStepPageLayer))) dur=\(String(describing: fwdGroup?.duration))")
                 f.go(.permissions, animate: true)
-                check("back transition slides -14 pt over 200 ms", f.lastTransition.offset == -14 && abs(f.lastTransition.duration - 0.20) < 0.001, "\(f.lastTransition)")
+                let backGroup = f.debugStepPageLayer?.animation(forKey: "stepSlide") as? CAAnimationGroup
+                check("back transition attaches -14 pt / 200 ms stepSlide animation",
+                      slideXFromValue(f.debugStepPageLayer) == -14 && abs((backGroup?.duration ?? 0) - 0.20) < 0.001,
+                      "dx=\(String(describing: slideXFromValue(f.debugStepPageLayer))) dur=\(String(describing: backGroup?.duration))")
                 Motion.forced = true
                 f.go(.shortcut, animate: true)
-                check("Reduce Motion fades over 100 ms with no slide", f.lastTransition.offset == 0 && abs(f.lastTransition.duration - 0.10) < 0.001, "\(f.lastTransition)")
+                let fadeAnim = f.debugStepPageLayer?.animation(forKey: "stepFade") as? CABasicAnimation
+                check("Reduce Motion attaches 100 ms opacity stepFade with no stepSlide",
+                      fadeAnim?.keyPath == "opacity" && abs((fadeAnim?.duration ?? 0) - 0.10) < 0.001 && f.debugStepPageLayer?.animation(forKey: "stepSlide") == nil,
+                      "key=\(String(describing: fadeAnim?.keyPath)) dur=\(String(describing: fadeAnim?.duration))")
                 Motion.forced = false
                 Motion.preference = .off
                 f.go(.permissions, animate: true)
-                check("Animations Off skips step slide", f.lastTransition.offset == 0 && f.lastTransition.duration == 0, "\(f.lastTransition)")
+                check("Animations Off attaches neither stepSlide nor stepFade",
+                      f.debugStepPageLayer?.animation(forKey: "stepSlide") == nil && f.debugStepPageLayer?.animation(forKey: "stepFade") == nil)
                 Motion.preference = .full
 
-                // Step 1: Permissions.
+                // Step 1: Permissions (including windowDidBecomeKey refresh).
                 f.go(.permissions, animate: false)
+                if let w = f.window { f.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: w)) }
                 let axAllowed = AXIsProcessTrusted()
                 let fdaAllowed = FullDiskAccess.state == "Allowed"
-                check("Permissions explains Accessibility and Full Disk Access with real state",
-                      f.debugTexts.contains("Accessibility")
+                check("Permissions explains Accessibility and Full Disk Access with real state after key refresh",
+                      f.debugTexts.filter({ $0 == "Accessibility" }).count == 1
                       && f.debugTexts.contains("Full Disk Access")
                       && f.debugTexts.contains("optional")
                       && (axAllowed ? f.debugTexts.contains("Allowed") : f.debugButtonTitles.contains("Allow…"))
@@ -836,7 +853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 check("no folder is watched while first run is open", indexWatchers.isEmpty, "\(indexWatchers.keys)")
                 check("Continue on Permissions moves to Shortcut without requiring permissions", f.debugClick("Continue") && f.step == .shortcut)
 
-                // Step 2: Shortcut — both choices + Record another shortcut.
+                // Step 2: Shortcut — both choices via UI controls + Record another shortcut.
                 check("Shortcut step points to Settings › Keyboard and defaults to Shift-Command-Space",
                       f.debugTexts.contains { $0.contains("Settings › Keyboard") }
                       && f.debugTexts.contains("Shift-Command-Space")
@@ -844,19 +861,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       && f.debugTexts.contains("Replace Spotlight")
                       && f.shortcutChoice == .shiftCommandSpace)
                 check("Continue with Shift-Command-Space keeps Spotlight enabled and moves to Try it",
-                      f.debugClick("Continue") && f.step == .tryIt && prefs.hotkey == Hotkey.standard && readScratchKeyEnabled("64") == true)
+                      f.debugClick("Continue") && f.step == .tryIt && prefs.hotkey == Hotkey.standard && readScratchKeyEnabled("64") == true && disableCalls == 0)
 
-                // Go back and test Replace Spotlight against the scratch plist.
+                // Go back, activate Replace Spotlight card through accessibilityPerformPress, and click Continue.
                 check("Back returns to Shortcut", f.debugClick("Back") && f.step == .shortcut)
-                f.selectShortcutChoice(.replaceSpotlight)
-                check("Replace Spotlight disables Spotlight key 64 in scratch plist while preserving key 65 and value",
-                      f.commitShortcutAndContinue()
+                check("Replace Spotlight card activates via accessibilityPerformPress and Continue disables key 64 while preserving key 65 and value",
+                      f.debugClickCard("Replace Spotlight")
+                      && f.shortcutChoice == .replaceSpotlight
+                      && f.debugClick("Continue")
                       && f.step == .tryIt
                       && prefs.hotkey == Hotkey.spotlight
+                      && disableCalls == 1
                       && readScratchKeyEnabled("64") == false
                       && scratchKeyHasValue("64")
                       && readScratchKeyEnabled("65") == true,
-                      "hotkey=\(prefs.hotkey.text) 64=\(String(describing: readScratchKeyEnabled("64"))) 65=\(String(describing: readScratchKeyEnabled("65"))) note=\(f.note)")
+                      "hotkey=\(prefs.hotkey.text) calls=\(disableCalls) 64=\(String(describing: readScratchKeyEnabled("64"))) 65=\(String(describing: readScratchKeyEnabled("65"))) note=\(f.note)")
+                // Going Back and clicking Continue while ⌘ Space is already active must not mutate Spotlight again.
+                check("returning to Shortcut when ⌘ Space is already owned skips redundant Spotlight mutation",
+                      f.debugClick("Back") && f.step == .shortcut && f.debugClick("Continue") && f.step == .tryIt && disableCalls == 1,
+                      "calls=\(disableCalls)")
 
                 // Record another shortcut… and taken shortcut handling.
                 f.go(.shortcut, animate: false)
@@ -871,30 +894,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 check("taken shortcut says so and keeps the old one", prefs.hotkey == recorded && f.note.contains("already used by another app") && f.note.contains(recorded.text), f.note)
                 _ = hotkeys.registerItems(prefs.items.hotkeys.map(\.hotkey))
 
-                // Step 3: Try it — practice checklist.
-                f.go(.tryIt, animate: false); await pause(0.2)
+                // Step 3: Try it — practice checklist driven through real window keyDown events.
+                f.go(.tryIt, animate: false); focus(); f.window?.makeKeyAndOrderFront(nil); await pause(0.25)
+                @MainActor func sendKey(_ chars: String, _ code: Int, _ mods: NSEvent.ModifierFlags = []) {
+                    guard let w = f.window,
+                          let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: UInt16(code)) else { return }
+                    NSApp.sendEvent(e)
+                }
                 check("Try it shows all three checklist instructions",
                       f.debugTexts.contains("Type sfi: Launcher finds Safari")
                       && f.debugTexts.contains("Press ⇥ to pick a verb")
                       && f.debugTexts.contains("Press ↵ to run it"))
                 // Adverse: Tab and Return before typing sfi do not tick checklist items or close the window.
-                f.handlePracticeKey(characters: "\t", keyCode: UInt16(kVK_Tab))
-                f.handlePracticeKey(characters: "\r", keyCode: UInt16(kVK_Return))
+                sendKey("\t", kVK_Tab)
+                sendKey("\r", kVK_Return)
                 check("Tab and Return before typing sfi do not prematurely tick or close", !f.practiceTypedSfi && !f.practicePressedTab && !f.practiceRan && firstRun != nil)
-                // Type s, f, x, Backspace, i -> Safari matched & item 1 ticked.
-                f.handlePracticeKey(characters: "s", keyCode: UInt16(kVK_ANSI_S))
-                f.handlePracticeKey(characters: "f", keyCode: UInt16(kVK_ANSI_F))
-                f.handlePracticeKey(characters: "x", keyCode: UInt16(kVK_ANSI_X))
-                f.handlePracticeKey(characters: "", keyCode: UInt16(kVK_Delete))
-                f.handlePracticeKey(characters: "i", keyCode: UInt16(kVK_ANSI_I))
-                check("typing sfi finds Safari and ticks item 1", f.practiceTypedSfi && f.debugTexts.contains("Safari"))
+                // Type s, f, x, Backspace, i -> Safari matched & item 1 ticked through the event monitor.
+                sendKey("s", kVK_ANSI_S)
+                sendKey("f", kVK_ANSI_F)
+                sendKey("x", kVK_ANSI_X)
+                sendKey("", kVK_Delete)
+                sendKey("i", kVK_ANSI_I)
+                check("typing sfi via keyDown finds Safari and ticks item 1", f.practiceTypedSfi && f.debugTexts.contains("Safari"), "query=\(f.practiceQuery) key=\(f.window?.isKeyWindow == true)")
                 // Press Tab -> focus moves to Action tile & item 2 ticked.
-                f.handlePracticeKey(characters: "\t", keyCode: UInt16(kVK_Tab))
-                check("pressing ⇥ moves focus to Open and ticks item 2", f.practicePressedTab && f.practiceFocus == 1)
+                sendKey("\t", kVK_Tab)
+                check("pressing ⇥ via keyDown moves focus to Open and ticks item 2", f.practicePressedTab && f.practiceFocus == 1)
                 // Press Return -> runs inside wizard (without launching Safari) & ticks item 3, primary button becomes Done.
-                f.handlePracticeKey(characters: "\r", keyCode: UInt16(kVK_Return))
+                sendKey("\r", kVK_Return)
                 await pause(0.2)
-                check("pressing ↵ ticks item 3 and offers Done", f.practiceRan && f.debugButtonTitles.contains("Done") && firstRun != nil)
+                check("pressing ↵ via keyDown ticks item 3 and offers Done", f.practiceRan && f.debugButtonTitles.contains("Done") && firstRun != nil)
                 for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                     f.debugSetAppearance(appearance); await pause(0.2)
                     f.captureScreen(to: "\(dir)/3-tryit-done-\(appearance == .darkAqua ? "dark" : "light").png")
@@ -914,9 +942,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     resetScratchPlist()
                     startFirstRun(); focus(); await pause(0.25)
                     f = firstRun!
-                    f.disableSpotlight = { SpotlightShortcut.disable(plistPath: scratchPlist, activate: false) }
+                    f.disableSpotlight = { SpotlightShortcut.disable(plistPath: scratchPlist) }
                     f.go(skipStep, animate: false)
-                    if skipStep == .shortcut { f.selectShortcutChoice(.replaceSpotlight) }
+                    if skipStep == .shortcut { _ = f.debugClickCard("Replace Spotlight") }
                     let clicked = f.debugClick("Skip")
                     await pause(0.25)
                     check("Skip from \(skipStep.label) ends first run, writes config.toml, starts watchers and leaves Spotlight untouched",
@@ -1174,7 +1202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The welcome shows only while the data folder has no `config.toml`; finishing or closing it writes the file, so it never returns.
     func startFirstRun() {
-        let f = FirstRunController(core: core, host: self)
+        let f = FirstRunController(host: self)
         f.onFinish = { [weak self] tryIt in
             guard let self else { return }
             // Writes the file even when nothing was changed, which is what ends the first run.
@@ -1276,7 +1304,7 @@ extension AppDelegate: SettingsHost {
         if old.ignoreHidden != next.ignoreHidden { core.setSkipHidden(next.ignoreHidden); if readsIndex { rebuildIndex() } }
         if old.indexFolders != next.indexFolders {
             core.setIndexRoots(next.indexFolders)
-            // The first-run window starts the reading when it ends, so macOS asks for folders only once the person has chosen them.
+            // Wait until first run ends before starting folder watchers.
             if readsIndex && firstRun == nil { watchIndexRoots() }
         }
     }
