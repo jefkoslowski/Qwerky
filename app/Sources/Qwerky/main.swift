@@ -1128,6 +1128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AppEnv.dataDir() == nil { print("The mouse proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runMouseProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--rows-proof"), args.count > i + 1 {
+            if AppEnv.dataDir() == nil { print("The rows proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runRowsProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--modes-proof"), args.count > i + 1 {
             // Text, Leader and Emoji modes through the panel window's key dispatch, over a scratch data folder.
             if AppEnv.dataDir() == nil { print("The modes proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }

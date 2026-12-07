@@ -146,7 +146,24 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Pins, hidden items and per-item shortcuts. `onItems` saves a change and answers false when it cannot be kept (a shortcut another app holds).
     var items = ItemPrefs()
     var onItems: ((ItemPrefs) -> Bool)?
-    private var iconCache: [String: NSImage] = [:]
+    /// App, file-type and folder icons, drawn in the background and kept to `IconCache.defaultLimit`.
+    private(set) lazy var icons: IconCache = {
+        let c = IconCache()
+        c.onLoaded = { [weak self] keys in self?.iconsArrived(keys) }
+        return c
+    }()
+    /// Rows the list drew before and can draw again, by `RowView.structure`; a refresh reconfigures one instead of building a view tree per row.
+    private var rowPool: [String: [RowView]] = [:]
+    static let rowPoolLimit = 64
+    /// Keeps a row that left the list for the next refresh. A row's `mouseRole` is cleared with it so the pointer never lands on a stale one.
+    private func shelve(_ row: RowView) {
+        row.mouseRole = nil
+        var spares = rowPool[row.structure, default: []]
+        if spares.count < Self.rowPoolLimit { spares.append(row) }
+        rowPool[row.structure] = spares
+    }
+    /// The icon key each of the three tiles shows, so a late icon lands on the tile that asked for it.
+    private var tileIconKeys: [String?] = [nil, nil, nil]
     /// The mode the panel is in; each open starts in `defaultMode`.
     private(set) var mode = Mode.search
     var defaultMode = Mode.search
@@ -254,7 +271,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Once the list has appeared it follows every key, until the field is emptied or the panel closes (Quicksilver's behaviour).
     private var listRevealed = false
     private var revealToken = 0
-    private(set) var theme: Theme
+    /// A new theme changes every row's colours and font, so the spare rows go with the old one.
+    private(set) var theme: Theme { didSet { rowPool.removeAll() } }
     /// Shown under the panes when the chosen theme was unusable.
     var themeWarning: String? { didSet { refresh() } }
 
@@ -844,32 +862,39 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Apps show their own icon. Files and folders show their type's icon, one per extension, so a long list of results stays light.
-    private func icon(_ h: Hit) -> NSImage {
+    /// An icon that is not cached yet comes back as a blank of the same size and arrives through `iconsArrived`.
+    private func icon(_ h: Hit) -> (image: NSImage, key: String) {
         let key: String
-        let make: () -> NSImage
+        let render: IconCache.Render
         switch h.kind {
         case "file":
             let ext = (h.path as NSString).pathExtension.lowercased()
             key = "ext:" + ext
-            make = { NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data) }
+            render = { IconCache.small(NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)) }
         case "folder":
             key = "folder"
-            make = { NSWorkspace.shared.icon(for: .folder) }
+            render = { IconCache.small(NSWorkspace.shared.icon(for: .folder)) }
         default:
-            key = h.path
-            make = { NSWorkspace.shared.icon(forFile: h.path) }
+            let path = h.path
+            key = path
+            render = { IconCache.small(NSWorkspace.shared.icon(forFile: path)) }
         }
-        if let i = iconCache[key] { return i }
-        let i = Self.small(make())
-        iconCache[key] = i
-        return i
+        return (icons.icon(key, render: render), key)
     }
 
-    /// Keeps one 128-pixel picture of an icon instead of every size the system can draw it at; a cache of full icons grew by tens of megabytes.
-    private static func small(_ icon: NSImage) -> NSImage {
-        var rect = NSRect(x: 0, y: 0, width: 128, height: 128)
-        guard let cg = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return icon }
-        return NSImage(cgImage: cg, size: NSSize(width: 64, height: 64))
+    /// The icon of the app or file at `path`, for the Open with list and its Target tile.
+    private func pathIcon(_ path: String) -> (image: NSImage, key: String) {
+        (icons.icon(path) { IconCache.small(NSWorkspace.shared.icon(forFile: path)) }, path)
+    }
+
+    /// Puts icons that finished loading into the rows and tiles that asked for them; nothing else in the panel is redrawn.
+    private func iconsArrived(_ keys: Set<String>) {
+        for case let r as RowView in listStack.arrangedSubviews {
+            if let k = r.iconKey, keys.contains(k), let i = icons.image(k) { r.setIcon(i) }
+        }
+        for (pane, key) in zip(panes, tileIconKeys) {
+            if let key, keys.contains(key), let i = icons.image(key) { pane.swapIcon(i) }
+        }
     }
 
     private var subject: String { field.stringValue }
@@ -936,6 +961,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if case .clip = confirming {} else { confirming = nil }
         }
         if act == .openWith, let h = hit, openWithPath != h.path { loadOpenWith(h) }
+        tileIconKeys = [nil, nil, nil]
         panes[0].setWidth(subjectWidth)
         switch mode {
         case .text:
@@ -950,7 +976,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .emoji:
             panes[0].setEmojiTile(glyph: emojiHasEntry ? emojiItems[emojiSel].glyph : nil, query: subject, hint: subjectHint)
         default:
-            panes[0].set(icon: pluginHit ? nil : hit.map { icon($0) }, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
+            let subjectIcon = pluginHit ? nil : hit.map { icon($0) }
+            tileIconKeys[0] = subjectIcon?.key
+            panes[0].set(icon: subjectIcon?.image, text: hit?.name ?? "", query: subject, hint: subjectHint, showsField: true, symbol: pluginHit ? "puzzlepiece.extension" : hit == nil ? "magnifyingglass" : nil)
         }
         // Quit and Move to Trash turn the Action tile and its ring red from the moment they are chosen, and while they wait for a second Return.
         var waiting = false
@@ -966,7 +994,9 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         switch act {
         case .openWith where targetVisible && openWithApps.indices.contains(owIdx):
-            panes[2].set(icon: Self.small(NSWorkspace.shared.icon(forFile: openWithApps[owIdx].path)), text: Self.appName(openWithApps[owIdx]), showsField: false)
+            let targetIcon = pathIcon(openWithApps[owIdx].path)
+            tileIconKeys[2] = targetIcon.key
+            panes[2].set(icon: targetIcon.image, text: Self.appName(openWithApps[owIdx]), showsField: false)
         case .openWith where targetVisible:
             panes[2].set(icon: nil, text: "No app", showsField: false, symbol: "questionmark.app")
         default:
@@ -984,10 +1014,20 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
 
         hover.isHidden = true
-        listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for v in listStack.arrangedSubviews {
+            v.removeFromSuperview()
+            if let r = v as? RowView { shelve(r) }
+        }
         var selectedRow: RowView?
-        func add(icon: NSImage? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool, role: MouseRole? = nil) {
-            let row = RowView(theme: theme, icon: icon, leadingKeycap: leadingKeycap, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+        func add(icon: NSImage? = nil, iconKey: String? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool, role: MouseRole? = nil) {
+            let structure = RowView.structure(icon: icon, leadingKeycap: leadingKeycap, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+            let row: RowView
+            if let spare = rowPool[structure]?.popLast() {
+                spare.recycle(title: title, badge: badge, trailing: trailing, icon: icon, iconKey: iconKey, query: query)
+                row = spare
+            } else {
+                row = RowView(theme: theme, icon: icon, iconKey: iconKey, leadingKeycap: leadingKeycap, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+            }
             row.mouseRole = role
             listStack.addArrangedSubview(row)
             if selected { selectedRow = row }
@@ -1038,7 +1078,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if focus == 2 && act == .openWith {
             if let h = hit { note("Open “\(h.name)” with", color: theme.secondary) }
             for (i, u) in openWithApps.enumerated() {
-                add(icon: Self.small(NSWorkspace.shared.icon(forFile: u.path)), title: Self.appName(u), badge: i == 0 ? "Default for this file" : Self.shortPath(u.path), twoLines: true, selected: i == owIdx, role: .openWith(i))
+                let appIcon = pathIcon(u.path)
+                add(icon: appIcon.image, iconKey: appIcon.key, title: Self.appName(u), badge: i == 0 ? "Default for this file" : Self.shortPath(u.path), twoLines: true, selected: i == owIdx, role: .openWith(i))
             }
             if openWithApps.isEmpty { add(title: "No app can open this file", selected: false) }
         } else if focus == 2 && act == .alias, hit != nil {
@@ -1122,7 +1163,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                         continue
                     }
                     let trailText = h.reason == "alias" ? "alias \(field.stringValue.trimmingCharacters(in: .whitespaces))" : h.isFolder ? RowView.groupChevron : nil
-                    add(icon: icon(h), title: h.name, badge: badge(h, browsing: browsing), trailing: trailText,
+                    let resultIcon = icon(h)
+                    add(icon: resultIcon.image, iconKey: resultIcon.key, title: h.name, badge: badge(h, browsing: browsing), trailing: trailText,
                         query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel, role: .result(i))
                 }
             }
@@ -2944,6 +2986,16 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugModeButtons: Bool { modeButtonsShown && modeBarHost?.isHidden == false }
     var debugSideOpen: Bool { sideHost?.isHidden == false }
     var debugPlace: NSRect { drawnFrame }
+    /// The list's rows by identity and icon, for the rows proof.
+    var debugRowViews: [(id: ObjectIdentifier, title: String, icon: NSImage?, underlined: Bool)] {
+        listStack.arrangedSubviews.compactMap { v in
+            guard let r = v as? RowView else { return nil }
+            let a = r.titleField?.attributedStringValue
+            var underlined = false
+            a?.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: a?.length ?? 0)) { value, _, _ in if value != nil { underlined = true } }
+            return (ObjectIdentifier(r), r.title, r.currentIcon, underlined)
+        }
+    }
     var debugRowFrames: [(title: String, rect: NSRect)] {
         listStack.arrangedSubviews.compactMap { v -> (String, NSRect)? in
             guard let r = v as? RowView else { return nil }
@@ -3278,6 +3330,9 @@ final class PaneView: NSView {
         ])
     }
 
+    /// Replaces the tile's icon with the real one when it finishes loading; the tile already drew the placeholder.
+    func swapIcon(_ icon: NSImage) { iconView.image = icon }
+
     /// `query` is what the tile's text field holds and `hint` what to say while it is empty; both only when `showsField`.
     /// `subline` shows a quiet line under the name when `showsField` is false (Leader path, Action keycap hint).
     /// The letters of `query` that the name contains, in order, are underlined in it.
@@ -3483,12 +3538,20 @@ private extension NSTextField {
 final class RowView: NSView {
     /// Below the window's own size priority (500) and above a badge's (.defaultLow, 250), so a badge is cut before a title.
     static let titleResistance = NSLayoutConstraint.Priority(490)
-    let title: String
-    let badge: String?
+    private(set) var title: String
+    private(set) var badge: String?
     /// Optional 24-pt keycap in the first column (Leader mode).
     let leadingKeycap: String?
     /// The right-hand column, such as "alias sf", "0x26" or "›".
-    let trailing: String?
+    private(set) var trailing: String?
+    /// What the row's icon was asked for, so an icon that loads late finds its row; see `IconCache`.
+    private(set) var iconKey: String?
+    /// Rows with the same structure have the same views and constraints and differ only in text and icon, which is what lets the list reuse them.
+    let structure: String
+    private var iconView: NSImageView?
+    private var badgeField: NSTextField?
+    private var titleInk: NSColor = .labelColor
+    private var titleFont: NSFont = .systemFont(ofSize: 13)
     /// Whether the trailing text is a key, drawn on a small rounded cap; other trailing text (an alias row's "alias sf") stays plain.
     let keycap: Bool
     /// Set on two-line rows, to check the type and age is drawn whole.
@@ -3511,10 +3574,46 @@ final class RowView: NSView {
     /// other themes keep their own selection ink.
     static let selectedSecondaryAlpha: CGFloat = 0.82
 
-    /// `query` underlines the letters of the title that it matches, in order.
-    init(theme: Theme, icon: NSImage?, leadingKeycap: String? = nil, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
+    /// Everything that decides which views the row has and how they are coloured, as one string; the title, badge, trailing text and icon image are left out.
+    static func structure(icon: NSImage?, leadingKeycap: String?, badge: String?, trailing: String?, keycap: Bool, keys: [String], danger: Bool, action: Bool, query: String, twoLines: Bool, selected: Bool) -> String {
+        [selected, twoLines, icon != nil, icon?.isTemplate ?? false, badge != nil, badge == groupChevron, trailing != nil, trailing == groupChevron, keycap, danger, action, !query.isEmpty]
+            .map { $0 ? "1" : "0" }.joined() + "|" + (leadingKeycap ?? "") + "|" + keys.joined(separator: ",")
+    }
+
+    /// Gives a row of the same `structure` new content: only strings and the icon change, so no view is built and no constraint added.
+    func recycle(title: String, badge: String?, trailing: String?, icon: NSImage?, iconKey: String?, query: String) {
         self.title = title
         self.badge = badge
+        self.trailing = trailing
+        self.iconKey = iconKey
+        if let titleField {
+            if query.isEmpty {
+                titleField.stringValue = title
+            } else {
+                let para = NSMutableParagraphStyle()
+                para.lineBreakMode = .byTruncatingTail
+                let a = NSMutableAttributedString(string: title, attributes: [.font: titleFont, .foregroundColor: titleInk, .paragraphStyle: para])
+                PaneView.underline(query, in: a)
+                titleField.attributedStringValue = a
+            }
+        }
+        badgeField?.stringValue = badge ?? ""
+        trailingField?.stringValue = trailing ?? ""
+        if let icon { iconView?.image = icon }
+    }
+
+    func setIcon(_ image: NSImage) { iconView?.image = image }
+    var currentIcon: NSImage? { iconView?.image }
+    /// Rows built since launch (not recycled); a proof reads it to show a refresh reuses rows.
+    static var built = 0
+
+    /// `query` underlines the letters of the title that it matches, in order.
+    init(theme: Theme, icon: NSImage?, iconKey: String? = nil, leadingKeycap: String? = nil, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
+        Self.built += 1
+        self.title = title
+        self.badge = badge
+        self.iconKey = iconKey
+        self.structure = Self.structure(icon: icon, leadingKeycap: leadingKeycap, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
         self.leadingKeycap = leadingKeycap
         self.trailing = trailing
         self.isSelected = selected
@@ -3559,6 +3658,7 @@ final class RowView: NSView {
             if action || !keys.isEmpty || danger { img.contentTintColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text) }
             img.widthAnchor.constraint(equalToConstant: side).isActive = true
             img.heightAnchor.constraint(equalToConstant: side).isActive = true
+            iconView = img
             leadingView = img
         } else {
             leadingView = nil
@@ -3566,6 +3666,8 @@ final class RowView: NSView {
         let t = NSTextField(labelWithString: title)
         t.font = theme.font()
         t.textColor = ink?.text ?? (danger ? Shell.destructiveInk(theme) : theme.text)
+        titleInk = t.textColor ?? theme.text
+        titleFont = t.font ?? theme.font()
         if danger && ink == nil { t.identifier = NSUserInterfaceItemIdentifier("danger") }
         if !query.isEmpty {
             // An attributed value replaces the label's own paragraph style, whose default clips at a word; the break mode has to ride in the string.
@@ -3598,6 +3700,7 @@ final class RowView: NSView {
             b.usesSingleLineMode = true
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             subtitleField = b
+            badgeField = b
             let col = NSStackView(views: [t, b])
             col.orientation = .vertical
             col.alignment = .leading
@@ -3615,6 +3718,7 @@ final class RowView: NSView {
             b.maximumNumberOfLines = 1
             b.usesSingleLineMode = true
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            badgeField = b
             views.append(b)
         }
         let s = NSStackView(views: views)
