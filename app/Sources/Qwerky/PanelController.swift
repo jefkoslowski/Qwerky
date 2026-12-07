@@ -921,8 +921,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         revealToken += 1
         guard !listRevealed else { return }
         listRevealed = true
-        refresh(animated: false)
-        if panel.isVisible && listPause > 0 { fadeListIn() }
+        // No results is never held, so its rows may already be on screen when the pause ends. Fading them in from 0 would blink them out, and
+        // refreshing without animation would snap a tray glide still running; only a list the pause kept hidden fades in.
+        let drawn = listWasShown
+        refresh(animated: drawn)
+        if panel.isVisible && listPause > 0 && !drawn { fadeListIn() }
     }
 
     /// Restarts the wait after a key; the list appears `listPause` after the last one.
@@ -1446,6 +1449,11 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var debugSheetSpoken: String { sheet.accessibilityHelp() ?? "" }
     var debugSheetLabel: String { sheet.accessibilityLabel() ?? "" }
     var debugListDrawn: Bool { listHost?.isHidden == false && listHost?.alphaValue ?? 0 > 0 }
+    /// The list's opacity on screen this moment, mid-fade included (the surface's opacity times its rows'); 0 while it is hidden.
+    var debugListOpacity: Float {
+        guard let host = listHost, !host.isHidden else { return 0 }
+        return [host, listStack].reduce(1) { $0 * ($1.layer.map { $0.presentation()?.opacity ?? $0.opacity } ?? Float($1.alphaValue)) }
+    }
     var debugMode: Mode { mode }
     /// The Subject tile's edge and whether its content fits inside it, for the tile-size proof.
     var debugTile: (edge: CGFloat, fits: Bool) { (panes[0].frame.width, panes[0].frame.height == panes[0].frame.width && panes[0].debugFits) }
