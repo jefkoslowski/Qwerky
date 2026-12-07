@@ -13,8 +13,17 @@ pub const TOTAL_NAMES: usize = 3_000_000;
 /// Their insides are not indexed. A package outside this list is indexed as a folder.
 const PACKAGES: &[&str] = &[
     "app", "framework", "bundle", "plugin", "appex", "xpc", "kext", "photoslibrary", "rtfd", "xcodeproj", "xcworkspace", "download", "pages", "numbers", "key", "sparsebundle",
-    "fcpbundle", "imovielibrary", "logicx", "band", "playground", "scptd", "dsym",
+    "fcpbundle", "imovielibrary", "logicx", "band", "playground", "scptd", "dsym", "vmwarevm", "pvm", "utm", "vbox", "tvm",
 ];
+
+/// Build and dependency folders that hold generated files nobody searches for, skipped wherever they appear.
+const BUILD_DIRS: &[&str] = &["node_modules", "DerivedData", "Pods", ".venv"];
+
+/// `st_flags` bit macOS sets on an iCloud (or other File Provider) item whose content is not on this Mac. Listing such a folder downloads it, so the walk never opens one.
+const SF_DATALESS: u32 = 0x4000_0000;
+
+/// Folder names a `.gitignore` lists, for the folders under the one holding it.
+type Ignores = std::sync::Arc<Vec<String>>;
 /// Longest name stored: lengths are 16-bit and lowercasing can lengthen a name.
 const MAX_NAME_BYTES: usize = 20_000;
 
@@ -203,7 +212,64 @@ pub fn set_skip_hidden(skip: bool) {
 }
 
 fn skipped(name: &str) -> bool {
-    (name.starts_with('.') && SKIP_HIDDEN.load(Ordering::Relaxed)) || name == "node_modules"
+    (name.starts_with('.') && SKIP_HIDDEN.load(Ordering::Relaxed)) || BUILD_DIRS.contains(&name)
+}
+
+/// Cargo's and Maven's `target` folder: only a folder named so next to the manifest is output, since `target` alone is also an ordinary name.
+fn is_target_output(parent: &Path, name: &str) -> bool {
+    name == "target" && (parent.join("Cargo.toml").exists() || parent.join("pom.xml").exists())
+}
+
+pub fn is_dataless(md: &fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        md.st_flags() & SF_DATALESS != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = md;
+        false
+    }
+}
+
+fn dir_is_dataless(dir: &Path) -> bool {
+    fs::symlink_metadata(dir).map_or(false, |m| is_dataless(&m))
+}
+
+/// The plain folder names in `.gitignore` text (`build/`, `/out`, `dist`). Patterns with wildcards, a negation or an inner slash are not understood and are left out,
+/// so a folder is only ever skipped when the file names it outright.
+fn ignored_names(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('!'))
+        .map(|l| l.trim_start_matches('/').trim_end_matches('/'))
+        .filter(|l| !l.is_empty() && !l.contains(['/', '*', '?', '[', '\\']))
+        .map(String::from)
+        .collect()
+}
+
+/// `inherited` plus the names in the `.gitignore` of `dir`, if it has one.
+fn with_gitignore(dir: &Path, inherited: &Ignores) -> Ignores {
+    match fs::read_to_string(dir.join(".gitignore")) {
+        Ok(t) => {
+            let mut v = (**inherited).clone();
+            v.extend(ignored_names(&t));
+            Ignores::new(v)
+        }
+        Err(_) => inherited.clone(),
+    }
+}
+
+/// The ignored names that apply inside `dir`, from the `.gitignore` of every folder between `root` and it.
+fn ignores_at(root: &Path, dir: &Path) -> Ignores {
+    let mut ign = with_gitignore(root, &Ignores::default());
+    let mut p = root.to_path_buf();
+    for c in dir.strip_prefix(root).unwrap_or(Path::new("")).components() {
+        p.push(c);
+        ign = with_gitignore(&p, &ign);
+    }
+    ign
 }
 
 fn extension_is_package(name: &str) -> bool {
@@ -220,22 +286,27 @@ fn kind_of(name: &str, is_dir: bool) -> Kind {
     if is_dir { Kind::Folder } else { Kind::File }
 }
 
-/// Walks `root` without following symbolic links, skipping hidden names and `node_modules`.
-/// Stops after `budget` names.
+/// Walks `root` without following symbolic links, skipping hidden names, build and dependency folders and folders a `.gitignore` names, and never opening a folder
+/// whose content is only in the cloud. Stops after `budget` names.
 pub fn scan_root(root: &Path, budget: usize) -> RootIndex {
     let mut out = RootIndex::new(root, Access::Ok);
     if let Err(e) = fs::read_dir(root) {
         out.access = if e.kind() == std::io::ErrorKind::NotFound { Access::Missing } else { Access::Denied };
         return out;
     }
-    walk(&mut out, root, 0, budget);
+    walk(&mut out, root, 0, budget, Ignores::default());
     out.shrink();
     out
 }
 
-/// The indexable names directly in `dir` with their kind, and whether the walk enters them (a real folder, never a link).
-fn read_dir_names(dir: &Path) -> Vec<(String, Kind, bool)> {
-    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+/// The indexable names directly in `dir` with their kind, and whether the walk enters them (a real folder, never a link or a cloud-only folder). `ignores` is what
+/// the `.gitignore` files above `dir` name; the second result is what applies inside `dir`'s own folders.
+fn read_dir_names(dir: &Path, ignores: &Ignores) -> (Vec<(String, Kind, bool)>, Ignores) {
+    if dir_is_dataless(dir) {
+        return (Vec::new(), ignores.clone());
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return (Vec::new(), ignores.clone()) };
+    let inner = with_gitignore(dir, ignores);
     let mut v = Vec::new();
     for e in rd.flatten() {
         let Ok(name) = e.file_name().into_string() else { continue };
@@ -243,22 +314,27 @@ fn read_dir_names(dir: &Path) -> Vec<(String, Kind, bool)> {
             continue;
         }
         let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() && (inner.contains(&name) || is_target_output(dir, &name)) {
+            continue;
+        }
         // A link to a folder is listed as a folder but never entered, so a loop cannot trap the walk.
         let is_dir = ft.is_dir() || (ft.is_symlink() && fs::metadata(e.path()).map_or(false, |m| m.is_dir()));
         let kind = kind_of(&name, is_dir);
-        v.push((name, kind, ft.is_dir() && kind == Kind::Folder));
+        let cloud_only = ft.is_dir() && e.metadata().map_or(false, |m| is_dataless(&m));
+        v.push((name, kind, ft.is_dir() && kind == Kind::Folder && !cloud_only));
     }
-    v
+    (v, inner)
 }
 
 /// Adds the names under `start` (folder `dir_id` of `out`) until `out` holds `budget` names. Links are never entered, so no depth limit is needed.
-fn walk(out: &mut RootIndex, start: &Path, dir_id: u32, budget: usize) {
-    let mut stack = vec![(start.to_path_buf(), dir_id)];
-    while let Some((dir, dir_id)) = stack.pop() {
-        for (name, kind, enter) in read_dir_names(&dir) {
+fn walk(out: &mut RootIndex, start: &Path, dir_id: u32, budget: usize, ignores: Ignores) {
+    let mut stack = vec![(start.to_path_buf(), dir_id, ignores)];
+    while let Some((dir, dir_id, ignores)) = stack.pop() {
+        let (names, inner) = read_dir_names(&dir, &ignores);
+        for (name, kind, enter) in names {
             if enter {
                 out.dirs.push(Dir { parent: dir_id, name: name.as_str().into() });
-                stack.push((dir.join(&name), (out.dirs.len() - 1) as u32));
+                stack.push((dir.join(&name), (out.dirs.len() - 1) as u32, inner.clone()));
             }
             out.push(dir_id, &name, kind);
             if out.entries.len() >= budget {
@@ -275,7 +351,7 @@ pub fn rescan_dir(old: &RootIndex, changed: &Path, budget: usize) -> Option<Root
 
 /// The index of `old`'s root after the folders in `changed` were read again, all in one update: each folder's own names are replaced and the folders inside it
 /// that still exist keep what the index holds, so a folder that changes often costs one directory listing. A folder the index does not know yet, or one that is
-/// gone, stands for the nearest folder above it that exists and is known. Paths inside a hidden, `node_modules` or package folder are not read, and None means
+/// gone, stands for the nearest folder above it that exists and is known. Paths inside a hidden, build, `.gitignore`d or package folder are not read, and None means
 /// nothing was left to read.
 pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Option<RootIndex> {
     let root = old.root.as_path();
@@ -286,12 +362,26 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
         let n = c.as_os_str().to_string_lossy();
         skipped(&n) || extension_is_package(&n)
     };
+    // Whether a folder on the way to `c` is left out of the index by a `.gitignore` or as Cargo/Maven output.
+    let in_ignored_folder = |c: &Path| {
+        let rel = c.strip_prefix(root).unwrap_or(c);
+        let (mut p, mut ign) = (root.to_path_buf(), with_gitignore(root, &Ignores::default()));
+        for comp in rel.components() {
+            let name = comp.as_os_str().to_string_lossy();
+            if ign.iter().any(|n| n == &*name) || is_target_output(&p, &name) {
+                return true;
+            }
+            p.push(comp);
+            ign = with_gitignore(&p, &ign);
+        }
+        false
+    };
     // One pass over the known folders, so finding a changed path's folder costs its depth, not the number of folders.
     let by_name: std::collections::HashMap<(u32, &str), u32> = old.dirs.iter().enumerate().skip(1).map(|(i, d)| ((d.parent, &*d.name), i as u32)).collect();
     let mut targets: std::collections::BTreeMap<u32, PathBuf> = Default::default();
     for c in changed {
         let Ok(rel) = c.strip_prefix(root) else { return Some(scan_root(root, budget)) };
-        if rel.components().any(unindexed) {
+        if rel.components().any(unindexed) || in_ignored_folder(c) {
             continue;
         }
         let mut start = c.to_path_buf();
@@ -311,9 +401,10 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
     if targets.is_empty() {
         return None;
     }
-    let listings: std::collections::HashMap<u32, Vec<(String, Kind, bool)>> = targets.iter().map(|(id, path)| (*id, read_dir_names(path))).collect();
+    let listings: std::collections::HashMap<u32, (Vec<(String, Kind, bool)>, Ignores)> =
+        targets.iter().map(|(id, path)| (*id, read_dir_names(path, &ignores_at(root, path)))).collect();
     let entered: std::collections::HashMap<u32, std::collections::HashSet<&str>> =
-        listings.iter().map(|(id, l)| (*id, l.iter().filter(|(_, _, enter)| *enter).map(|(n, _, _)| n.as_str()).collect())).collect();
+        listings.iter().map(|(id, (l, _))| (*id, l.iter().filter(|(_, _, enter)| *enter).map(|(n, _, _)| n.as_str()).collect())).collect();
     // Folders are numbered after their parents, so one pass finds everything below a folder that went away.
     let mut gone = vec![false; old.dirs.len()];
     let mut new_id = vec![u32::MAX; old.dirs.len()];
@@ -336,7 +427,7 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
             out.copy_entry(old, e, new_id[e.dir as usize]);
         }
     }
-    for (tid, listing) in listings {
+    for (tid, (listing, inner)) in listings {
         let target_new = new_id[tid as usize];
         if gone[tid as usize] {
             continue;
@@ -346,7 +437,7 @@ pub fn rescan_dirs(old: &RootIndex, changed: &[PathBuf], budget: usize) -> Optio
             if enter && !had.map_or(false, |k| k.contains(name.as_str())) {
                 out.dirs.push(Dir { parent: target_new, name: name.as_str().into() });
                 let id = (out.dirs.len() - 1) as u32;
-                walk(&mut out, &targets[&tid].join(&name), id, budget);
+                walk(&mut out, &targets[&tid].join(&name), id, budget, inner.clone());
             }
             out.push(target_new, &name, kind);
         }
@@ -365,6 +456,9 @@ pub struct Child {
 
 /// The visible children of one folder, read now rather than from the index: folders first, then by name.
 pub fn children(dir: &Path) -> Vec<Child> {
+    if dir_is_dataless(dir) {
+        return Vec::new();
+    }
     let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
     let mut v: Vec<Child> = rd
         .flatten()

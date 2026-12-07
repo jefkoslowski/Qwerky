@@ -1,3 +1,4 @@
+// Intent: LAUN-107 RICE #2 - generated build folders, .gitignore names and VM bundles are not indexed; cloud-only (SF_DATALESS) folders are never opened.
 // Intent: LAUN-25 - a search for foto.png in ~/Downloads found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
 // folders can be browsed, a refused folder is reported, and learning applies to files.
 use launcher_core::files::{children, narrow, rescan_dir, rescan_dirs, scan_root as scan, Access};
@@ -237,4 +238,79 @@ fn several_changed_folders_are_read_in_one_update_even_when_one_is_inside_anothe
     for n in ["mar.png", "areia.png", "novo-na-viagem.png", "novo-no-topo.png", "foto-praia.png"] {
         assert_eq!(names.iter().filter(|x| **x == n).count(), 1, "{n}");
     }
+}
+
+fn names_in(d: &Path) -> Vec<String> {
+    scan(d, usize::MAX).names().map(String::from).collect()
+}
+
+#[test]
+fn build_and_dependency_folders_are_not_indexed() {
+    let d = downloads("build");
+    touch(&d.join("App/DerivedData/Build/foto-derived.o"));
+    touch(&d.join("App/Pods/Alamofire/foto-pod.swift"));
+    touch(&d.join("py/.venv/lib/foto-venv.py"));
+    touch(&d.join("rs/Cargo.toml"));
+    touch(&d.join("rs/target/debug/foto-rs.d"));
+    touch(&d.join("rs/src/foto-src.rs"));
+    let names = names_in(&d);
+    for n in ["foto-derived.o", "foto-pod.swift", "foto-venv.py", "foto-rs.d"] {
+        assert!(!names.iter().any(|x| x == n), "{n} {names:?}");
+    }
+    assert!(names.iter().any(|x| x == "foto-src.rs"), "{names:?}");
+}
+
+#[test]
+fn a_target_folder_is_indexed_unless_it_is_next_to_a_cargo_or_maven_manifest() {
+    let d = downloads("target");
+    touch(&d.join("Marketing/target/foto-publico.pdf"));
+    touch(&d.join("jvm/pom.xml"));
+    touch(&d.join("jvm/target/foto-jar.txt"));
+    let names = names_in(&d);
+    assert!(names.iter().any(|x| x == "foto-publico.pdf"), "{names:?}");
+    assert!(!names.iter().any(|x| x == "foto-jar.txt"), "{names:?}");
+}
+
+#[test]
+fn folders_a_gitignore_names_are_not_indexed_below_it_only() {
+    let d = downloads("gitignore");
+    touch(&d.join("site/x"));
+    fs::write(d.join("site/.gitignore"), "# build output\n/dist/\nout\n*.log\n!keep\nsrc/gen\n").unwrap();
+    touch(&d.join("site/dist/foto-dist.js"));
+    touch(&d.join("site/pages/out/foto-out.html"));
+    touch(&d.join("site/src/gen/foto-gen.rs"));
+    touch(&d.join("other/dist/foto-other.js"));
+    let names = names_in(&d);
+    for n in ["foto-dist.js", "foto-out.html"] {
+        assert!(!names.iter().any(|x| x == n), "{n} {names:?}");
+    }
+    // An inner slash is a pattern this index does not understand, so it never hides anything.
+    for n in ["foto-gen.rs", "foto-other.js"] {
+        assert!(names.iter().any(|x| x == n), "{n} {names:?}");
+    }
+}
+
+#[test]
+fn a_change_inside_a_gitignored_or_cargo_target_folder_is_not_read() {
+    let d = downloads("ignored-rescan");
+    fs::create_dir_all(d.join("rs/target/debug")).unwrap();
+    touch(&d.join("rs/Cargo.toml"));
+    fs::create_dir_all(d.join("site/dist/a")).unwrap();
+    fs::write(d.join("site/.gitignore"), "dist\n").unwrap();
+    let old = scan(&d, usize::MAX);
+    assert!(rescan_dir(&old, &d.join("rs/target/debug"), usize::MAX).is_none());
+    assert!(rescan_dir(&old, &d.join("site/dist/a"), usize::MAX).is_none());
+    assert!(rescan_dir(&old, &d.join("site"), usize::MAX).is_some());
+}
+
+#[test]
+fn virtual_machine_bundles_are_one_file_and_their_insides_are_not_listed() {
+    let d = downloads("vm");
+    touch(&d.join("Windows 11.pvm/foto-disk.hdd"));
+    touch(&d.join("Ubuntu.utm/Data/foto-img.qcow2"));
+    touch(&d.join("Mac.vmwarevm/foto-vmdk.vmdk"));
+    let hits = engine_with(&d).search("windows 11", 5);
+    assert_eq!((hits[0].name.as_str(), hits[0].kind), ("Windows 11.pvm", "file"));
+    let names = names_in(&d);
+    assert!(!names.iter().any(|x| x.starts_with("foto-disk") || x.starts_with("foto-img") || x.starts_with("foto-vmdk")), "{names:?}");
 }
