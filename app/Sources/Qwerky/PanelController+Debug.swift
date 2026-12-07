@@ -180,6 +180,11 @@ extension PanelController {
         get { listScroll.scrollerStyle }
         set { listScroll.scrollerStyle = newValue }
     }
+    /// Whether the drawn list has its vertical scroller up, and how far its rows are scrolled. The scroller autohides, so AppKit puts it up
+    /// only while the rows are taller than the scroll view; an overlay one then shows at the list's right edge when the rows scroll.
+    var debugListScroller: (shown: Bool, offset: CGFloat) {
+        (listHost?.isHidden == false && listScroll.verticalScroller?.isHidden == false, listScroll.contentView.bounds.origin.y)
+    }
     /// Every visible text the panel draws in `t`'s secondary colour, every row's badge/subtitle (selected rows may take another colour),
     /// and the keycaps' letters in its text colour (the red Delete keycap is destructive red by design, not a secondary label), with its box in window coordinates.
     func debugSecondaryLabels(_ t: Theme) -> [(text: String, rect: NSRect)] {

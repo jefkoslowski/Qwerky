@@ -141,6 +141,28 @@ extension AppDelegate {
                       panel.debugListScrollerStyle == .legacy && rows.count >= 50 && off.isEmpty,
                       "\(off.count) of \(rows.count) samples off, up to \(off.map { abs($0.short) }.max() ?? 0) pt short; legacy \(panel.debugListScrollerStyle == .legacy)")
             }
+            // While No results grows to its height after the first key with no match, no scroll bar shows at the list's right edge, with the
+            // pause and without. The bug this guards: the scroll view glided with the surface, so for those frames the rows were taller than it,
+            // it scrolled to the chosen Use … with row and its overlay scroller showed until the glide ended.
+            panel.debugListScrollerStyle = .overlay
+            for (name, file, delay) in [("after a pause", "scroller-after-pause", pause), ("as you type", "scroller-as-you-type", 0)] {
+                panel.listPause = delay
+                await fresh()
+                // "saf" has results and "safq" has none: sampling starts at "q".
+                await type("saf")
+                var frames: [(height: CGFloat, shown: Bool, offset: CGFloat)] = []
+                panel.debugKey("q", code: 0)
+                let end = Date().addingTimeInterval(0.8)
+                while Date() < end { let s = panel.debugListScroller; frames.append((panel.debugListHeight, s.shown, s.offset)); await wait(0.004) }
+                let lines = frames.map { String(format: "%.1f %@ %.1f", $0.height, $0.shown ? "up" : "hidden", $0.offset) }
+                try? ("list_height scroller offset\n" + lines.joined(separator: "\n") + "\n").write(toFile: "\(dir)/\(file).txt", atomically: true, encoding: .utf8)
+                let full = frames.last?.height ?? 0
+                let gliding = frames.filter { $0.height > 0 && $0.height < full - 0.5 }.count
+                let off = frames.filter { $0.shown || abs($0.offset) >= 0.5 }
+                check("with overlay scroll bars and results \(name), the scroll bar stays hidden and the rows unscrolled in every frame while No results grows to its height",
+                      panel.debugListWithBadges.first?.hasPrefix("No results") == true && (gliding >= 2 || !panel.moves) && off.isEmpty,
+                      "\(off.count) of \(frames.count) frames with the scroller up or the rows scrolled, up to \(off.map(\.offset).max() ?? 0) pt; \(gliding) frames mid-glide; \(panel.debugListWithBadges.first ?? "no list")")
+            }
             panel.listPause = pause
             panel.debugListScrollerStyle = style
 
