@@ -44,6 +44,7 @@ enum Wire {
         let name: String
         let version: String
         let permissions: [String]
+        let triggers: [String]
         /// "built-in" or the plugin's folder name.
         let origin: String
         /// Turned off for this session after an error or a slow answer.
