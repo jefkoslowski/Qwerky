@@ -23,6 +23,8 @@ extension NSView {
 
 /// A view whose fill and border follow the appearance of the window it is in, also when the appearance changes while it is shown.
 /// A colour resolved once, outside the window, would stay the one it had then (a light-mode fill that is invisible on a dark window).
+/// The colours given must themselves be dynamic: `withAlphaComponent` on a system colour outside drawing returns a flat colour
+/// for the appearance current then, so a tinted fill goes through `NSColor.dynamicTint`.
 final class FillView: NSView {
     var fill: NSColor { didSet { needsDisplay = true } }
     var border: NSColor? { didSet { needsDisplay = true } }

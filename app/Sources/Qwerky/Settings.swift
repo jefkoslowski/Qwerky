@@ -438,7 +438,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             stack.addArrangedSubview(r)
             r.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        let box = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 10, border: .separatorColor)
+        let box = FillView(fill: NSColor.dynamicTint(.labelColor, alpha: 0.05), radius: 10, border: .separatorColor)
         stack.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -623,6 +623,14 @@ extension SettingsController {
             let title = (c as? NSButton)?.title ?? ""
             if lbl.isEmpty && title.isEmpty { return String(describing: type(of: c)) }
             return nil
+        }
+    }
+
+    /// The background colour each FillView on the page has drawn, as sRGB components, so a proof can read what an appearance change left on screen.
+    var debugFillColors: [[CGFloat]] {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        return allViews(scroll.documentView).compactMap { $0 as? FillView }.map {
+            $0.layer?.backgroundColor?.converted(to: srgb, intent: .defaultIntent, options: nil)?.components ?? []
         }
     }
 
