@@ -61,7 +61,7 @@ fn folders_and_app_bundles_have_their_own_kinds() {
 fn an_app_that_is_in_the_app_list_is_not_listed_twice() {
     let d = downloads("dedupe");
     let mut e = engine_with(&d);
-    e.set_apps(vec![AppItem { name: "Safari Extra".into(), path: d.join("Safari Extra.app").to_string_lossy().into() }]);
+    e.set_apps(vec![AppItem { name: "Safari Extra".into(), path: d.join("Safari Extra.app").to_string_lossy().into(), ..Default::default() }]);
     assert_eq!(e.search("safari extra", 5).len(), 1);
 }
 
@@ -70,7 +70,7 @@ fn on_a_tie_the_app_comes_before_the_file() {
     let d = downloads("tie");
     touch(&d.join("NOTES"));
     let mut e = engine_with(&d);
-    e.set_apps(vec![AppItem { name: "Notes".into(), path: "/System/Applications/Notes.app".into() }]);
+    e.set_apps(vec![AppItem { name: "Notes".into(), path: "/System/Applications/Notes.app".into(), ..Default::default() }]);
     let hits = e.search("notes", 5);
     assert_eq!((hits[0].kind, hits[1].kind), ("app", "file"));
 }

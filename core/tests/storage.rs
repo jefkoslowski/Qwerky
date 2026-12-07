@@ -15,8 +15,8 @@ fn dir(name: &str) -> PathBuf {
 fn engine(store: PathBuf) -> Engine {
     let mut e = Engine::new(Some(store));
     e.set_apps(vec![
-        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into() },
-        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into() },
+        AppItem { name: "Safari".into(), path: "/Applications/Safari.app".into(), ..Default::default() },
+        AppItem { name: "Calculator".into(), path: "/System/Applications/Calculator.app".into(), ..Default::default() },
     ]);
     e
 }

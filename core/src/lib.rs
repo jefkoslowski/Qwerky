@@ -2,6 +2,7 @@
 
 pub mod ffi;
 pub mod files;
+pub mod localized;
 pub mod operators;
 pub mod plugins;
 pub mod store;
@@ -18,10 +19,12 @@ use std::path::{Path, PathBuf};
 use store::{Learned, Pair, Writer};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct AppItem {
     pub name: String,
     pub path: String,
+    /// The app's display names in other languages (from `InfoPlist.loctable`); they are matched, never shown.
+    pub localized: Vec<String>,
 }
 
 //@wire
@@ -40,6 +43,8 @@ pub struct Hit {
 struct Prepared {
     item: AppItem,
     lower: String,
+    /// Lowercase localized names; a query may match any of them.
+    localized: Vec<String>,
 }
 
 /// What Settings > Learning shows.
@@ -67,8 +72,11 @@ pub struct Engine {
     learning: bool,
 }
 
+/// Where macOS keeps Safari and other apps it updates separately from the system volume. Older releases link them from /Applications; newer ones may not.
+const CRYPTEX_APPS: &str = "/System/Cryptexes/App/System/Applications";
+
 pub fn default_roots() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices/Applications", "/System/Library/CoreServices/Finder.app"]
+    let mut v: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", CRYPTEX_APPS, "/System/Library/CoreServices/Applications", "/System/Library/CoreServices/Finder.app"]
         .iter()
         .map(PathBuf::from)
         .collect();
@@ -91,10 +99,17 @@ pub(crate) fn now() -> u64 {
 /// A root that is itself an `.app` bundle is listed directly (Finder is the only app in CoreServices worth showing).
 pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
     let mut out: Vec<AppItem> = Vec::new();
+    // The same bundle can be reached by two roots (a link in /Applications into the Cryptex); the first path seen is kept because learning is keyed by it.
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut add = |out: &mut Vec<AppItem>, stem: &str, p: &Path| {
+        if seen.insert(fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())) {
+            out.push(AppItem { name: stem.to_string(), path: p.to_string_lossy().to_string(), localized: localized::display_names(p, stem) });
+        }
+    };
     for root in roots {
         if let Some(stem) = root.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".app")) {
             if root.is_dir() {
-                out.push(AppItem { name: stem.to_string(), path: root.to_string_lossy().to_string() });
+                add(&mut out, stem, root);
             }
             continue;
         }
@@ -103,13 +118,13 @@ pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if let Some(stem) = name.strip_suffix(".app") {
-                out.push(AppItem { name: stem.to_string(), path: p.to_string_lossy().to_string() });
+                add(&mut out, stem, &p);
             } else if p.is_dir() && !name.starts_with('.') && !roots.contains(&p) {
                 if let Ok(sub) = fs::read_dir(&p) {
                     for s in sub.flatten() {
                         let sn = s.file_name().to_string_lossy().to_string();
                         if let Some(stem) = sn.strip_suffix(".app") {
-                            out.push(AppItem { name: stem.to_string(), path: s.path().to_string_lossy().to_string() });
+                            add(&mut out, stem, &s.path());
                         }
                     }
                 }
@@ -117,7 +132,6 @@ pub fn scan(roots: &[PathBuf]) -> Vec<AppItem> {
         }
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
-    out.dedup_by(|a, b| a.path == b.path);
     out
 }
 
@@ -349,7 +363,7 @@ impl Engine {
         self.app_paths = Arc::new(apps.iter().map(|a| a.path.clone()).collect());
         self.apps = apps
             .into_iter()
-            .map(|item| Prepared { lower: item.name.to_lowercase(), item })
+            .map(|item| Prepared { lower: item.name.to_lowercase(), localized: item.localized.iter().map(|n| n.to_lowercase()).collect(), item })
             .collect();
     }
 
@@ -408,7 +422,8 @@ impl Engine {
             if !filter.accepts(&format!("{}.app", p.item.name), &p.lower, files::Kind::App) {
                 continue;
             }
-            let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base_score(&q, &p.lower)) else { continue };
+            let base = std::iter::once(&p.lower).chain(&p.localized).filter_map(|n| base_score(&q, n)).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
+            let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base) else { continue };
             let Some(mtime) = filter.modified_ok(&p.item.path) else { continue };
             let score = if by_date { score + mtime as f64 } else { score };
             hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app" });
