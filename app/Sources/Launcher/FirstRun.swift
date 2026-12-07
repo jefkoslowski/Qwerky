@@ -1,54 +1,121 @@
 import AppKit
 import Carbon
+import QuartzCore
 
-/// The one-time welcome, drawn after the prototype's First run frames: no title text, the app icon and a centred heading on the first and last step,
-/// page dots, and a Continue that is the window's default button. Nothing is changed until a button in a step is pressed;
-/// closing the window at any point ends it for good.
+/// The three-step first run (Permissions, Shortcut, Try it), drawn after the canvas Version B onboarding prototype:
+/// a numbered stepper across the top, left-aligned headings and option cards, Skip always available,
+/// 14 pt / 200 ms slide transitions between steps, and an in-wizard practice checklist on the final step.
 @MainActor
 final class FirstRunController: NSObject, NSWindowDelegate {
-    enum Step: Int, CaseIterable { case welcome, permissions, hotkey, folders, done }
+    enum Step: Int, CaseIterable {
+        case permissions, shortcut, tryIt
 
-    private static let columnWidth: CGFloat = 464
+        var label: String {
+            switch self {
+            case .permissions: return "Permissions"
+            case .shortcut: return "Shortcut"
+            case .tryIt: return "Try it"
+            }
+        }
+    }
+
+    enum ShortcutChoice: Equatable {
+        case shiftCommandSpace
+        case replaceSpotlight
+        case custom(Hotkey)
+    }
+
+    private static let windowWidth: CGFloat = 640
+    private static let windowHeight: CGFloat = 520
+    private static let horizontalInset: CGFloat = 40
+    private static let contentWidth: CGFloat = windowWidth - horizontalInset * 2
+    static let slideDistance: CGFloat = 14
+    static let slideDuration: CFTimeInterval = 0.20
 
     let core: Core
     unowned let host: SettingsHost
-    /// Called once when the window ends, by Try It or by closing it; `tryIt` is true for Try It.
+    /// Called once when the window ends; `tryIt` is true when completed via Done after practicing, false on Skip or close.
     var onFinish: (_ tryIt: Bool) -> Void = { _ in }
+    /// Turns off Spotlight's ⌘Space shortcut when the person commits Replace Spotlight. Overridden in proofs to write a scratch plist.
+    var disableSpotlight: () -> Bool = { SpotlightShortcut.disable() }
+
     private(set) var window: NSWindow?
-    private(set) var step = Step.welcome
-    private let body = NSView()
+    private(set) var step = Step.permissions
+    private(set) var shortcutChoice: ShortcutChoice = .shiftCommandSpace
+    /// Status message under the Shortcut options (e.g. a recorded or taken shortcut).
+    private(set) var note = ""
+    private(set) var noteIsWarning = false
+
+    // Practice state for Step 3 (Try it).
+    private(set) var practiceQuery = ""
+    private(set) var practiceTypedSfi = false
+    private(set) var practicePressedTab = false
+    private(set) var practiceRan = false
+    private(set) var practiceFocus = 0
+
+    /// Recorded for proofs: the last step transition's horizontal slide distance and duration.
+    private(set) var lastTransition: (offset: CGFloat, duration: CFTimeInterval) = (0, 0)
+
+    private let stepperBar = NSView()
+    private let bodyContainer = NSView()
     private let footer = NSStackView()
     private var handlers: [Handler] = []
     private var finished = false
-    /// Words under the controls of the step on screen: the outcome of the last Record or Add.
-    private(set) var note = ""
     private var recording: Any?
+    private var practiceMonitor: Any?
+
+    // Live references inside Step 3 so keystrokes update the mini tray and checklist without rebuilding the whole page.
+    private var subjectTile: PracticeTileView?
+    private var actionTile: PracticeTileView?
+    private var checklistRows: [ChecklistRowView] = []
+    private var primaryFooterButton: NSButton?
 
     init(core: Core, host: SettingsHost) {
         self.core = core
         self.host = host
+        if host.prefs.hotkey == Hotkey.standard {
+            self.shortcutChoice = .shiftCommandSpace
+        } else if host.prefs.hotkey == Hotkey.spotlight {
+            self.shortcutChoice = .replaceSpotlight
+        } else {
+            self.shortcutChoice = .custom(host.prefs.hotkey)
+        }
         super.init()
     }
 
     func show() {
         if window == nil { build() }
-        go(.welcome)
+        go(.permissions, animate: false)
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
-    func go(_ s: Step) {
+    func go(_ next: Step, animate: Bool = true) {
+        let previous = step
         stopRecording()
-        step = s
+        stopPracticeMonitor()
+        step = next
         note = ""
-        render()
+        noteIsWarning = false
+        if next == .tryIt {
+            resetPractice()
+        }
+        render(slideFrom: animate && previous != next ? previous : nil)
+        if next == .tryIt {
+            installPracticeMonitor()
+        }
+    }
+
+    func skip() {
+        finish(tryIt: false)
     }
 
     func finish(tryIt: Bool) {
         guard !finished else { return }
         finished = true
         stopRecording()
+        stopPracticeMonitor()
         window?.delegate = nil
         window?.close()
         onFinish(tryIt)
@@ -56,209 +123,831 @@ final class FirstRunController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { finish(tryIt: false) }
     /// Permissions can change in System Settings while this window waits.
-    func windowDidBecomeKey(_ notification: Notification) { if step == .permissions { render() } }
+    func windowDidBecomeKey(_ notification: Notification) { if step == .permissions { render(slideFrom: nil) } }
 
     // MARK: window
 
     private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        let w = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.windowHeight),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.isMovableByWindowBackground = true
         w.isReleasedWhenClosed = false
         w.delegate = self
+
         let root = NSView()
         w.contentView = root
-        body.translatesAutoresizingMaskIntoConstraints = false
+
+        stepperBar.translatesAutoresizingMaskIntoConstraints = false
+        bodyContainer.translatesAutoresizingMaskIntoConstraints = false
+        bodyContainer.wantsLayer = true
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 8
         footer.translatesAutoresizingMaskIntoConstraints = false
-        [body, footer].forEach(root.addSubview)
+
+        [stepperBar, bodyContainer, footer].forEach(root.addSubview)
+
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 560),
-            root.heightAnchor.constraint(equalToConstant: 560),
-            body.topAnchor.constraint(equalTo: root.topAnchor, constant: 52),
-            body.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            body.widthAnchor.constraint(equalToConstant: Self.columnWidth),
-            body.heightAnchor.constraint(equalToConstant: 400),
-            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 48),
-            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -48),
-            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -32),
+            root.widthAnchor.constraint(equalToConstant: Self.windowWidth),
+            root.heightAnchor.constraint(equalToConstant: Self.windowHeight),
+
+            stepperBar.topAnchor.constraint(equalTo: root.topAnchor, constant: 46),
+            stepperBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.horizontalInset),
+            stepperBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.horizontalInset),
+            stepperBar.heightAnchor.constraint(equalToConstant: 24),
+
+            bodyContainer.topAnchor.constraint(equalTo: stepperBar.bottomAnchor, constant: 26),
+            bodyContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.horizontalInset),
+            bodyContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.horizontalInset),
+            bodyContainer.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -20),
+
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.horizontalInset),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.horizontalInset),
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -26),
+            footer.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
         ])
         window = w
     }
 
-    // MARK: steps
+    // MARK: render
 
-    private func render() {
+    private func render(slideFrom previous: Step?) {
         handlers = []
-        body.subviews.forEach { $0.removeFromSuperview() }
-        footer.arrangedSubviews.forEach { footer.removeArrangedSubview($0); $0.removeFromSuperview() }
-        let w = Self.columnWidth
+        subjectTile = nil
+        actionTile = nil
+        checklistRows = []
+        primaryFooterButton = nil
 
-        func centred(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
-            let l = Widgets.label(s, size: size, weight: weight, color: color, wrap: true, width: w)
-            l.alignment = .center
-            return l
+        rebuildStepper()
+
+        bodyContainer.subviews.forEach { $0.removeFromSuperview() }
+        let page = buildStepPage()
+        page.translatesAutoresizingMaskIntoConstraints = false
+        page.wantsLayer = true
+        bodyContainer.addSubview(page)
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            page.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            page.bottomAnchor.constraint(lessThanOrEqualTo: bodyContainer.bottomAnchor),
+        ])
+        bodyContainer.layoutSubtreeIfNeeded()
+
+        applySlideTransition(to: page, from: previous)
+        rebuildFooter()
+    }
+
+    private func applySlideTransition(to page: NSView, from previous: Step?) {
+        guard let previous, previous != step else {
+            lastTransition = (0, 0)
+            return
         }
-        func heading(_ t: String, _ sub: String) -> [NSView] { [centred(t, size: 26, weight: .bold), centred(sub, size: 13, color: .secondaryLabelColor)] }
-
-        var views: [NSView] = []
-        switch step {
-        case .welcome:
-            views = [appIcon()] + heading("Welcome to Launcher", "Open anything with a few keystrokes. It runs only on your Mac.") + [
-                feature("magnifyingglass", .systemGray, "Fast and fuzzy", "Type a few letters of an app, file or folder."),
-                feature("brain", .systemOrange, "Learns from you", "Remembers the abbreviations you use. Stored only on this Mac."),
-                feature("lock.shield", .systemGreen, "Private by design", "No account and no data collection. It only looks for new versions of itself."),
-            ]
-        case .permissions:
-            views = heading("Two permissions", "Both are optional. Nothing leaves your Mac.") + [
-                permissionRow("accessibility", .systemBlue, "Accessibility", "Lets Paste send ⌘V to the app in front. Without it Paste only copies.", state: AXIsProcessTrusted() ? "Allowed" : "Not allowed", pane: "Privacy_Accessibility"),
-                permissionRow("externaldrive", .systemGray, "Full Disk Access", "Lets Launcher search folders macOS protects, such as Mail.", state: FullDiskAccess.state, pane: "Privacy_AllFiles"),
-            ]
-        case .hotkey:
-            let k = host.prefs.hotkey
-            let box = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 12, border: recording == nil ? .separatorColor : .controlAccentColor)
-            let caps = Widgets.keycaps(k.modifierSymbols + [k.keyName], large: true)
-            caps.translatesAutoresizingMaskIntoConstraints = false
-            box.addSubview(caps)
-            NSLayoutConstraint.activate([caps.centerXAnchor.constraint(equalTo: box.centerXAnchor), caps.centerYAnchor.constraint(equalTo: box.centerYAnchor), box.widthAnchor.constraint(equalToConstant: w), box.heightAnchor.constraint(equalToConstant: 84)])
-            views = heading("Pick your hotkey", "Open Launcher from any app with this shortcut.") + [
-                box,
-                button(recording == nil ? "Record…" : "Press the new shortcut…") { [unowned self] in toggleRecording() },
-                centred(host.hotkeyOK ? Widgets.spotlightHelp : "\(k.text) is in use by another app. " + Widgets.spotlightHelp, size: 12, color: host.hotkeyOK ? .secondaryLabelColor : .systemOrange),
-                button("Open Keyboard Settings…") { Widgets.openKeyboardSettings() },
-            ]
-        case .folders:
-            let roots = core.indexRoots
-            var rows: [NSView] = roots.map(folderRow)
-            if rows.isEmpty { rows = [centred("No folders. Apps are still found.", size: 13, color: .secondaryLabelColor)] }
-            views = heading("What should it find?", "Launcher finds files and folders by name in these folders. It reads names only, never what is inside a file. macOS may ask your permission for Desktop, Documents and Downloads.") + rows + [button("Add folder…") { [unowned self] in addFolder() }]
-        case .done:
-            let k = host.prefs.hotkey
-            views = [appIcon()] + heading("You’re all set", host.hotkeyOK ? "Press \(k.text) from any app to open Launcher. Everything else is in the menu bar icon and in Settings." : "\(k.text) is in use by another app, so choose another shortcut in Settings. Everything else is in the menu bar icon.")
-            if host.hotkeyOK { views.append(Widgets.keycaps(k.modifierSymbols + [k.keyName], large: true)) }
+        if Motion.off {
+            lastTransition = (0, 0)
+            return
         }
-        if !note.isEmpty { views.append(centred(note, size: 12, color: .secondaryLabelColor)) }
+        if Motion.reduced {
+            let dur = Shell.reducedDuration
+            lastTransition = (0, dur)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = dur
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            page.layer?.add(fade, forKey: "stepFade")
+            return
+        }
+        let dir: CGFloat = step.rawValue > previous.rawValue ? 1 : -1
+        let dx = Self.slideDistance * dir
+        let dur = Self.slideDuration
+        lastTransition = (dx, dur)
 
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.setCustomSpacing(6, after: views[step == .welcome || step == .done ? 1 : 0])
-        body.addSubview(stack)
-        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: body.topAnchor), stack.centerXAnchor.constraint(equalTo: body.centerXAnchor), stack.widthAnchor.constraint(equalToConstant: w)])
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = dx
+        slide.toValue = 0
+        slide.duration = dur
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
-        footer.addArrangedSubview(dots())
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        footer.addArrangedSubview(spacer)
-        if step != .welcome { footer.addArrangedSubview(button("Back") { [unowned self] in go(Step(rawValue: step.rawValue - 1)!) }) }
-        let next = step == .done ? button("Try It") { [unowned self] in finish(tryIt: true) } : button("Continue") { [unowned self] in go(Step(rawValue: step.rawValue + 1)!) }
-        next.keyEquivalent = "\r"
-        footer.addArrangedSubview(next)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = dur
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+        let group = CAAnimationGroup()
+        group.animations = [slide, fade]
+        group.duration = dur
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        page.layer?.add(group, forKey: "stepSlide")
     }
 
-    private func appIcon() -> NSView {
-        let icon = FillView(fill: .systemPurple, radius: 19)
-        let img = NSImageView(image: NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Launcher")?.withSymbolConfiguration(.init(pointSize: 40, weight: .semibold)) ?? NSImage())
-        img.contentTintColor = .white
-        img.translatesAutoresizingMaskIntoConstraints = false
-        icon.addSubview(img)
-        NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 84), icon.heightAnchor.constraint(equalToConstant: 84), img.centerXAnchor.constraint(equalTo: icon.centerXAnchor), img.centerYAnchor.constraint(equalTo: icon.centerYAnchor)])
-        return icon
-    }
+    // MARK: stepper
 
-    private func chip(_ symbol: String, _ color: NSColor, size: CGFloat) -> NSView {
-        let c = FillView(fill: color, radius: size * 0.26)
-        let img = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size * 0.46, weight: .semibold)) ?? NSImage())
-        img.contentTintColor = .white
-        img.translatesAutoresizingMaskIntoConstraints = false
-        c.addSubview(img)
-        NSLayoutConstraint.activate([c.widthAnchor.constraint(equalToConstant: size), c.heightAnchor.constraint(equalToConstant: size), img.centerXAnchor.constraint(equalTo: c.centerXAnchor), img.centerYAnchor.constraint(equalTo: c.centerYAnchor)])
-        return c
-    }
-
-    private func texts(_ title: String, _ detail: String, width: CGFloat) -> NSStackView {
-        let s = NSStackView(views: [Widgets.label(title, weight: .semibold), Widgets.label(detail, size: 12, color: .secondaryLabelColor, wrap: true, width: width)])
-        s.orientation = .vertical
-        s.alignment = .leading
-        s.spacing = 2
-        return s
-    }
-
-    private func feature(_ symbol: String, _ color: NSColor, _ title: String, _ detail: String) -> NSView {
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [chip(symbol, color, size: 40), texts(title, detail, width: Self.columnWidth - 56), spacer])
-        row.alignment = .centerY
-        row.spacing = 16
-        // Every row spans the column, so the icons share one left edge instead of each row centring on its own text.
-        row.widthAnchor.constraint(equalToConstant: Self.columnWidth).isActive = true
-        return row
-    }
-
-    /// A long path gives way in the middle so Remove always stays in view.
-    private func folderRow(_ path: String) -> NSView {
-        let name = Widgets.label((path as NSString).abbreviatingWithTildeInPath, weight: .medium)
-        name.lineBreakMode = .byTruncatingMiddle
-        name.setContentCompressionResistancePriority(.init(250), for: .horizontal)
-        name.setContentHuggingPriority(.init(1), for: .horizontal)
-        let remove = button("Remove") { [unowned self] in removeFolder(path) }
-        remove.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let row = NSStackView(views: [name, remove])
-        row.spacing = 10
-        row.widthAnchor.constraint(equalToConstant: Self.columnWidth).isActive = true
-        return row
-    }
-
-    private func permissionRow(_ symbol: String, _ color: NSColor, _ name: String, _ what: String, state: String, pane: String) -> NSView {
-        let card = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 12, border: .separatorColor)
-        let status = Widgets.label(state, size: 12, weight: .medium, color: state == "Allowed" ? .systemGreen : .secondaryLabelColor)
-        let open = button("Open Settings…") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!) }
-        let right = NSStackView(views: [status, open])
-        right.orientation = .vertical
-        right.alignment = .trailing
-        right.spacing = 6
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [chip(symbol, color, size: 36), texts(name, what, width: 200), spacer, right])
+    private func rebuildStepper() {
+        stepperBar.subviews.forEach { $0.removeFromSuperview() }
+        let row = NSStackView()
+        row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 12
         row.translatesAutoresizingMaskIntoConstraints = false
+
+        var lines: [NSView] = []
+        for (index, st) in Step.allCases.enumerated() {
+            let completed = st.rawValue < step.rawValue
+            let active = st == step
+            let badge = stepperBadge(number: index + 1, active: active, completed: completed)
+            let label = Widgets.label(
+                st.label,
+                size: 13,
+                weight: (active || completed) ? .semibold : .regular,
+                color: (active || completed) ? .labelColor : .secondaryLabelColor
+            )
+            label.setContentHuggingPriority(.required, for: .horizontal)
+            let item = NSStackView(views: [badge, label])
+            item.orientation = .horizontal
+            item.alignment = .centerY
+            item.spacing = 8
+            row.addArrangedSubview(item)
+
+            if index < Step.allCases.count - 1 {
+                let line = FillView(fill: NSColor.labelColor.withAlphaComponent(0.18), radius: 0.5)
+                line.translatesAutoresizingMaskIntoConstraints = false
+                line.setContentHuggingPriority(.init(1), for: .horizontal)
+                NSLayoutConstraint.activate([
+                    line.heightAnchor.constraint(equalToConstant: 1),
+                    line.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+                ])
+                row.addArrangedSubview(line)
+                lines.append(line)
+            }
+        }
+        for i in 1..<lines.count {
+            lines[i].widthAnchor.constraint(equalTo: lines[0].widthAnchor).isActive = true
+        }
+
+        stepperBar.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: stepperBar.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: stepperBar.trailingAnchor),
+            row.centerYAnchor.constraint(equalTo: stepperBar.centerYAnchor),
+        ])
+    }
+
+    private func stepperBadge(number: Int, active: Bool, completed: Bool) -> NSView {
+        let size: CGFloat = 22
+        let circle: FillView
+        if completed {
+            circle = FillView(fill: .systemGreen, radius: size / 2)
+        } else if active {
+            circle = FillView(fill: .controlAccentColor, radius: size / 2)
+        } else {
+            circle = FillView(fill: .clear, radius: size / 2, border: .tertiaryLabelColor)
+            circle.layer?.borderWidth = 1
+        }
+        circle.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            circle.widthAnchor.constraint(equalToConstant: size),
+            circle.heightAnchor.constraint(equalToConstant: size),
+        ])
+        if completed {
+            let img = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Done")?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .bold)) ?? NSImage())
+            img.contentTintColor = .white
+            img.translatesAutoresizingMaskIntoConstraints = false
+            circle.addSubview(img)
+            NSLayoutConstraint.activate([
+                img.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+                img.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
+            ])
+        } else {
+            let num = Widgets.label("\(number)", size: 12, weight: active ? .semibold : .medium, color: active ? .white : .secondaryLabelColor)
+            num.translatesAutoresizingMaskIntoConstraints = false
+            circle.addSubview(num)
+            NSLayoutConstraint.activate([
+                num.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+                num.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
+            ])
+        }
+        return circle
+    }
+
+    // MARK: step pages
+
+    private func buildStepPage() -> NSView {
+        switch step {
+        case .permissions: return permissionsPage()
+        case .shortcut: return shortcutPage()
+        case .tryIt: return tryItPage()
+        }
+    }
+
+    private func pageHeading(_ title: String, _ subtitle: String) -> NSView {
+        let t = Widgets.label(title, size: 24, weight: .bold, color: .labelColor, wrap: true, width: Self.contentWidth)
+        let s = Widgets.label(subtitle, size: 13, color: .secondaryLabelColor, wrap: true, width: Self.contentWidth)
+        let stack = NSStackView(views: [t, s])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        return stack
+    }
+
+    // MARK: step 1 — Permissions
+
+    private func permissionsPage() -> NSView {
+        let axAllowed = AXIsProcessTrusted()
+        let fdaState = FullDiskAccess.state
+        let fdaAllowed = fdaState == "Allowed"
+
+        let axCard = permissionCard(
+            symbol: "hand.raised.fill",
+            iconColor: .systemBlue,
+            title: "Accessibility",
+            optionalTag: false,
+            detail: "Lets Paste put text into the app in front. Needed for Clipboard and Text.",
+            allowed: axAllowed,
+            prominentAction: true,
+            pane: "Privacy_Accessibility"
+        )
+        let fdaCard = permissionCard(
+            symbol: "externaldrive",
+            iconColor: .systemGray,
+            title: "Full Disk Access",
+            optionalTag: true,
+            detail: "Only to search folders macOS protects, such as Mail.",
+            allowed: fdaAllowed,
+            prominentAction: false,
+            pane: "Privacy_AllFiles"
+        )
+
+        let stack = NSStackView(views: [
+            pageHeading("Two permissions, both explained", "Launcher works without them. Each one turns on one thing, and nothing leaves your Mac."),
+            axCard,
+            fdaCard,
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.setCustomSpacing(20, after: stack.arrangedSubviews[0])
+        return stack
+    }
+
+    private func permissionCard(
+        symbol: String,
+        iconColor: NSColor,
+        title: String,
+        optionalTag: Bool,
+        detail: String,
+        allowed: Bool,
+        prominentAction: Bool,
+        pane: String
+    ) -> NSView {
+        let card = FillView(fill: NSColor.labelColor.withAlphaComponent(0.05), radius: 12, border: .separatorColor)
+
+        let icon = chip(symbol, iconColor, size: 36)
+
+        let titleRow = NSStackView(views: [Widgets.label(title, size: 13, weight: .semibold)])
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .firstBaseline
+        titleRow.spacing = 6
+        if optionalTag {
+            titleRow.addArrangedSubview(Widgets.label("optional", size: 12, color: .secondaryLabelColor))
+        }
+
+        let detailLabel = Widgets.label(detail, size: 12, color: .secondaryLabelColor, wrap: true, width: 350)
+        let textCol = NSStackView(views: [titleRow, detailLabel])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 3
+
+        let trailing: NSView
+        if allowed {
+            let ok = Widgets.label("Allowed", size: 12, weight: .semibold, color: .systemGreen)
+            ok.setContentHuggingPriority(.required, for: .horizontal)
+            trailing = ok
+        } else {
+            let b = button("Allow…", accessibility: "Allow \(title)") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+            }
+            if prominentAction {
+                b.bezelColor = .controlAccentColor
+            }
+            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+            trailing = b
+        }
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+
+        let row = NSStackView(views: [icon, textCol, spacer, trailing])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 14
+        row.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14), row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 12), row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            card.widthAnchor.constraint(equalToConstant: Self.columnWidth),
+            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            card.widthAnchor.constraint(equalToConstant: Self.contentWidth),
         ])
         return card
     }
 
-    /// One dot per step, the current one in the label colour.
-    private func dots() -> NSView {
-        let s = NSStackView(views: Step.allCases.map { st in
-            let d = FillView(fill: st == step ? .labelColor : .tertiaryLabelColor, radius: 3.5)
-            d.widthAnchor.constraint(equalToConstant: 7).isActive = true
-            d.heightAnchor.constraint(equalToConstant: 7).isActive = true
-            return d
-        })
-        s.spacing = 7
-        return s
+    // MARK: step 2 — Shortcut
+
+    private func shortcutPage() -> NSView {
+        let shiftCard = shortcutOptionCard(
+            choice: .shiftCommandSpace,
+            keycaps: ["⇧", "⌘", "Space"],
+            title: "Shift-Command-Space",
+            badge: "recommended",
+            detail: "Works next to Spotlight. Nothing else changes."
+        )
+        let spotlightCard = shortcutOptionCard(
+            choice: .replaceSpotlight,
+            keycaps: ["⌘", "Space"],
+            title: "Replace Spotlight",
+            badge: nil,
+            detail: "We turn off Spotlight's shortcut for you. Spotlight stays in the menu bar."
+        )
+
+        let recordTitle = recording == nil ? "Record another shortcut…" : "Press the new shortcut…"
+        let recordBtn = linkButton(recordTitle, accessibility: "Record another shortcut") { [unowned self] in
+            toggleRecording()
+        }
+
+        var views: [NSView] = [
+            pageHeading("How do you want to open Launcher?", "Pick a shortcut. You can change it later in Settings › Keyboard."),
+            shiftCard,
+            spotlightCard,
+            recordBtn,
+        ]
+
+        if case .custom(let k) = shortcutChoice {
+            let customRow = NSStackView(views: [
+                Widgets.label("Custom shortcut:", size: 12, color: .secondaryLabelColor),
+                Widgets.keycaps(k.modifierSymbols + [k.keyName]),
+            ])
+            customRow.orientation = .horizontal
+            customRow.alignment = .centerY
+            customRow.spacing = 8
+            views.append(customRow)
+        }
+
+        if !note.isEmpty {
+            let n = Widgets.label(note, size: 12, color: noteIsWarning ? .systemOrange : .secondaryLabelColor, wrap: true, width: Self.contentWidth)
+            views.append(n)
+        }
+
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.setCustomSpacing(20, after: views[0])
+        stack.setCustomSpacing(14, after: spotlightCard)
+        return stack
     }
 
-    // MARK: actions
+    private func shortcutOptionCard(
+        choice: ShortcutChoice,
+        keycaps: [String],
+        title: String,
+        badge: String?,
+        detail: String
+    ) -> NSView {
+        let selected = shortcutChoice == choice
+        let card = ClickableCardView(
+            fill: selected ? NSColor.controlAccentColor.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.05),
+            radius: 12,
+            border: selected ? .controlAccentColor : .separatorColor,
+            borderWidth: selected ? 1.5 : 0.5
+        ) { [unowned self] in
+            self.selectShortcutChoice(choice)
+        }
+        card.setAccessibilityRole(.radioButton)
+        card.setAccessibilityLabel(title)
+        card.setAccessibilityValue(selected ? 1 : 0)
 
-    /// Listens for the next combination with ⌘, ⌃ or ⌥ in it, as Settings' Record shortcut does.
+        let radio = radioIndicator(selected: selected)
+        let caps = Widgets.keycaps(keycaps)
+        caps.translatesAutoresizingMaskIntoConstraints = false
+        let capsSlot = NSView()
+        capsSlot.translatesAutoresizingMaskIntoConstraints = false
+        capsSlot.addSubview(caps)
+        NSLayoutConstraint.activate([
+            caps.leadingAnchor.constraint(equalTo: capsSlot.leadingAnchor),
+            caps.centerYAnchor.constraint(equalTo: capsSlot.centerYAnchor),
+            caps.topAnchor.constraint(greaterThanOrEqualTo: capsSlot.topAnchor),
+            caps.bottomAnchor.constraint(lessThanOrEqualTo: capsSlot.bottomAnchor),
+            capsSlot.widthAnchor.constraint(equalToConstant: 108),
+        ])
+
+        let titleRow = NSStackView(views: [Widgets.label(title, size: 13, weight: .semibold)])
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .firstBaseline
+        titleRow.spacing = 6
+        if let badge {
+            titleRow.addArrangedSubview(Widgets.label(badge, size: 12, weight: .medium, color: .controlAccentColor))
+        }
+        let detailLabel = Widgets.label(detail, size: 12, color: .secondaryLabelColor, wrap: true, width: 340)
+        let textCol = NSStackView(views: [titleRow, detailLabel])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 3
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+
+        let row = NSStackView(views: [radio, capsSlot, textCol, spacer])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 14
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            card.widthAnchor.constraint(equalToConstant: Self.contentWidth),
+        ])
+        return card
+    }
+
+    private func radioIndicator(selected: Bool) -> NSView {
+        let outer = FillView(
+            fill: selected ? .controlAccentColor : .clear,
+            radius: 9,
+            border: selected ? nil : .tertiaryLabelColor
+        )
+        if !selected { outer.layer?.borderWidth = 1.5 }
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            outer.widthAnchor.constraint(equalToConstant: 18),
+            outer.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        if selected {
+            let dot = FillView(fill: .white, radius: 3.5)
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            outer.addSubview(dot)
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 7),
+                dot.heightAnchor.constraint(equalToConstant: 7),
+                dot.centerXAnchor.constraint(equalTo: outer.centerXAnchor),
+                dot.centerYAnchor.constraint(equalTo: outer.centerYAnchor),
+            ])
+        }
+        return outer
+    }
+
+    func selectShortcutChoice(_ choice: ShortcutChoice) {
+        stopRecording()
+        shortcutChoice = choice
+        note = ""
+        noteIsWarning = false
+        render(slideFrom: nil)
+    }
+
+    /// Commits the selected shortcut on Step 2 and advances to Step 3.
+    /// Spotlight's shortcut is only modified here (never when merely highlighting or skipping).
+    @discardableResult
+    func commitShortcutAndContinue() -> Bool {
+        stopRecording()
+        switch shortcutChoice {
+        case .shiftCommandSpace:
+            if host.prefs.hotkey == Hotkey.standard && host.hotkeyOK {
+                go(.tryIt)
+                return true
+            }
+            if host.setHotkey(Hotkey.standard) {
+                go(.tryIt)
+                return true
+            }
+            note = "\(Hotkey.standard.text) is already used by another app. Record another shortcut or choose Replace Spotlight."
+            noteIsWarning = true
+            render(slideFrom: nil)
+            return false
+
+        case .replaceSpotlight:
+            let disabled = disableSpotlight()
+            if host.setHotkey(Hotkey.spotlight) {
+                go(.tryIt)
+                return true
+            }
+            note = disabled
+                ? "Spotlight's shortcut was turned off, but ⌘ Space is still held. Log out and back in, or record another shortcut."
+                : "Could not turn off Spotlight's shortcut automatically. Turn it off in System Settings › Keyboard › Keyboard Shortcuts, or record another shortcut."
+            noteIsWarning = true
+            render(slideFrom: nil)
+            return false
+
+        case .custom:
+            go(.tryIt)
+            return true
+        }
+    }
+
+    // MARK: step 3 — Try it
+
+    private func tryItPage() -> NSView {
+        let backdrop = PracticeBackdropView()
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
+
+        // Mini Version B tray with Subject and Action tiles.
+        let tray = PracticeTrayView()
+        tray.translatesAutoresizingMaskIntoConstraints = false
+
+        let subj = PracticeTileView()
+        let act = PracticeTileView()
+        subj.translatesAutoresizingMaskIntoConstraints = false
+        act.translatesAutoresizingMaskIntoConstraints = false
+        subjectTile = subj
+        actionTile = act
+
+        let tiles = NSStackView(views: [subj, act])
+        tiles.orientation = .horizontal
+        tiles.spacing = 6
+        tiles.translatesAutoresizingMaskIntoConstraints = false
+        tray.addSubview(tiles)
+        NSLayoutConstraint.activate([
+            subj.widthAnchor.constraint(equalToConstant: 102),
+            subj.heightAnchor.constraint(equalToConstant: 108),
+            act.widthAnchor.constraint(equalToConstant: 102),
+            act.heightAnchor.constraint(equalToConstant: 108),
+            tiles.leadingAnchor.constraint(equalTo: tray.leadingAnchor, constant: 8),
+            tiles.trailingAnchor.constraint(equalTo: tray.trailingAnchor, constant: -8),
+            tiles.topAnchor.constraint(equalTo: tray.topAnchor, constant: 8),
+            tiles.bottomAnchor.constraint(equalTo: tray.bottomAnchor, constant: -8),
+        ])
+
+        let items = [
+            ChecklistRowView(text: "Type sfi: Launcher finds Safari"),
+            ChecklistRowView(text: "Press ⇥ to pick a verb"),
+            ChecklistRowView(text: "Press ↵ to run it"),
+        ]
+        checklistRows = items
+        let checklist = NSStackView(views: items)
+        checklist.orientation = .vertical
+        checklist.alignment = .leading
+        checklist.spacing = 14
+        checklist.translatesAutoresizingMaskIntoConstraints = false
+
+        let contentRow = NSStackView(views: [tray, checklist])
+        contentRow.orientation = .horizontal
+        contentRow.alignment = .centerY
+        contentRow.spacing = 24
+        contentRow.translatesAutoresizingMaskIntoConstraints = false
+        backdrop.addSubview(contentRow)
+        NSLayoutConstraint.activate([
+            backdrop.widthAnchor.constraint(equalToConstant: Self.contentWidth),
+            backdrop.heightAnchor.constraint(equalToConstant: 176),
+            contentRow.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 20),
+            contentRow.trailingAnchor.constraint(lessThanOrEqualTo: backdrop.trailingAnchor, constant: -20),
+            contentRow.centerYAnchor.constraint(equalTo: backdrop.centerYAnchor),
+        ])
+
+        refreshPracticeViews(pulseAction: false)
+
+        let stack = NSStackView(views: [
+            pageHeading("Try it once", "Launcher works like a sentence: first what, then what to do with it."),
+            backdrop,
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 20
+        return stack
+    }
+
+    private func resetPractice() {
+        practiceQuery = ""
+        practiceTypedSfi = false
+        practicePressedTab = false
+        practiceRan = false
+        practiceFocus = 0
+    }
+
+    private func refreshPracticeViews(pulseAction: Bool) {
+        let safariIcon: NSImage? = {
+            if FileManager.default.fileExists(atPath: "/Applications/Safari.app") {
+                return NSWorkspace.shared.icon(forFile: "/Applications/Safari.app")
+            }
+            return NSImage(systemSymbolName: "safari.fill", accessibilityDescription: "Safari")
+        }()
+
+        if practiceTypedSfi {
+            subjectTile?.configure(
+                image: safariIcon,
+                symbol: nil,
+                title: "Safari",
+                subtitle: "sfi",
+                focused: practiceFocus == 0 && !practiceRan,
+                completed: false
+            )
+        } else {
+            subjectTile?.configure(
+                image: nil,
+                symbol: "magnifyingglass",
+                title: "Subject",
+                subtitle: practiceQuery.isEmpty ? "type sfi" : practiceQuery,
+                focused: practiceFocus == 0,
+                completed: false
+            )
+        }
+
+        if practiceRan {
+            actionTile?.configure(
+                image: nil,
+                symbol: "checkmark.circle.fill",
+                title: "Opened",
+                subtitle: "Safari",
+                focused: false,
+                completed: true
+            )
+            if pulseAction && !Motion.off && !Motion.reduced {
+                actionTile?.pulse()
+            }
+        } else {
+            actionTile?.configure(
+                image: nil,
+                symbol: "arrow.up.forward",
+                title: "Open",
+                subtitle: practiceFocus == 1 ? "↵" : "⇥",
+                focused: practiceFocus == 1,
+                completed: false
+            )
+        }
+
+        if checklistRows.count == 3 {
+            checklistRows[0].setDone(practiceTypedSfi)
+            checklistRows[1].setDone(practicePressedTab)
+            checklistRows[2].setDone(practiceRan)
+        }
+    }
+
+    private func installPracticeMonitor() {
+        stopPracticeMonitor()
+        practiceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let chars = event.charactersIgnoringModifiers ?? ""
+            let code = event.keyCode
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let handled: Bool = MainActor.assumeIsolated {
+                guard let self, self.step == .tryIt, self.window?.isKeyWindow == true else { return false }
+                return self.handlePracticeKey(characters: chars, keyCode: code, modifiers: mods)
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func stopPracticeMonitor() {
+        if let m = practiceMonitor {
+            NSEvent.removeMonitor(m)
+            practiceMonitor = nil
+        }
+    }
+
+    /// Processes a keystroke inside Step 3's practice sandbox. Returns true when consumed.
+    @discardableResult
+    func handlePracticeKey(characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+        guard step == .tryIt else { return false }
+        // Never intercept Command/Control/Option shortcuts (such as ⌘W or ⌘Q).
+        if !modifiers.intersection([.command, .control, .option]).isEmpty { return false }
+
+        if keyCode == UInt16(kVK_Tab) {
+            if practiceRan { return true }
+            if modifiers.contains(.shift) {
+                practiceFocus = 0
+                refreshPracticeViews(pulseAction: false)
+                return true
+            }
+            if practiceTypedSfi {
+                practiceFocus = 1
+                practicePressedTab = true
+                refreshPracticeViews(pulseAction: false)
+            }
+            return true
+        }
+
+        if keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter) {
+            if practiceRan {
+                finish(tryIt: true)
+                return true
+            }
+            if practiceTypedSfi && practicePressedTab {
+                practiceRan = true
+                refreshPracticeViews(pulseAction: true)
+                rebuildFooter()
+            }
+            return true
+        }
+
+        if keyCode == UInt16(kVK_Delete) {
+            if !practiceRan && !practiceQuery.isEmpty {
+                practiceQuery.removeLast()
+                if !practicePressedTab {
+                    practiceTypedSfi = practiceQuery.contains("sfi")
+                }
+                refreshPracticeViews(pulseAction: false)
+            }
+            return true
+        }
+
+        guard !practiceRan, let scalar = characters.unicodeScalars.first, CharacterSet.letters.contains(scalar) else {
+            return false
+        }
+        if practiceFocus == 0 && practiceQuery.count < 12 {
+            practiceQuery.append(String(scalar).lowercased())
+            if practiceQuery.contains("sfi") {
+                practiceTypedSfi = true
+            }
+            refreshPracticeViews(pulseAction: false)
+            return true
+        }
+        return false
+    }
+
+    // MARK: footer
+
+    private func rebuildFooter() {
+        footer.arrangedSubviews.forEach { footer.removeArrangedSubview($0); $0.removeFromSuperview() }
+
+        let counter = Widgets.label("Step \(step.rawValue + 1) of \(Step.allCases.count)", size: 12, color: .secondaryLabelColor)
+        footer.addArrangedSubview(counter)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        footer.addArrangedSubview(spacer)
+
+        if step != .permissions {
+            footer.addArrangedSubview(button("Back", accessibility: "Back") { [unowned self] in
+                go(Step(rawValue: step.rawValue - 1)!)
+            })
+        }
+
+        switch step {
+        case .permissions:
+            footer.addArrangedSubview(button("Skip", accessibility: "Skip setup") { [unowned self] in skip() })
+            let next = button("Continue", accessibility: "Continue") { [unowned self] in go(.shortcut) }
+            next.keyEquivalent = "\r"
+            footer.addArrangedSubview(next)
+            primaryFooterButton = next
+
+        case .shortcut:
+            footer.addArrangedSubview(button("Skip", accessibility: "Skip setup") { [unowned self] in skip() })
+            let next = button("Continue", accessibility: "Continue") { [unowned self] in
+                _ = commitShortcutAndContinue()
+            }
+            next.keyEquivalent = "\r"
+            footer.addArrangedSubview(next)
+            primaryFooterButton = next
+
+        case .tryIt:
+            if practiceRan {
+                let done = button("Done", accessibility: "Done") { [unowned self] in finish(tryIt: true) }
+                done.keyEquivalent = "\r"
+                footer.addArrangedSubview(done)
+                primaryFooterButton = done
+            } else {
+                // No Return keyEquivalent here so pressing ↵ during practice runs the checklist instead of skipping.
+                let skipBtn = button("Skip", accessibility: "Skip setup") { [unowned self] in skip() }
+                skipBtn.bezelColor = .controlAccentColor
+                footer.addArrangedSubview(skipBtn)
+                primaryFooterButton = skipBtn
+            }
+        }
+    }
+
+    // MARK: helpers & shortcut recording
+
+    private func chip(_ symbol: String, _ color: NSColor, size: CGFloat) -> NSView {
+        let c = FillView(fill: color, radius: size * 0.26)
+        let img = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size * 0.48, weight: .semibold)) ?? NSImage())
+        img.contentTintColor = .white
+        img.translatesAutoresizingMaskIntoConstraints = false
+        c.addSubview(img)
+        NSLayoutConstraint.activate([
+            c.widthAnchor.constraint(equalToConstant: size),
+            c.heightAnchor.constraint(equalToConstant: size),
+            img.centerXAnchor.constraint(equalTo: c.centerXAnchor),
+            img.centerYAnchor.constraint(equalTo: c.centerYAnchor),
+        ])
+        return c
+    }
+
     private func toggleRecording() {
-        if recording != nil { stopRecording(); render(); return }
+        if recording != nil { stopRecording(); render(slideFrom: nil); return }
         recording = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask), code = e.keyCode
             let used: Bool = MainActor.assumeIsolated {
                 guard let self else { return false }
-                if code == UInt16(kVK_Escape) { self.stopRecording(); self.render(); return true }
+                if code == UInt16(kVK_Escape) { self.stopRecording(); self.render(slideFrom: nil); return true }
                 let mods = Hotkey.mask(flags)
                 guard mods & UInt32(cmdKey | controlKey | optionKey) != 0 else { return false }
                 self.stopRecording()
@@ -267,50 +956,311 @@ final class FirstRunController: NSObject, NSWindowDelegate {
             }
             return used ? nil : e
         }
-        render()
+        render(slideFrom: nil)
     }
 
     private func stopRecording() {
         if let m = recording { NSEvent.removeMonitor(m); recording = nil }
     }
 
-    /// Sets the shortcut; when another app holds it, says so and keeps the old one.
+    /// Sets a custom recorded shortcut; when another app holds it, says so and keeps the old one.
     func use(_ k: Hotkey) {
-        if k == host.prefs.hotkey && host.hotkeyOK { note = "\(k.text) is already your shortcut." }
-        else if host.setHotkey(k) { note = "Shortcut set to \(k.text)." }
-        else { note = "\(k.text) is already used by another app" + (host.hotkeyOK ? ", so your shortcut stays \(host.prefs.hotkey.text). Try \(k.alternative.text)." : ". Record another shortcut.") }
-        render()
-    }
-
-    func removeFolder(_ r: String) {
-        host.change { $0.indexFolders = (($0.indexFolders ?? core.indexRoots).filter { $0 != r }) }
-        render()
-    }
-
-    func add(folders chosen: [String]) {
-        host.change { p in
-            var list = p.indexFolders ?? core.indexRoots
-            for c in chosen where !list.contains(c) { list.append(c) }
-            p.indexFolders = list
+        if k == host.prefs.hotkey && host.hotkeyOK {
+            note = "\(k.text) is already your shortcut."
+            noteIsWarning = false
+            syncChoice(for: k)
+        } else if host.setHotkey(k) {
+            note = "Shortcut set to \(k.text)."
+            noteIsWarning = false
+            syncChoice(for: k)
+        } else {
+            note = "\(k.text) is already used by another app" + (host.hotkeyOK ? ", so your shortcut stays \(host.prefs.hotkey.text). Try \(k.alternative.text)." : ". Record another shortcut.")
+            noteIsWarning = true
         }
-        render()
+        render(slideFrom: nil)
     }
 
-    private func addFolder() {
-        guard let w = window else { return }
-        let open = NSOpenPanel()
-        open.canChooseFiles = false
-        open.canChooseDirectories = true
-        open.allowsMultipleSelection = true
-        open.message = "Choose folders whose file and folder names Launcher should search"
-        open.beginSheetModal(for: w) { [unowned self] r in
-            guard r == .OK else { return }
-            add(folders: open.urls.map(\.path))
+    private func syncChoice(for k: Hotkey) {
+        if k == Hotkey.standard { shortcutChoice = .shiftCommandSpace }
+        else if k == Hotkey.spotlight { shortcutChoice = .replaceSpotlight }
+        else { shortcutChoice = .custom(k) }
+    }
+
+    private func button(_ title: String, accessibility: String? = nil, _ f: @escaping () -> Void) -> NSButton {
+        let b = Widgets.button(title, keep: { handlers.append($0) }, f)
+        if let accessibility { b.setAccessibilityLabel(accessibility) }
+        return b
+    }
+
+    private func linkButton(_ title: String, accessibility: String, _ f: @escaping () -> Void) -> NSButton {
+        let h = Handler { _ in f() }
+        handlers.append(h)
+        let b = NSButton(title: title, target: h, action: #selector(Handler.fire(_:)))
+        b.isBordered = false
+        b.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.foregroundColor: NSColor.controlAccentColor, .font: NSFont.systemFont(ofSize: 13, weight: .medium)]
+        )
+        b.setAccessibilityLabel(accessibility)
+        return b
+    }
+}
+
+// MARK: supporting views
+
+/// A rounded option card that triggers its click handler anywhere inside its bounds.
+private final class ClickableCardView: NSView {
+    private let fill: NSColor
+    private let border: NSColor?
+    private let borderWidth: CGFloat
+    private let onClick: () -> Void
+
+    init(fill: NSColor, radius: CGFloat, border: NSColor?, borderWidth: CGFloat, onClick: @escaping () -> Void) {
+        self.fill = fill
+        self.border = border
+        self.borderWidth = borderWidth
+        self.onClick = onClick
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = radius
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = border == nil ? 0 : borderWidth
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = border?.cgColor
+            layer?.borderWidth = border == nil ? 0 : borderWidth
         }
     }
 
-    private func button(_ title: String, _ f: @escaping () -> Void) -> NSButton {
-        Widgets.button(title, keep: { handlers.append($0) }, f)
+    override func mouseDown(with event: NSEvent) {
+        onClick()
+    }
+}
+
+/// Atmospheric gradient card behind the Step 3 practice mini-tray and checklist, adapting to Dark and Light appearances.
+private final class PracticeBackdropView: NSView {
+    private let gradient = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        layer?.insertSublayer(gradient, at: 0)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        gradient.frame = bounds
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            if dark {
+                gradient.colors = [
+                    NSColor(srgbRed: 0.09, green: 0.10, blue: 0.15, alpha: 1).cgColor,
+                    NSColor(srgbRed: 0.12, green: 0.14, blue: 0.24, alpha: 1).cgColor,
+                ]
+                layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
+            } else {
+                gradient.colors = [
+                    NSColor(srgbRed: 0.91, green: 0.93, blue: 0.98, alpha: 1).cgColor,
+                    NSColor(srgbRed: 0.85, green: 0.89, blue: 0.97, alpha: 1).cgColor,
+                ]
+                layer?.borderColor = NSColor.black.withAlphaComponent(0.10).cgColor
+            }
+        }
+    }
+}
+
+/// Mini tray frame behind the two practice tiles, adapting to Dark and Light appearances.
+private final class PracticeTrayView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 18
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 0.5
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = (dark ? NSColor.black.withAlphaComponent(0.28) : NSColor.white.withAlphaComponent(0.72)).cgColor
+            layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).cgColor
+        }
+    }
+}
+
+/// One mini tile inside the Step 3 practice tray, matching Version B's ring-and-fill focus style.
+@MainActor
+private final class PracticeTileView: NSView {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subLabel = NSTextField(labelWithString: "")
+    private var isFocusedTile = false
+    private var isCompletedTile = false
+    private var usesSymbol = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 13
+        layer?.cornerCurve = .continuous
+
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.alignment = .center
+        subLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        subLabel.alignment = .center
+
+        let stack = NSStackView(views: [iconView, titleLabel, subLabel])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 4
+        stack.setCustomSpacing(8, after: iconView)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 28),
+            iconView.heightAnchor.constraint(equalToConstant: 28),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(image: NSImage?, symbol: String?, title: String, subtitle: String, focused: Bool, completed: Bool) {
+        if let image {
+            iconView.image = image
+            iconView.contentTintColor = nil
+            usesSymbol = false
+        } else if let symbol {
+            iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 22, weight: .regular))
+            usesSymbol = true
+        }
+        titleLabel.stringValue = title
+        subLabel.stringValue = subtitle
+        isFocusedTile = focused
+        isCompletedTile = completed
+        needsDisplay = true
+    }
+
+    func pulse() {
+        guard let layer else { return }
+        let anim = CABasicAnimation(keyPath: "transform.scale")
+        anim.fromValue = 1.0
+        anim.toValue = 0.96
+        anim.duration = 0.06
+        anim.autoreverses = true
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(anim, forKey: "practicePulse")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            titleLabel.textColor = .labelColor
+            subLabel.textColor = .secondaryLabelColor
+            if usesSymbol {
+                iconView.contentTintColor = isCompletedTile ? .systemGreen : .labelColor
+            }
+            if isCompletedTile {
+                layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(dark ? 0.22 : 0.16).cgColor
+                layer?.borderColor = NSColor.systemGreen.cgColor
+                layer?.borderWidth = Shell.ringWidth
+            } else if isFocusedTile {
+                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(dark ? 0.22 : 0.15).cgColor
+                layer?.borderColor = NSColor.controlAccentColor.cgColor
+                layer?.borderWidth = Shell.ringWidth
+            } else {
+                layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.78)).cgColor
+                layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)).cgColor
+                layer?.borderWidth = 0.5
+            }
+        }
+    }
+}
+
+/// One checklist item in Step 3: hollow circle when pending, filled green checkmark when done.
+@MainActor
+private final class ChecklistRowView: NSView {
+    private let circle = FillView(fill: .clear, radius: 9, border: .tertiaryLabelColor)
+    private let checkIcon = NSImageView()
+    private let label: NSTextField
+    private(set) var done = false
+
+    init(text: String) {
+        self.label = Widgets.label(text, size: 13, weight: .regular, color: .labelColor)
+        super.init(frame: .zero)
+        circle.layer?.borderWidth = 1.5
+        circle.translatesAutoresizingMaskIntoConstraints = false
+        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Done")?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .bold))
+        checkIcon.contentTintColor = .white
+        checkIcon.isHidden = true
+        checkIcon.translatesAutoresizingMaskIntoConstraints = false
+        circle.addSubview(checkIcon)
+
+        let row = NSStackView(views: [circle, label])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            circle.widthAnchor.constraint(equalToConstant: 18),
+            circle.heightAnchor.constraint(equalToConstant: 18),
+            checkIcon.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+            checkIcon.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setDone(_ isDone: Bool) {
+        done = isDone
+        if isDone {
+            circle.fill = .systemGreen
+            circle.border = nil
+            circle.layer?.borderWidth = 0
+            checkIcon.isHidden = false
+            label.textColor = .secondaryLabelColor
+        } else {
+            circle.fill = .clear
+            circle.border = .tertiaryLabelColor
+            circle.layer?.borderWidth = 1.5
+            checkIcon.isHidden = true
+            label.textColor = .labelColor
+        }
     }
 }
 
@@ -326,7 +1276,7 @@ enum FullDiskAccess {
     }
 }
 
-// Hooks for the proof: they use the buttons as a person would.
+// Hooks for the proof: they drive the window as a person would.
 extension FirstRunController {
     private func allViews(_ root: NSView?) -> [NSView] { guard let root else { return [] }; return [root] + root.subviews.flatMap { allViews($0) } }
     @discardableResult func debugClick(_ title: String) -> Bool {
@@ -335,6 +1285,7 @@ extension FirstRunController {
         return true
     }
     var debugTexts: [String] { allViews(window?.contentView).compactMap { ($0 as? NSTextField)?.stringValue }.filter { !$0.isEmpty } }
+    var debugButtonTitles: [String] { allViews(window?.contentView).compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty } }
     func captureScreen(to path: String) {
         guard let w = window else { return }
         let p = Process()

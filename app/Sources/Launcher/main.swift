@@ -735,79 +735,199 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(failed == 0 ? 0 : 1)
             }
         } else if let i = args.firstIndex(of: "--first-run-proof"), args.count > i + 1 {
-            // Walks the five first-run steps and the menu bar menu over scratch folders (LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS); used by validation.
+            // Walks the three first-run steps (Permissions, Shortcut, Try it), Skip from each, both shortcut choices against a scratch
+            // Spotlight plist, the Try it practice checklist, and the menu bar menu over scratch folders (LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS).
             let dir = args[i + 1]
             panel.animates = false
             Task { @MainActor in
-                @MainActor func pause(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
+                @MainActor func pause(_ s: Double = 0.35) async { try? await Task.sleep(for: .seconds(s)) }
                 var failed = false
                 @MainActor func check(_ what: String, _ ok: Bool, _ detail: String = "") { print("\(ok ? "PASS" : "FAIL"): \(what)\(detail.isEmpty ? "" : " [\(detail)]")"); fflush(stdout); if !ok { failed = true } }
                 let configPath = Prefs.path(in: dataDir)
                 check("a fresh data folder has no config.toml, so the first run is due", !FileManager.default.fileExists(atPath: configPath))
-                // The panel hides when the app is not active, and a started-from-a-terminal proof is not always granted the focus: ask for it
-                // before each step that shows the panel (a person's click on Try It has already given it).
+                check("new install defaults to ⇧⌘Space", prefs.hotkey == Hotkey.standard && Hotkey.standard == Hotkey(key: UInt32(kVK_Space), mods: UInt32(cmdKey | shiftKey)), prefs.hotkey.text)
+                // Existing installs with ⌘Space in config.toml keep their saved shortcut.
+                let legacyToml = "hotkey_key_code = \(kVK_Space)\nhotkey_modifiers = [\"command\"]\n"
+                if case .success(let legacy) = Prefs.parse(legacyToml) {
+                    check("existing config.toml keeps its saved ⌘Space shortcut", legacy.hotkey == Hotkey.spotlight, legacy.hotkey.text)
+                } else {
+                    check("existing config.toml keeps its saved ⌘Space shortcut", false, "parse failed")
+                }
+
+                // Seed a scratch symbolic-hotkeys plist so Replace Spotlight is proved end-to-end without touching this Mac's real Spotlight setting.
+                let scratchPlist = dir + "/scratch-symbolichotkeys.plist"
+                func resetScratchPlist() {
+                    let seed: [String: Any] = [
+                        "AppleSymbolicHotKeys": [
+                            "64": ["enabled": true, "value": ["parameters": [32, 49, 1048576], "type": "standard"]],
+                            "65": ["enabled": true, "value": ["parameters": [32, 49, 1572864], "type": "standard"]],
+                        ]
+                    ]
+                    if let data = try? PropertyListSerialization.data(fromPropertyList: seed, format: .binary, options: 0) {
+                        try? data.write(to: URL(fileURLWithPath: scratchPlist), options: .atomic)
+                    }
+                }
+                func readScratchKeyEnabled(_ id: String) -> Bool? {
+                    guard let data = FileManager.default.contents(atPath: scratchPlist),
+                          let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+                          let hotkeys = root["AppleSymbolicHotKeys"] as? [String: Any],
+                          let entry = hotkeys[id] as? [String: Any] else { return nil }
+                    return entry["enabled"] as? Bool
+                }
+                func scratchKeyHasValue(_ id: String) -> Bool {
+                    guard let data = FileManager.default.contents(atPath: scratchPlist),
+                          let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+                          let hotkeys = root["AppleSymbolicHotKeys"] as? [String: Any],
+                          let entry = hotkeys[id] as? [String: Any] else { return false }
+                    return entry["value"] != nil
+                }
+                resetScratchPlist()
+
                 @MainActor func focus() { NSApp.activate(ignoringOtherApps: true) }
-                // The real start: the same closure a first launch uses.
-                startFirstRun(); focus(); await pause(0.8)
-                let f = firstRun!
-                let names = ["1-welcome", "2-permissions", "3-hotkey", "4-folders", "5-done"]
-                let titles = ["Welcome to Launcher", "Two permissions", "Pick your hotkey", "What should it find?", "You’re all set"]
+                @MainActor func resetWatchersAndConfig() {
+                    for (_, w) in indexWatchers { w.stop() }
+                    indexWatchers = [:]
+                    try? FileManager.default.removeItem(atPath: configPath)
+                }
+
+                startFirstRun(); focus(); await pause(0.6)
+                var f = firstRun!
+                f.disableSpotlight = { SpotlightShortcut.disable(plistPath: scratchPlist, activate: false) }
+
+                check("first run has exactly three steps (Permissions, Shortcut, Try it) and no folders step", FirstRunController.Step.allCases == [.permissions, .shortcut, .tryIt])
+                let names = ["1-permissions", "2-shortcut", "3-tryit"]
+                let titles = ["Two permissions, both explained", "How do you want to open Launcher?", "Try it once"]
                 for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                     f.debugSetAppearance(appearance)
-                    f.go(.welcome)
                     for (n, s) in FirstRunController.Step.allCases.enumerated() {
-                        f.go(s); await pause(0.3)
-                        check("step \(n + 1) says “\(titles[n])”", f.debugTexts.contains(titles[n]), f.debugTexts.joined(separator: " | "))
+                        f.go(s, animate: false); await pause(0.25)
+                        check("step \(n + 1) says “\(titles[n])” and offers Skip", f.debugTexts.contains(titles[n]) && f.debugButtonTitles.contains("Skip"), f.debugTexts.joined(separator: " | "))
                         f.captureScreen(to: "\(dir)/\(names[n])-\(appearance == .darkAqua ? "dark" : "light").png")
                     }
                 }
                 f.debugSetAppearance(nil)
-                f.go(.permissions)
-                let accessibility = AXIsProcessTrusted() ? "Allowed" : "Not allowed"
-                check("Permissions shows the real Accessibility and Full Disk Access states", f.debugTexts.contains("Accessibility") && f.debugTexts.contains("Full Disk Access") && f.debugTexts.contains(accessibility) && f.debugTexts.contains(FullDiskAccess.state), f.debugTexts.joined(separator: " | "))
-                check("both permissions are optional: Continue works", f.debugClick("Continue"))
-                check("Continue moved on without any permission granted", f.step == .hotkey)
-                f.go(.hotkey)
-                check("Hotkey step names Spotlight", f.debugTexts.contains { $0.contains("Spotlight") })
-                let free = Hotkey(key: UInt32(kVK_F9), mods: UInt32(controlKey | optionKey))
-                f.use(free)
-                check("a free shortcut is set and kept in config.toml", prefs.hotkey == free && hotkeyOK && (try? String(contentsOfFile: configPath, encoding: .utf8))?.contains("hotkey_key_code = \(kVK_F9)") == true, f.note)
-                // Record… as a person uses it: press the button, then the keys, which reach the window through the application.
+
+                // Step slide animation: 14 pt over 200 ms forward/back, fade-only under Reduce Motion, instant under Off.
+                f.go(.permissions, animate: false)
+                f.go(.shortcut, animate: true)
+                check("forward transition slides +14 pt over 200 ms", f.lastTransition.offset == 14 && abs(f.lastTransition.duration - 0.20) < 0.001, "\(f.lastTransition)")
+                f.go(.permissions, animate: true)
+                check("back transition slides -14 pt over 200 ms", f.lastTransition.offset == -14 && abs(f.lastTransition.duration - 0.20) < 0.001, "\(f.lastTransition)")
+                Motion.forced = true
+                f.go(.shortcut, animate: true)
+                check("Reduce Motion fades over 100 ms with no slide", f.lastTransition.offset == 0 && abs(f.lastTransition.duration - 0.10) < 0.001, "\(f.lastTransition)")
+                Motion.forced = false
+                Motion.preference = .off
+                f.go(.permissions, animate: true)
+                check("Animations Off skips step slide", f.lastTransition.offset == 0 && f.lastTransition.duration == 0, "\(f.lastTransition)")
+                Motion.preference = .full
+
+                // Step 1: Permissions.
+                f.go(.permissions, animate: false)
+                let axAllowed = AXIsProcessTrusted()
+                let fdaAllowed = FullDiskAccess.state == "Allowed"
+                check("Permissions explains Accessibility and Full Disk Access with real state",
+                      f.debugTexts.contains("Accessibility")
+                      && f.debugTexts.contains("Full Disk Access")
+                      && f.debugTexts.contains("optional")
+                      && (axAllowed ? f.debugTexts.contains("Allowed") : f.debugButtonTitles.contains("Allow…"))
+                      && (fdaAllowed ? f.debugTexts.contains("Allowed") : f.debugButtonTitles.contains("Allow…")),
+                      f.debugTexts.joined(separator: " | "))
+                check("no folder is watched while first run is open", indexWatchers.isEmpty, "\(indexWatchers.keys)")
+                check("Continue on Permissions moves to Shortcut without requiring permissions", f.debugClick("Continue") && f.step == .shortcut)
+
+                // Step 2: Shortcut — both choices + Record another shortcut.
+                check("Shortcut step points to Settings › Keyboard and defaults to Shift-Command-Space",
+                      f.debugTexts.contains { $0.contains("Settings › Keyboard") }
+                      && f.debugTexts.contains("Shift-Command-Space")
+                      && f.debugTexts.contains("recommended")
+                      && f.debugTexts.contains("Replace Spotlight")
+                      && f.shortcutChoice == .shiftCommandSpace)
+                check("Continue with Shift-Command-Space keeps Spotlight enabled and moves to Try it",
+                      f.debugClick("Continue") && f.step == .tryIt && prefs.hotkey == Hotkey.standard && readScratchKeyEnabled("64") == true)
+
+                // Go back and test Replace Spotlight against the scratch plist.
+                check("Back returns to Shortcut", f.debugClick("Back") && f.step == .shortcut)
+                f.selectShortcutChoice(.replaceSpotlight)
+                check("Replace Spotlight disables Spotlight key 64 in scratch plist while preserving key 65 and value",
+                      f.commitShortcutAndContinue()
+                      && f.step == .tryIt
+                      && prefs.hotkey == Hotkey.spotlight
+                      && readScratchKeyEnabled("64") == false
+                      && scratchKeyHasValue("64")
+                      && readScratchKeyEnabled("65") == true,
+                      "hotkey=\(prefs.hotkey.text) 64=\(String(describing: readScratchKeyEnabled("64"))) 65=\(String(describing: readScratchKeyEnabled("65"))) note=\(f.note)")
+
+                // Record another shortcut… and taken shortcut handling.
+                f.go(.shortcut, animate: false)
                 let recorded = Hotkey(key: UInt32(kVK_F8), mods: UInt32(controlKey | optionKey))
-                f.go(.hotkey)
-                check("Record… waits for the keys", f.debugClick("Record…") && f.debugTexts.contains("Press the new shortcut…"))
+                check("Record another shortcut… waits for keys", f.debugClick("Record another shortcut…") && f.debugButtonTitles.contains("Press the new shortcut…"))
                 if let w = f.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_F8)) { NSApp.sendEvent(e) }
                 await pause(0.2)
-                check("the recorded keys become the shortcut and the button is back", prefs.hotkey == recorded && f.note == "Shortcut set to \(recorded.text)." && f.debugTexts.contains("Record…"), f.note)
-                // Another registration of the same combination in this app stands for another app holding it.
+                check("recorded shortcut is saved and link resets", prefs.hotkey == recorded && f.note == "Shortcut set to \(recorded.text)." && f.debugButtonTitles.contains("Record another shortcut…"), f.note)
                 let held = Hotkey(key: UInt32(kVK_F10), mods: UInt32(controlKey | optionKey))
                 _ = hotkeys.registerItems([held])
                 f.use(held); await pause(0.2)
-                check("a taken shortcut says so and the old one stays", prefs.hotkey == recorded && f.note.contains("already used by another app") && f.note.contains(recorded.text), f.note)
-                f.captureScreen(to: "\(dir)/3-hotkey-taken.png")
+                check("taken shortcut says so and keeps the old one", prefs.hotkey == recorded && f.note.contains("already used by another app") && f.note.contains(recorded.text), f.note)
                 _ = hotkeys.registerItems(prefs.items.hotkeys.map(\.hotkey))
-                f.go(.folders)
-                let roots = core.indexRoots
-                check("the folders step lists the chosen folders", roots.allSatisfy { r in f.debugTexts.contains((r as NSString).abbreviatingWithTildeInPath) }, "\(roots)")
-                let extra = dir + "/extra-folder"
-                try? FileManager.default.createDirectory(atPath: extra, withIntermediateDirectories: true)
-                f.add(folders: [extra]); await pause(0.3)
-                check("Add folder saves the folder in index_folders", prefs.indexFolders?.contains(extra) == true && core.indexRoots.contains(extra))
-                check("no folder is read while the first run is open", indexWatchers.isEmpty, "\(indexWatchers.keys)")
-                f.captureScreen(to: "\(dir)/4-folders-added.png")
-                f.removeFolder(extra); await pause(0.2)
-                check("Remove takes it out again", prefs.indexFolders?.contains(extra) == false)
-                f.go(.done)
+
+                // Step 3: Try it — practice checklist.
+                f.go(.tryIt, animate: false); await pause(0.2)
+                check("Try it shows all three checklist instructions",
+                      f.debugTexts.contains("Type sfi: Launcher finds Safari")
+                      && f.debugTexts.contains("Press ⇥ to pick a verb")
+                      && f.debugTexts.contains("Press ↵ to run it"))
+                // Adverse: Tab and Return before typing sfi do not tick checklist items or close the window.
+                f.handlePracticeKey(characters: "\t", keyCode: UInt16(kVK_Tab))
+                f.handlePracticeKey(characters: "\r", keyCode: UInt16(kVK_Return))
+                check("Tab and Return before typing sfi do not prematurely tick or close", !f.practiceTypedSfi && !f.practicePressedTab && !f.practiceRan && firstRun != nil)
+                // Type s, f, x, Backspace, i -> Safari matched & item 1 ticked.
+                f.handlePracticeKey(characters: "s", keyCode: UInt16(kVK_ANSI_S))
+                f.handlePracticeKey(characters: "f", keyCode: UInt16(kVK_ANSI_F))
+                f.handlePracticeKey(characters: "x", keyCode: UInt16(kVK_ANSI_X))
+                f.handlePracticeKey(characters: "", keyCode: UInt16(kVK_Delete))
+                f.handlePracticeKey(characters: "i", keyCode: UInt16(kVK_ANSI_I))
+                check("typing sfi finds Safari and ticks item 1", f.practiceTypedSfi && f.debugTexts.contains("Safari"))
+                // Press Tab -> focus moves to Action tile & item 2 ticked.
+                f.handlePracticeKey(characters: "\t", keyCode: UInt16(kVK_Tab))
+                check("pressing ⇥ moves focus to Open and ticks item 2", f.practicePressedTab && f.practiceFocus == 1)
+                // Press Return -> runs inside wizard (without launching Safari) & ticks item 3, primary button becomes Done.
+                f.handlePracticeKey(characters: "\r", keyCode: UInt16(kVK_Return))
+                await pause(0.2)
+                check("pressing ↵ ticks item 3 and offers Done", f.practiceRan && f.debugButtonTitles.contains("Done") && firstRun != nil)
+                for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                    f.debugSetAppearance(appearance); await pause(0.2)
+                    f.captureScreen(to: "\(dir)/3-tryit-done-\(appearance == .darkAqua ? "dark" : "light").png")
+                }
+                f.debugSetAppearance(nil)
                 focus()
-                check("last step offers Try It", f.debugClick("Try It"), f.debugTexts.joined(separator: " | "))
-                await pause(0.5)
-                check("Try It ends the first run, shows the panel and starts reading the folders", firstRun == nil && panel.isVisible && !indexWatchers.isEmpty, "firstRun=\(firstRun == nil) panel=\(panel.isVisible) watchers=\(indexWatchers.count) active=\(NSApp.isActive)")
-                check("finishing wrote config.toml, so the first run never returns", FileManager.default.fileExists(atPath: configPath))
+                check("Done ends first run, opens panel and starts watching default folders", f.debugClick("Done"))
+                await pause(0.45)
+                check("after Done: firstRun closed, panel visible, watchers started, config.toml written",
+                      firstRun == nil && panel.isVisible && !indexWatchers.isEmpty && FileManager.default.fileExists(atPath: configPath),
+                      "firstRun=\(firstRun == nil) panel=\(panel.isVisible) watchers=\(indexWatchers.count)")
                 panel.hide()
-                // Closing the window half-way ends it as well, without Try It.
-                startFirstRun(); await pause(0.3)
-                firstRun?.window?.performClose(nil); await pause(0.3)
-                check("closing the window ends the first run without opening the panel", firstRun == nil && !panel.isVisible)
+
+                // Skip from each of the three steps + window close.
+                for skipStep in FirstRunController.Step.allCases {
+                    resetWatchersAndConfig()
+                    resetScratchPlist()
+                    startFirstRun(); focus(); await pause(0.25)
+                    f = firstRun!
+                    f.disableSpotlight = { SpotlightShortcut.disable(plistPath: scratchPlist, activate: false) }
+                    f.go(skipStep, animate: false)
+                    if skipStep == .shortcut { f.selectShortcutChoice(.replaceSpotlight) }
+                    let clicked = f.debugClick("Skip")
+                    await pause(0.25)
+                    check("Skip from \(skipStep.label) ends first run, writes config.toml, starts watchers and leaves Spotlight untouched",
+                          clicked && firstRun == nil && !panel.isVisible && !indexWatchers.isEmpty && FileManager.default.fileExists(atPath: configPath) && readScratchKeyEnabled("64") == true,
+                          "clicked=\(clicked) watchers=\(indexWatchers.count) 64=\(String(describing: readScratchKeyEnabled("64")))")
+                }
+
+                // Closing the window mid-wizard ends first run cleanly.
+                startFirstRun(); await pause(0.25)
+                firstRun?.window?.performClose(nil); await pause(0.25)
+                check("closing the window ends first run without opening the panel", firstRun == nil && !panel.isVisible)
 
                 // Menu bar menu.
                 let menu = item.menu!
@@ -818,7 +938,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 check("Open Launcher shows no key for a shortcut a menu cannot draw (\(prefs.hotkey.text))", open.keyEquivalent == "" && open.keyEquivalentModifierMask == [.control, .option], "\(open.keyEquivalent) \(open.keyEquivalentModifierMask)")
                 change { $0.hotkey = Hotkey.standard }
                 _ = hotkeys.register(Hotkey.standard)
-                check("Open Launcher shows ⌘Space with the standard shortcut", open.keyEquivalent == " " && open.keyEquivalentModifierMask == [.command], "\(open.keyEquivalent.debugDescription) \(open.keyEquivalentModifierMask)")
+                check("Open Launcher shows ⇧⌘Space with the new default shortcut", open.keyEquivalent == " " && open.keyEquivalentModifierMask == [.command, .shift], "\(open.keyEquivalent.debugDescription) \(open.keyEquivalentModifierMask)")
                 let settingsItem = menu.items.first { $0.title == "Settings…" }, quitItem = menu.items.first { $0.title == "Quit Launcher" }
                 check("Settings… has ⌘, and Quit Launcher has ⌘Q", settingsItem?.keyEquivalent == "," && quitItem?.keyEquivalent == "q" && quitItem?.keyEquivalentModifierMask == [.command])
                 change { $0.clipboardOn = true }
@@ -838,14 +958,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 var probe: EventHotKeyRef?
                 let freeNow = RegisterEventHotKey(Hotkey.standard.key, Hotkey.standard.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 7), GetApplicationEventTarget(), 0, &probe) == noErr
                 if let probe { UnregisterEventHotKey(probe) }
-                check("paused, ⌘Space can be registered by another app", freeNow)
+                check("paused, ⇧⌘Space can be registered by another app", freeNow)
                 menu.performActionForItem(at: 3)
                 check("Resume takes them back and the item reads Pause Launcher", !hotkeys.paused && hotkeys.clipboardHeld && hotkeyOK && menu.items[3].title == "Pause Launcher")
-                check("after Resume the menu shows ⌘Space and ⇧⌘V again", menu.items[0].keyEquivalent == " " && menu.items[1].keyEquivalent == "v")
+                check("after Resume the menu shows ⇧⌘Space and ⇧⌘V again", menu.items[0].keyEquivalent == " " && menu.items[1].keyEquivalent == "v")
                 var probe2: EventHotKeyRef?
                 let heldAgain = RegisterEventHotKey(Hotkey.standard.key, Hotkey.standard.mods, EventHotKeyID(signature: OSType(0x50524F42), id: 8), GetApplicationEventTarget(), 0, &probe2) != noErr
                 if let probe2 { UnregisterEventHotKey(probe2) }
-                check("after Resume, ⌘Space is held by Launcher again", heldAgain)
+                check("after Resume, ⇧⌘Space is held by Launcher again", heldAgain)
                 focus(); menu.performActionForItem(at: 0); await pause(0.4)
                 check("Open Launcher shows the panel", panel.isVisible)
                 panel.hide()

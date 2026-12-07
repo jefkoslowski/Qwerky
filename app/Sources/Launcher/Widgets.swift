@@ -27,7 +27,7 @@ final class FillView: NSView {
 /// Controls both windows that build their own pages draw the same way.
 @MainActor
 enum Widgets {
-    static let spotlightHelp = "Spotlight owns ⌘ Space by default. Record another shortcut, or turn off Spotlight's in System Settings › Keyboard › Keyboard Shortcuts. Launcher never changes Spotlight's settings."
+    static let spotlightHelp = "Spotlight owns ⌘ Space by default. Record another shortcut, or turn off Spotlight's in System Settings › Keyboard › Keyboard Shortcuts."
 
     static func openKeyboardSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)

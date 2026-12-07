@@ -11,7 +11,10 @@ struct Hotkey: Equatable, Sendable {
     var key: UInt32
     var mods: UInt32
 
-    static let standard = Hotkey(key: UInt32(kVK_Space), mods: UInt32(cmdKey))
+    /// Default global shortcut for new installs: Shift-Command-Space (works alongside Spotlight).
+    static let standard = Hotkey(key: UInt32(kVK_Space), mods: UInt32(cmdKey | shiftKey))
+    /// Spotlight's built-in shortcut: Command-Space, used when the person chooses Replace Spotlight.
+    static let spotlight = Hotkey(key: UInt32(kVK_Space), mods: UInt32(cmdKey))
     /// What to offer when the chosen combination belongs to another app.
     /// ⌘ becomes ⌃ (⌘ Space → ⌃ Space), then ⌃ becomes ⌥, and a shortcut with neither gains ⌃.
     var alternative: Hotkey {
@@ -196,5 +199,62 @@ final class HotkeyCenter {
             if RegisterEventHotKey(old.key, old.mods, id, GetApplicationEventTarget(), 0, &back) == noErr { ref = back }
         }
         return false
+    }
+}
+
+/// Turns off macOS's built-in Spotlight ⌘Space shortcut (symbolic hotkey 64) in `com.apple.symbolichotkeys`.
+/// Proofs pass a scratch plist path with `activate: false` so this Mac's real Spotlight setting is never touched.
+enum SpotlightShortcut {
+    static let keyID = "64"
+    static let domain = "com.apple.symbolichotkeys"
+    static let activatePath = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+
+    @discardableResult
+    static func disable(plistPath: String? = nil, activate: Bool = true) -> Bool {
+        if let plistPath { return disableInFile(plistPath) }
+        var root = (CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain as CFString) as? [String: Any]) ?? [:]
+        root[keyID] = disabledEntry(from: root[keyID] as? [String: Any])
+        CFPreferencesSetAppValue("AppleSymbolicHotKeys" as CFString, root as CFPropertyList, domain as CFString)
+        let synced = CFPreferencesAppSynchronize(domain as CFString)
+        if activate { runActivateSettings() }
+        return synced
+    }
+
+    private static func disableInFile(_ path: String) -> Bool {
+        var plist: [String: Any] = [:]
+        if let data = FileManager.default.contents(atPath: path),
+           let parsed = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
+            plist = parsed
+        }
+        var hotkeys = (plist["AppleSymbolicHotKeys"] as? [String: Any]) ?? [:]
+        hotkeys[keyID] = disabledEntry(from: hotkeys[keyID] as? [String: Any])
+        plist["AppleSymbolicHotKeys"] = hotkeys
+        guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0) else { return false }
+        do {
+            try out.write(to: URL(fileURLWithPath: path), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func disabledEntry(from existing: [String: Any]?) -> [String: Any] {
+        var entry = existing ?? [:]
+        entry["enabled"] = false
+        if entry["value"] == nil {
+            entry["value"] = ["parameters": [32, 49, 1048576], "type": "standard"]
+        }
+        return entry
+    }
+
+    private static func runActivateSettings() {
+        guard FileManager.default.isExecutableFile(atPath: activatePath) else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: activatePath)
+        p.arguments = ["-u"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
     }
 }
