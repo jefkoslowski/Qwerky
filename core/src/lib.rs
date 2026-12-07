@@ -281,7 +281,8 @@ fn fuzzy(letters: &[char], ch: &[Ch]) -> Option<(f64, Vec<usize>)> {
 
 /// Match tier of the query against a name, and which of its characters matched.
 /// `lower` is the folded name that the index stores; `raw` is the name as shown, which supplies the capitals.
-fn analyze(q: &Query, lower: &str, raw: &str, want: bool) -> Option<(f64, Vec<u32>)> {
+/// `scattered` false leaves out the plain fuzzy tier: letters in order that are not all at word starts.
+fn analyze(q: &Query, lower: &str, raw: &str, want: bool, scattered: bool) -> Option<(f64, Vec<u32>)> {
     if q.q.is_empty() {
         return None;
     }
@@ -339,18 +340,28 @@ fn analyze(q: &Query, lower: &str, raw: &str, want: bool) -> Option<(f64, Vec<u3
     let (s, at) = fuzzy(&q.letters, &ch)?;
     let len = ch.len() as f64;
     let initials = q.letters.len() > 1 && at.iter().all(|&i| ch[i].start);
+    if !initials && !scattered {
+        return None;
+    }
     let tier = if initials { INITIALS_BASE } else { FUZZY_BASE };
     Some(((tier + s - len * 0.1).min(tier + 50.0), spans(&at)))
 }
 
 /// Base match tier of the query against the folded name `lower` (shown as `raw`); None when it does not match.
 pub(crate) fn base_score(q: &Query, lower: &str, raw: &str) -> Option<f64> {
-    analyze(q, lower, raw, false).map(|(s, _)| s)
+    analyze(q, lower, raw, false, true).map(|(s, _)| s)
+}
+
+/// Base match tier against a name the result never shows: an app's name in another language. Scattered letters do not match it:
+/// nothing on the row would show why it is there, and with about 35 such names per app, letters in order turn up in one of them for
+/// many words ("mail" listed ten other apps; "safe" listed Screenshot, for its Dutch name "Schermafbeelding", above a file named "Safari ...").
+pub(crate) fn hidden_name_score(q: &Query, lower: &str, raw: &str) -> Option<f64> {
+    analyze(q, lower, raw, false, false).map(|(s, _)| s)
 }
 
 /// The characters of `raw` that the query matched, as scalar positions.
 pub(crate) fn match_indices(q: &Query, lower: &str, raw: &str) -> Vec<u32> {
-    analyze(q, lower, raw, true).map(|(_, i)| i).unwrap_or_default()
+    analyze(q, lower, raw, true, true).map(|(_, i)| i).unwrap_or_default()
 }
 
 /// Frequency (capped) plus recency (decays over ~a week); never outranks a better match tier.
@@ -663,7 +674,7 @@ impl Engine {
                 continue;
             }
             let own = base_score(&q, &p.lower, &p.item.name);
-            let base = own.into_iter().chain(p.localized.iter().zip(&p.item.localized).filter_map(|(l, raw)| base_score(&q, l, raw))).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
+            let base = own.into_iter().chain(p.localized.iter().zip(&p.item.localized).filter_map(|(l, raw)| hidden_name_score(&q, l, raw))).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
             let Some((score, reason)) = score(&self.learned, &pre, &q, t, &p.item.path, base) else { continue };
             let Some(mtime) = filter.modified_ok(&p.item.path) else { continue };
             let score = if by_date { score + mtime as f64 } else { score };

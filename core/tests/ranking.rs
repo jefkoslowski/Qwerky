@@ -125,6 +125,8 @@ fn a_different_pick_in_between_resets_the_streak() {
 
 // Intent: LAUN-107 RICE #4 - a promoted longer abbreviation lifts its item for its shorter prefixes; one pick does not.
 // The control engine learns an unrelated abbreviation the same number of times, so the plain use-count boost cancels out.
+// The item is the weakest match for "ac" among this Mac's apps. The boost lifts it over the other fuzzy matches only, and a Mac
+// may have as few as two or three of those, so only the climb is asserted, not its size.
 #[test]
 fn a_learned_longer_abbreviation_boosts_its_shorter_prefix() {
     let rank = |e: &Engine, path: &str| e.search("ac", 500).iter().position(|h| h.path == path).expect("listed for ac");
@@ -138,7 +140,7 @@ fn a_learned_longer_abbreviation_boosts_its_shorter_prefix() {
     };
     assert_eq!(learned("acxyz", 1), learned("zzxyz", 1), "one pick promotes nothing");
     let (prefixed, control) = (learned("acxyz", 2), learned("zzxyz", 2));
-    assert!(prefixed + 5 < control, "two picks of acxyz should lift it for ac: rank {prefixed} against control {control}");
+    assert!(prefixed < control, "two picks of acxyz should lift it for ac: rank {prefixed} against control {control}");
 }
 
 // Intent: LAUN-107 RICE #4 - learned data saved before streaks existed keeps its promoted pairs after the format change.

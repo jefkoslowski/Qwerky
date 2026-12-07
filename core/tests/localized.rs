@@ -61,6 +61,35 @@ fn a_name_in_any_language_finds_the_app_and_shows_its_plain_name() {
     assert!(e.search("planilha", 5).is_empty());
 }
 
+/// Names as macOS 27 ships them in Screenshot.app's and Bluetooth File Exchange.app's loctables; the Dutch one carries Apple's soft hyphen.
+const SCREENSHOT: &str = r#"{
+  "nl": {"CFBundleDisplayName": "Scherm\u00ADafbeelding", "CFBundleName": "Scherm\u00ADafbeelding"},
+  "de": {"CFBundleDisplayName": "Bildschirmfoto"},
+  "pt_BR": {"CFBundleDisplayName": "Captura de Tela"},
+  "en": {"CFBundleDisplayName": "Screenshot"}
+}"#;
+const BLUETOOTH_FILE_EXCHANGE: &str = r#"{
+  "it": {"CFBundleName": "Scambio File Bluetooth"},
+  "pt_BR": {"CFBundleName": "Intercâmbio de Arquivos Bluetooth"},
+  "en": {"CFBundleName": "Bluetooth File Exchange"}
+}"#;
+
+// Intent: a defect fix. "safe" listed these two apps for the scattered s-a-f-e in "Schermafbeelding" and "Scambio File Bluetooth",
+// with nothing on their rows to say why, and pushed a file named "Safari Bookmarks ..." out of the six rows the panel shows.
+#[test]
+fn a_name_in_another_language_does_not_match_by_scattered_letters() {
+    let d = dir("scattered");
+    app_with_loctable(&d, "Screenshot", SCREENSHOT);
+    app_with_loctable(&d, "Bluetooth File Exchange", BLUETOOTH_FILE_EXCHANGE);
+    let mut e = Engine::new(None);
+    e.set_apps(scan(&[d]));
+    let names = |q: &str| e.search(q, 5).into_iter().map(|h| h.name).collect::<Vec<_>>();
+    assert_eq!(names("safe"), Vec::<String>::new());
+    // The tiers just above scattered letters still read the same names: a run inside one, and the initials of its words.
+    assert_eq!(names("afbeelding"), ["Screenshot"]);
+    assert_eq!(names("cdt"), ["Screenshot"]);
+}
+
 #[test]
 fn soft_hyphens_in_a_localized_name_do_not_hide_it() {
     let d = dir("shy");
