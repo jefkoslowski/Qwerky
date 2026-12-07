@@ -247,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Names are read in the background, so results from apps never wait. Only a normal run and the proofs that are about the index
         // read folders; the proofs read only QWERKY_INDEX_DIRS, so they refuse to run without it rather than reading the real ones.
         #if PROOFS
-        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof") || args.contains("--index-cache-proof") || args.contains("--chain-proof")
+        let indexProof = args.contains("--files-proof") || args.contains("--index-settings-proof") || args.contains("--busy-proof") || args.contains("--settings-tabs-proof") || args.contains("--settings-scroll-proof") || args.contains("--actions-proof") || args.contains("--first-run-proof") || args.contains("--drift-proof") || args.contains("--fallbacks-proof") || args.contains("--index-cache-proof") || args.contains("--chain-proof") || args.contains("--demo-proof")
         if indexProof && AppEnv.indexDirs() == nil {
             print("The index proofs need QWERKY_INDEX_DIRS, so they never read the real folders."); exit(2)
         }
@@ -1173,6 +1173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Captures About, Appearance, the menu bar glyph and the Qwerky-theme panel for review.
             if AppEnv.dataDir() == nil { print("The brand proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runBrandProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--demo-proof"), args.count > i + 1 {
+            // Plays the README demo through the real panel; `--record` also records the screen region it uses (scripts/demo-gif.sh).
+            if AppEnv.dataDir() == nil || AppEnv.indexDirs() == nil || AppEnv.logDir() == nil { print("The demo needs QWERKY_DATA_DIR, QWERKY_INDEX_DIRS and QWERKY_LOG_DIR, so it never touches real data."); exit(2) }
+            runDemoProof(dir: args[i + 1], record: args.contains("--record"))
         } else if args.contains("--enter-proof") {
             // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
             Task { @MainActor in

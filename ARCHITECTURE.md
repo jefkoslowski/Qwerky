@@ -1,6 +1,6 @@
 # Architecture
 
-Qwerky is a keyboard app launcher for macOS in two halves: a Rust core that knows what exists and what matches, and a Swift/AppKit app that draws the panel and runs what the person picks. This file is the map; `README.md` describes behaviour, and the comments at the top of each file say what that file is for.
+Qwerky is a keyboard app launcher for macOS in two halves: a Rust core that knows what exists and what matches, and a Swift/AppKit app that draws the panel and runs what the person picks. This file is the map; `docs/how-it-works.md` describes behaviour, and the comments at the top of each file say what that file is for.
 
 ```
   keys, mouse ──► Swift app (app/)                Rust core (core/)
