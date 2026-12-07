@@ -67,6 +67,7 @@ extension AppDelegate {
             await fresh()
             panel.debugPointer(.mouseMoved, at: mid(panel.debugTrayFrame ?? .zero))
             check("moving the pointer shows the mode buttons", panel.debugModeButtons)
+            await pause(0.4); panel.captureScreen(to: dir + "/mode-buttons.png")
             if let text = panel.debugModeFrames.first(where: { $0.title == "Text" }) {
                 click(mid(text.rect))
                 check("a mode button switches the panel", panel.debugMode == .text, "\(panel.debugMode)")
@@ -77,6 +78,7 @@ extension AppDelegate {
             if let hitRect {
                 panel.debugPointer(.rightMouseDown, at: mid(hitRect))
                 check("a right-click opens the glass panel", panel.debugSideOpen, "side=\(panel.debugSideOpen)")
+                await pause(0.5); panel.captureScreen(to: dir + "/right-click-panel.png")
                 click(NSPoint(x: 2, y: 2))
                 check("a click in the clear margin closes the panel and does not run the item", !panel.isVisible && opened.isEmpty, "visible=\(panel.isVisible) \(opened)")
             }

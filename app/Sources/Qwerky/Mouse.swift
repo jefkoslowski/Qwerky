@@ -44,8 +44,20 @@ final class FlippedDoc: NSView {
 /// The folder or Leader header, split into the segments a click goes back to.
 final class BreadcrumbView: NSView {
     let text: String
-    init(parts: [String], theme: Theme, folder: Bool) {
+    /// A path wider than `width` keeps its last segments and shows "…" for the ones it dropped, so the folder you are in is always readable;
+    /// the "…" goes to the last dropped segment. Each kept segment keeps its index in `parts`, which is what a click goes back to.
+    init(parts: [String], theme: Theme, folder: Bool, width: CGFloat) {
         text = parts.joined(separator: " › ")
+        let measure = { (s: String, weight: NSFont.Weight) in (s as NSString).size(withAttributes: [.font: theme.font(-2, weight: weight)]).width + 4 }
+        let sepWidth = measure(" › ", .bold)
+        var first = 0
+        let room = width - 16
+        func total(_ from: Int) -> CGFloat {
+            let kept = parts[from...].reduce(CGFloat(0)) { $0 + measure($1, .medium) } + CGFloat(parts.count - from - 1) * sepWidth
+            return from > 0 ? kept + measure("…", .medium) + sepWidth : kept
+        }
+        while first < parts.count - 1, total(first) > room { first += 1 }
+        let shown: [(label: String, index: Int)] = (first > 0 ? [("…", first - 1)] : []) + parts.enumerated().filter { $0.offset >= first }.map { ($0.element, $0.offset) }
         super.init(frame: .zero)
         let row = NSStackView()
         row.orientation = .horizontal
@@ -59,10 +71,11 @@ final class BreadcrumbView: NSView {
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(equalToConstant: Shell.captionHeight),
         ])
-        for (i, part) in parts.enumerated() {
-            if i > 0 {
+        for (n, item) in shown.enumerated() {
+            let (part, i) = (item.label, item.index)
+            if n > 0 {
                 let sep = NSTextField(labelWithString: " › ")
-                sep.font = theme.font(-2)
+                sep.font = theme.font(-2, weight: .bold)
                 sep.textColor = theme.secondary
                 row.addArrangedSubview(sep)
             }

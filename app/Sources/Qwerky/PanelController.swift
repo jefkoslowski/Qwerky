@@ -1005,7 +1005,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if confirming != nil {
             // The strip takes the list's place until Return or Esc.
         } else if mode == .leader {
-            listStack.addArrangedSubview(BreadcrumbView(parts: ["Leader"] + leaderPath.map { String($0) }, theme: theme, folder: false))
+            listStack.addArrangedSubview(BreadcrumbView(parts: ["Leader"] + leaderPath.map { String($0) }, theme: theme, folder: false, width: listWidth))
             let level = leaderLevel
             if !leaderProblems.isEmpty {
                 note(leaderProblems.prefix(2).joined(separator: "\n") + " Edit leader.txt in the data folder.", color: theme.accent, wraps: true)
@@ -1066,7 +1066,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 }
             } else if browsing {
                 let parts = trailParts()
-                if parts.isEmpty { caption(trail(), head: true) } else { listStack.addArrangedSubview(BreadcrumbView(parts: parts, theme: theme, folder: true)) }
+                if parts.isEmpty { caption(trail(), head: true) } else { listStack.addArrangedSubview(BreadcrumbView(parts: parts, theme: theme, folder: true, width: listWidth)) }
             } else if let a = pendingAlias {
                 caption("Alias “\(a)” · choose what it opens")
             } else if !hasQuery && !results.isEmpty {

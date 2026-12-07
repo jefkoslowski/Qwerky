@@ -105,7 +105,7 @@ enum Shell {
 
     /// A row or tile under the pointer, lighter than the selection so the two never look the same. Text stays the theme's own ink.
     static func hoverFill(_ t: Theme) -> NSColor {
-        t.isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.06)
+        t.isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.05)
     }
 }
 
