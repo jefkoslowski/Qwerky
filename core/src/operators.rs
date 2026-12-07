@@ -106,7 +106,7 @@ fn apply(f: &mut Filter, word: &str, now: i64) -> bool {
     }
     let Some((key, value)) = body.split_once(':') else {
         if negated {
-            f.not_words.push(body.to_lowercase());
+            f.not_words.push(crate::fold(body));
             return true;
         }
         return false;
@@ -293,5 +293,5 @@ pub fn path_hit(query: &str) -> Option<Hit> {
     let file_name = path.file_name()?.to_str()?;
     let kind = crate::files::kind_of(file_name, meta.is_dir());
     let name = if kind == Kind::App { &file_name[..file_name.len() - 4] } else { file_name };
-    Some(Hit { name: name.to_string(), path: p.clone(), score: 1_000_000.0, reason: "path", kind: kind.as_str() })
+    Some(Hit { name: name.to_string(), path: p.clone(), score: 1_000_000.0, reason: "path", kind: kind.as_str(), indices: Vec::new() })
 }

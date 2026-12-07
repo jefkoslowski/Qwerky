@@ -1083,14 +1083,14 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if let r = v as? RowView { shelve(r) }
         }
         var selectedRow: RowView?
-        func add(icon: NSImage? = nil, iconKey: String? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool, role: MouseRole? = nil) {
-            let structure = RowView.structure(icon: icon, leadingKeycap: leadingKeycap, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+        func add(icon: NSImage? = nil, iconKey: String? = nil, leadingKeycap: String? = nil, title: String, badge: String? = nil, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", indices: [Int] = [], twoLines: Bool = false, selected: Bool, role: MouseRole? = nil) {
+            let structure = RowView.structure(icon: icon, leadingKeycap: leadingKeycap, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, indices: indices, twoLines: twoLines, selected: selected)
             let row: RowView
             if let spare = rowPool[structure]?.popLast() {
-                spare.recycle(title: title, badge: badge, trailing: trailing, icon: icon, iconKey: iconKey, query: query)
+                spare.recycle(title: title, badge: badge, trailing: trailing, icon: icon, iconKey: iconKey, query: query, indices: indices)
                 row = spare
             } else {
-                row = RowView(theme: theme, icon: icon, iconKey: iconKey, leadingKeycap: leadingKeycap, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+                row = RowView(theme: theme, icon: icon, iconKey: iconKey, leadingKeycap: leadingKeycap, title: title, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, indices: indices, twoLines: twoLines, selected: selected)
             }
             row.mouseRole = role
             listStack.addArrangedSubview(row)
@@ -1240,7 +1240,7 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     let trailText = h.reason == "alias" ? "alias \(field.stringValue.trimmingCharacters(in: .whitespaces))" : h.isFolder ? RowView.groupChevron : nil
                     let resultIcon = icon(h)
                     add(icon: resultIcon.image, iconKey: resultIcon.key, title: h.name, badge: badge(h, browsing: browsing), trailing: trailText,
-                        query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), twoLines: true, selected: i == sel, role: .result(i))
+                        query: browsing ? field.stringValue : field.stringValue.trimmingCharacters(in: .whitespaces), indices: h.indices ?? [], twoLines: true, selected: i == sel, role: .result(i))
                 }
             }
         }
@@ -3701,6 +3701,19 @@ final class PaneView: NSView {
         return out
     }
 
+    /// Underlines the characters at `scalars` (Unicode scalar positions, as the core counts them); positions past the end are ignored.
+    fileprivate static func underline(scalars: [Int], in name: NSMutableAttributedString) {
+        let wanted = Set(scalars)
+        var at = 0
+        var offset = 0
+        for u in name.string.unicodeScalars {
+            let len = String(u).utf16.count
+            if wanted.contains(at) { name.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: offset, length: len)) }
+            at += 1
+            offset += len
+        }
+    }
+
     fileprivate static func underline(_ query: String, in name: NSMutableAttributedString) {
         let n = name.string as NSString
         var hits: [NSRange] = []
@@ -3812,25 +3825,25 @@ final class RowView: NSView {
     static let selectedSecondaryAlpha: CGFloat = 0.82
 
     /// Everything that decides which views the row has and how they are coloured, as one string; the title, badge, trailing text and icon image are left out.
-    static func structure(icon: NSImage?, leadingKeycap: String?, badge: String?, trailing: String?, keycap: Bool, keys: [String], danger: Bool, action: Bool, query: String, twoLines: Bool, selected: Bool) -> String {
-        [selected, twoLines, icon != nil, icon?.isTemplate ?? false, badge != nil, badge == groupChevron, trailing != nil, trailing == groupChevron, keycap, danger, action, !query.isEmpty]
+    static func structure(icon: NSImage?, leadingKeycap: String?, badge: String?, trailing: String?, keycap: Bool, keys: [String], danger: Bool, action: Bool, query: String, indices: [Int], twoLines: Bool, selected: Bool) -> String {
+        [selected, twoLines, icon != nil, icon?.isTemplate ?? false, badge != nil, badge == groupChevron, trailing != nil, trailing == groupChevron, keycap, danger, action, !query.isEmpty || !indices.isEmpty]
             .map { $0 ? "1" : "0" }.joined() + "|" + (leadingKeycap ?? "") + "|" + keys.joined(separator: ",")
     }
 
     /// Gives a row of the same `structure` new content: only strings and the icon change, so no view is built and no constraint added.
-    func recycle(title: String, badge: String?, trailing: String?, icon: NSImage?, iconKey: String?, query: String) {
+    func recycle(title: String, badge: String?, trailing: String?, icon: NSImage?, iconKey: String?, query: String, indices: [Int]) {
         self.title = title
         self.badge = badge
         self.trailing = trailing
         self.iconKey = iconKey
         if let titleField {
-            if query.isEmpty {
+            if query.isEmpty && indices.isEmpty {
                 titleField.stringValue = title
             } else {
                 let para = NSMutableParagraphStyle()
                 para.lineBreakMode = .byTruncatingTail
                 let a = NSMutableAttributedString(string: title, attributes: [.font: titleFont, .foregroundColor: titleInk, .paragraphStyle: para])
-                PaneView.underline(query, in: a)
+                if indices.isEmpty { PaneView.underline(query, in: a) } else { PaneView.underline(scalars: indices, in: a) }
                 titleField.attributedStringValue = a
             }
         }
@@ -3844,13 +3857,13 @@ final class RowView: NSView {
     /// Rows built since launch (not recycled); a proof reads it to show a refresh reuses rows.
     static var built = 0
 
-    /// `query` underlines the letters of the title that it matches, in order.
-    init(theme: Theme, icon: NSImage?, iconKey: String? = nil, leadingKeycap: String? = nil, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", twoLines: Bool = false, selected: Bool = false) {
+    /// `indices` (from the core's ranking) underline exactly the characters it matched; without them `query` underlines its letters in order.
+    init(theme: Theme, icon: NSImage?, iconKey: String? = nil, leadingKeycap: String? = nil, title: String, badge: String?, trailing: String? = nil, keycap: Bool = false, keys: [String] = [], danger: Bool = false, action: Bool = false, query: String = "", indices: [Int] = [], twoLines: Bool = false, selected: Bool = false) {
         Self.built += 1
         self.title = title
         self.badge = badge
         self.iconKey = iconKey
-        self.structure = Self.structure(icon: icon, leadingKeycap: leadingKeycap, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, twoLines: twoLines, selected: selected)
+        self.structure = Self.structure(icon: icon, leadingKeycap: leadingKeycap, badge: badge, trailing: trailing, keycap: keycap, keys: keys, danger: danger, action: action, query: query, indices: indices, twoLines: twoLines, selected: selected)
         self.leadingKeycap = leadingKeycap
         self.trailing = trailing
         self.isSelected = selected
@@ -3906,12 +3919,12 @@ final class RowView: NSView {
         titleInk = t.textColor ?? theme.text
         titleFont = t.font ?? theme.font()
         if danger && ink == nil { t.identifier = NSUserInterfaceItemIdentifier("danger") }
-        if !query.isEmpty {
+        if !query.isEmpty || !indices.isEmpty {
             // An attributed value replaces the label's own paragraph style, whose default clips at a word; the break mode has to ride in the string.
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail
             let a = NSMutableAttributedString(string: title, attributes: [.font: t.font as Any, .foregroundColor: t.textColor as Any, .paragraphStyle: para])
-            PaneView.underline(query, in: a)
+            if indices.isEmpty { PaneView.underline(query, in: a) } else { PaneView.underline(scalars: indices, in: a) }
             t.attributedStringValue = a
         }
         // A title longer than the row gives way (its end is cut). At the default 750 it would outrank the window's own size (500), and

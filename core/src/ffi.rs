@@ -220,10 +220,12 @@ pub extern "C" fn lc_browse_read(dir: *const c_char) {
 pub extern "C" fn lc_browse(dir: *const c_char, query: *const c_char, limit: usize) -> *mut c_char {
     guard("lc_browse", || cstr("[]".into()), || {
         let d = s(dir);
+        let query = s(query);
+        let q = crate::Query::new(&query);
         let hits: Vec<crate::Hit> = match &*lock(&LISTING) {
-            Some((held, kids)) if *held == d => files::narrow(kids, &s(query), limit)
+            Some((held, kids)) if *held == d => files::narrow(kids, &query, limit)
                 .into_iter()
-                .map(|(i, score)| crate::Hit { name: kids[i].name.clone(), path: kids[i].path.clone(), score, reason: "match", kind: kids[i].kind.as_str() })
+                .map(|(i, score)| crate::Hit { name: kids[i].name.clone(), path: kids[i].path.clone(), score, reason: "match", kind: kids[i].kind.as_str(), indices: crate::match_indices(&q, &kids[i].lower, &kids[i].name) })
                 .collect(),
             _ => Vec::new(),
         };

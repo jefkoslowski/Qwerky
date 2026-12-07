@@ -59,7 +59,7 @@ fn a_saved_index_loads_with_the_same_names_paths_and_search_results() {
 
     let mut e = Engine::new(None);
     e.set_root(loaded.index);
-    assert_eq!(e.search("relatorio", 3).len(), 0, "accents are not folded; same as a scan");
+    assert_eq!(e.search("relatorio", 3).len(), 1, "accents are folded; same as a scan");
     assert_eq!(e.search("relatório", 1)[0].path, d.join("Relatório 2026.pdf").to_string_lossy());
     assert_eq!(e.search("safari extra", 1)[0].kind, "app");
     assert_eq!(e.search("foto-praia", 1)[0].path, d.join("Viagem/foto-praia.png").to_string_lossy());
