@@ -118,8 +118,8 @@ fn keep_history_drops_pairs_older_than_window_and_keeps_recent_ones() {
     let store_path = d.join("learned.bin");
     let mut l = Learned::default();
     let now_day = today();
-    l.abbrev.entry("old".into()).or_default().insert("/Applications/Safari.app".into(), Pair { count: 5, day: now_day.saturating_sub(45) });
-    l.abbrev.entry("new".into()).or_default().insert("/System/Applications/Calculator.app".into(), Pair { count: 2, day: now_day.saturating_sub(5) });
+    l.abbrev.entry("old".into()).or_default().insert("/Applications/Safari.app".into(), Pair { count: 5, day: now_day.saturating_sub(45), streak: 2 });
+    l.abbrev.entry("new".into()).or_default().insert("/System/Applications/Calculator.app".into(), Pair { count: 2, day: now_day.saturating_sub(5), streak: 2 });
     fs::write(&store_path, l.encode()).unwrap();
 
     let mut e = Engine::new(Some(store_path));

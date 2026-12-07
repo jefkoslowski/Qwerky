@@ -45,6 +45,7 @@ fn choosing_safari_for_sfi_makes_sfi_return_safari_first_after_restart() {
     let mut e = engine(Some(store.clone()));
     let safari = e.search("saf", 1)[0].path.clone();
     e.learn("sfi", &safari);
+    e.learn("sfi", &safari);
     drop(e);
     let e2 = engine(Some(store));
     let hits = e2.search("sfi", 3);
@@ -94,4 +95,68 @@ fn uses_counts_choices_of_one_abbreviation_for_one_app() {
     assert_eq!(e.uses("SFI ", "/Applications/Safari.app"), 2);
     assert_eq!(e.uses("saf", "/Applications/Safari.app"), 1);
     assert_eq!(e.uses("sfi", "/Applications/Mail.app"), 0);
+}
+
+// Intent: LAUN-107 RICE #4 - an abbreviation promotes its top result only after two consecutive picks of the same item.
+#[test]
+fn one_pick_does_not_promote_but_two_consecutive_picks_do() {
+    let mut e = engine(None);
+    let safari = e.search("saf", 1)[0].path.clone();
+    e.learn("act mon", &safari);
+    assert_ne!(top(&e, "act mon"), "Safari", "one pick is not enough");
+    e.learn("act mon", &safari);
+    let hits = e.search("act mon", 3);
+    assert_eq!((hits[0].name.as_str(), hits[0].reason), ("Safari", "learned"));
+}
+
+// Intent: LAUN-107 RICE #4 - a pick of a different item in between breaks the streak.
+#[test]
+fn a_different_pick_in_between_resets_the_streak() {
+    let mut e = engine(None);
+    let safari = e.search("saf", 1)[0].path.clone();
+    let notes = e.search("notes", 1)[0].path.clone();
+    e.learn("sfq", &safari);
+    e.learn("sfq", &notes);
+    e.learn("sfq", &safari);
+    assert_ne!(e.search("sfq", 3).first().map(|h| h.reason), Some("learned"), "streak was broken");
+    e.learn("sfq", &safari);
+    assert_eq!(e.search("sfq", 3)[0].reason, "learned");
+}
+
+// Intent: LAUN-107 RICE #4 - a promoted longer abbreviation lifts its item for its shorter prefixes; one pick does not.
+// The control engine learns an unrelated abbreviation the same number of times, so the plain use-count boost cancels out.
+#[test]
+fn a_learned_longer_abbreviation_boosts_its_shorter_prefix() {
+    let rank = |e: &Engine, path: &str| e.search("ac", 500).iter().position(|h| h.path == path).expect("listed for ac");
+    let path = engine(None).search("ac", 500).last().expect("hits for ac").path.clone();
+    let learned = |abbr: &str, picks: usize| {
+        let mut e = engine(None);
+        for _ in 0..picks {
+            e.learn(abbr, &path);
+        }
+        rank(&e, &path)
+    };
+    assert_eq!(learned("acxyz", 1), learned("zzxyz", 1), "one pick promotes nothing");
+    let (prefixed, control) = (learned("acxyz", 2), learned("zzxyz", 2));
+    assert!(prefixed + 5 < control, "two picks of acxyz should lift it for ac: rank {prefixed} against control {control}");
+}
+
+// Intent: LAUN-107 RICE #4 - learned data saved before streaks existed keeps its promoted pairs after the format change.
+#[test]
+fn learned_data_from_the_previous_format_stays_promoted() {
+    let store = tmp("v1");
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    #[derive(serde::Serialize)]
+    struct P { count: u32, day: u32 }
+    #[derive(serde::Serialize)]
+    struct D { paths: Vec<String>, aliases: Vec<(String, u32)>, abbrev: Vec<(String, Vec<(u32, P)>)>, usage: Vec<(u32, launcher_core::store::Usage)> }
+    let body = postcard::to_allocvec(&D { paths: vec!["/Applications/Safari.app".into()], aliases: vec![], abbrev: vec![("sfi".into(), vec![(0, P { count: 1, day: 20000 })])], usage: vec![] }).unwrap();
+    let mut bytes = b"LRN".to_vec();
+    bytes.push(1);
+    bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+    bytes.extend_from_slice(&body);
+    std::fs::write(&store, bytes).unwrap();
+    let e = engine(Some(store));
+    let hits = e.search("sfi", 3);
+    assert_eq!((hits[0].name.as_str(), hits[0].reason), ("Safari", "learned"));
 }

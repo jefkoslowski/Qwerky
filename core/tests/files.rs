@@ -91,6 +91,7 @@ fn choosing_a_file_after_typing_an_abbreviation_makes_it_first_next_time() {
     let mut e = engine_with(&d);
     let path = d.join("Viagem/foto-praia.png").to_string_lossy().into_owned();
     e.learn("fp", &path);
+    e.learn("fp", &path);
     let hit = &e.search("fp", 3)[0];
     assert_eq!((hit.path.as_str(), hit.reason), (path.as_str(), "learned"));
 }

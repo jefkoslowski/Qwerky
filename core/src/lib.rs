@@ -12,7 +12,7 @@ pub mod theme;
 use files::{FolderStatus, RootIndex};
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -370,16 +370,39 @@ fn boost(l: &Learned, path: &str, t: u64) -> f64 {
     }
 }
 
+/// Above the gap between neighbouring match tiers but below a substring match over a fuzzy one, so a learned
+/// longer abbreviation lifts its item among weak matches of a shorter prefix without overriding a clearly better name.
+const PREFIX_BOOST: f64 = 150.0;
+
+/// Items that a promoted longer abbreviation starting with the query was chosen for: path -> boost.
+/// Computed once per search; scanning the learned abbreviations per candidate would cost an app count times a thousand.
+fn prefix_boosts<'a>(l: &'a Learned, q: &Query) -> HashMap<&'a str, f64> {
+    let mut out: HashMap<&str, f64> = HashMap::new();
+    if q.q.is_empty() {
+        return out;
+    }
+    for (abbr, m) in &l.abbrev {
+        if abbr.len() > q.q.len() && abbr.starts_with(&q.q) {
+            for (path, pair) in m {
+                if pair.promoted() {
+                    out.insert(path.as_str(), PREFIX_BOOST);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Final score and reason for one candidate whose name scored `base`.
-fn score(l: &Learned, q: &Query, t: u64, path: &str, base: Option<f64>) -> Option<(f64, &'static str)> {
+fn score(l: &Learned, pre: &HashMap<&str, f64>, q: &Query, t: u64, path: &str, base: Option<f64>) -> Option<(f64, &'static str)> {
     let (s, reason) = if l.aliases.get(&q.q).map_or(false, |p| p == path) {
         (100_000.0, "alias")
-    } else if let Some(c) = l.abbrev.get(&q.q).and_then(|m| m.get(path)) {
+    } else if let Some(c) = l.abbrev.get(&q.q).and_then(|m| m.get(path)).filter(|c| c.promoted()) {
         (10_000.0 + c.count as f64, "learned")
     } else if q.q.is_empty() {
         (0.0, "match")
     } else {
-        (base?, "match")
+        (base? + pre.get(path).copied().unwrap_or(0.0), "match")
     };
     Some((s + boost(l, path, t), reason))
 }
@@ -424,6 +447,7 @@ impl FilesView {
         let l = &*self.learned;
         // Names that learning mentions get a full path and their boost; they are few.
         let mut learned: Vec<Hit> = Vec::new();
+        let pre = prefix_boosts(l, &q);
         // Every other name scores exactly its base, so only the `limit` best are kept, best first: (score, root, index).
         let mut top: Vec<(f64, usize, usize)> = Vec::new();
         // An alias or learned abbreviation finds its file whatever the name looks like.
@@ -431,7 +455,7 @@ impl FilesView {
             .aliases
             .get(&q.q)
             .into_iter()
-            .chain(l.abbrev.get(&q.q).into_iter().flat_map(|m| m.keys()))
+            .chain(l.abbrev.get(&q.q).into_iter().flat_map(|m| m.iter().filter(|(_, p)| p.promoted()).map(|(k, _)| k)))
             .filter_map(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
             .collect();
         let order = |a: &(f64, usize, usize), b: &(f64, usize, usize)| {
@@ -457,7 +481,7 @@ impl FilesView {
                         continue;
                     }
                     let Some(mtime) = filter.modified_ok(&path) else { continue };
-                    if let Some((score, reason)) = score(l, &q, t, &path, base) {
+                    if let Some((score, reason)) = score(l, &pre, &q, t, &path, base) {
                         let score = if by_date { score + mtime as f64 } else { score };
                         learned.push(Hit { name: r.name(e).to_string(), path, score, reason, kind: e.kind.as_str(), indices: Vec::new() });
                     }
@@ -576,13 +600,14 @@ impl Engine {
         let q = Query::new(&text);
         let mut hits: Vec<Hit> = operators::path_hit(query).into_iter().collect();
         let by_date = q.q.is_empty() && filter.needs_date();
+        let pre = prefix_boosts(&self.learned, &q);
         for p in &self.apps {
             if !filter.accepts(&format!("{}.app", p.item.name), &p.lower, files::Kind::App) {
                 continue;
             }
             let own = base_score(&q, &p.lower, &p.item.name);
             let base = own.into_iter().chain(p.localized.iter().zip(&p.item.localized).filter_map(|(l, raw)| base_score(&q, l, raw))).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
-            let Some((score, reason)) = score(&self.learned, &q, t, &p.item.path, base) else { continue };
+            let Some((score, reason)) = score(&self.learned, &pre, &q, t, &p.item.path, base) else { continue };
             let Some(mtime) = filter.modified_ok(&p.item.path) else { continue };
             let score = if by_date { score + mtime as f64 } else { score };
             let indices = if reason == "match" { match_indices(&q, &p.lower, &p.item.name) } else { Vec::new() };
@@ -615,8 +640,16 @@ impl Engine {
         }
         let q = fold(query.trim());
         if !q.is_empty() {
-            let pair: &mut Pair = Arc::make_mut(&mut self.learned).abbrev.entry(q).or_default().entry(path.to_string()).or_default();
+            let m = Arc::make_mut(&mut self.learned).abbrev.entry(q).or_default();
+            // A pick of another item ends every other item's streak: promotion needs consecutive picks.
+            for (p, other) in m.iter_mut() {
+                if p != path {
+                    other.streak = 0;
+                }
+            }
+            let pair: &mut Pair = m.entry(path.to_string()).or_default();
             pair.count += 1;
+            pair.streak += 1;
             pair.day = store::today();
         }
         let u = Arc::make_mut(&mut self.learned).usage.entry(path.to_string()).or_default();

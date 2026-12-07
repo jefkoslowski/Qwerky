@@ -10,7 +10,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 const MAGIC: &[u8; 3] = b"LRN";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+/// Consecutive picks of one item for one abbreviation before that item is promoted to the top.
+pub const PROMOTE_AT: u32 = 2;
 /// Keeps the learned top app for every query typed in a month of heavy use (measured in LAUN-10).
 pub const MAX_PAIRS: usize = 1000;
 
@@ -27,6 +29,21 @@ pub struct Pair {
     pub count: u32,
     /// Days since the Unix epoch of the last choice.
     pub day: u32,
+    /// Picks of this item for the abbreviation since the abbreviation last led to a different item.
+    pub streak: u32,
+}
+
+impl Pair {
+    pub fn promoted(&self) -> bool {
+        self.streak >= PROMOTE_AT
+    }
+}
+
+/// Version 1 pair, before streaks existed.
+#[derive(Clone, Copy, Deserialize)]
+struct PairV1 {
+    count: u32,
+    day: u32,
 }
 
 #[derive(Default, Clone)]
@@ -43,6 +60,14 @@ struct Disk {
     paths: Vec<String>,
     aliases: Vec<(String, u32)>,
     abbrev: Vec<(String, Vec<(u32, Pair)>)>,
+    usage: Vec<(u32, Usage)>,
+}
+
+#[derive(Deserialize)]
+struct DiskV1 {
+    paths: Vec<String>,
+    aliases: Vec<(String, u32)>,
+    abbrev: Vec<(String, Vec<(u32, PairV1)>)>,
     usage: Vec<(u32, Usage)>,
 }
 
@@ -114,14 +139,26 @@ impl Learned {
         if bytes.len() < 8 || &bytes[..3] != MAGIC {
             return Err("not a learned-data file".into());
         }
-        if bytes[3] != VERSION {
-            return Err(format!("unsupported version {}", bytes[3]));
+        let version = bytes[3];
+        if version != VERSION && version != 1 {
+            return Err(format!("unsupported version {version}"));
         }
         let body = &bytes[8..];
         if crc32fast::hash(body).to_le_bytes() != bytes[4..8] {
             return Err("checksum does not match".into());
         }
-        let d: Disk = postcard::from_bytes(body).map_err(|e| e.to_string())?;
+        let d: Disk = if version == 1 {
+            // Pairs saved before streaks were already promoted by one pick; they stay promoted.
+            let o: DiskV1 = postcard::from_bytes(body).map_err(|e| e.to_string())?;
+            Disk {
+                paths: o.paths,
+                aliases: o.aliases,
+                abbrev: o.abbrev.into_iter().map(|(q, v)| (q, v.into_iter().map(|(i, p)| (i, Pair { count: p.count, day: p.day, streak: PROMOTE_AT })).collect())).collect(),
+                usage: o.usage,
+            }
+        } else {
+            postcard::from_bytes(body).map_err(|e| e.to_string())?
+        };
         let path = |i: u32| d.paths.get(i as usize).cloned().ok_or_else(|| "path index out of range".to_string());
         let mut l = Learned::default();
         for (a, i) in &d.aliases {
@@ -155,7 +192,7 @@ impl Learned {
         let abbrev = o
             .abbrev
             .into_iter()
-            .map(|(q, m)| (q, m.into_iter().map(|(p, count)| (p, Pair { count, day: t })).collect()))
+            .map(|(q, m)| (q, m.into_iter().map(|(p, count)| (p, Pair { count, day: t, streak: PROMOTE_AT })).collect()))
             .collect();
         let mut l = Learned { aliases: o.aliases, abbrev, usage: o.usage };
         while l.pair_count() > MAX_PAIRS {
