@@ -6,7 +6,7 @@ use std::fs;
 
 fn apps(names: &[&str]) -> Engine {
     let mut e = Engine::new(None);
-    e.set_apps(names.iter().map(|n| AppItem { name: n.to_string(), path: format!("/Applications/{n}.app") }).collect());
+    e.set_apps(names.iter().map(|n| AppItem { name: n.to_string(), path: format!("/Applications/{n}.app"), localized: Vec::new() }).collect());
     e
 }
 

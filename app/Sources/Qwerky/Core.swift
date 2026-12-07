@@ -14,13 +14,13 @@ struct Hit: Sendable {
     /// Positions (Unicode scalars) of `name` the query matched; absent or empty for alias, learned and non-search rows.
     var indices: [Int]? = nil
 
-    init(name: String, path: String, score: Double, reason: String, subtitle: String? = nil, copy: String? = nil, kind: String? = nil) {
+    init(name: String, path: String, score: Double, reason: String, subtitle: String? = nil, copy: String? = nil, kind: String? = nil, indices: [Int]? = nil) {
         self.name = name; self.path = path; self.score = score; self.reason = reason
-        self.subtitle = subtitle; self.copy = copy; self.kind = kind
+        self.subtitle = subtitle; self.copy = copy; self.kind = kind; self.indices = indices
     }
 
     init(_ w: Wire.Hit) {
-        self.init(name: w.name, path: w.path, score: w.score, reason: w.reason, kind: w.kind)
+        self.init(name: w.name, path: w.path, score: w.score, reason: w.reason, kind: w.kind, indices: w.indices)
     }
 
     var isPlugin: Bool { reason == "plugin" }

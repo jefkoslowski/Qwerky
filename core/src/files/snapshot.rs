@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 3] = b"QIX";
 const VERSION: u8 = 1;
 
-/// Bump when the rules for what is indexed change (what is skipped, what counts as a package), so an index saved under the old rules is read again.
-pub const INDEX_RULES: u32 = 1;
+/// Bump when the rules for what is indexed change (what is skipped, what counts as a package, how names are folded for matching), so an index saved under the old rules is read again.
+pub const INDEX_RULES: u32 = 2;
 
 /// A saved index older than this since its last full walk is used at once but read in full again in the background: the change journal that would replay what
 /// happened in between is not kept forever.

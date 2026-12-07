@@ -11,6 +11,8 @@ enum Wire {
         let reason: String
         /// "app", "file" or "folder"
         let kind: String
+        /// Positions (Unicode scalars) of `name` that the query matched, ascending; empty for alias and learned hits.
+        let indices: [Int]
     }
 
     enum Access: String, Codable, Sendable {
