@@ -149,8 +149,8 @@ extension AppDelegate {
             }
             history.now = { Date() }
             history.togglePin("Meeting notes: ship the clipboard history on Friday")
-            // A learned abbreviation matching Safari alone so Search also tests a selected row's badge ("“safa” used 2×"). An abbreviation
-            // lists its item as learned only after two picks of it in a row.
+            // An abbreviation learned for Safari so Search also tests a selected row's badge ("“safa” used 2×"). An abbreviation lists its
+            // item as learned only after two picks of it in a row.
             if let safari = core.search("saf").first { for _ in 0..<2 { core.learn("safa", path: safari.path) } }
 
             var allStates: [(name: String, setUp: @MainActor () async -> Void)] = [
