@@ -77,6 +77,7 @@ extension SettingsController {
             case "daylight": kindText = "Glass · light"
             case "quicksilver-classic": kindText = "Bezel · solid"
             case "retro-phosphor": kindText = "CRT · solid"
+            case "qwerky": kindText = "Glass · brand"
             default: kindText = resolved.theme.material == "glass" ? "Glass · custom" : "Solid · custom"
             }
             let h = Handler { [unowned self] _ in pickTheme(info.id) }
@@ -84,12 +85,12 @@ extension SettingsController {
             return ThemeCardView(theme: resolved.theme, kindText: kindText, selected: info.id == current.id, target: h, action: #selector(Handler.fire(_:)))
         }
         var rows: [NSView] = []
-        for i in stride(from: 0, to: cards.count, by: 4) {
-            var slice = Array(cards[i..<min(i + 4, cards.count)])
-            while slice.count < 4 { slice.append(NSView()) }
+        for i in stride(from: 0, to: cards.count, by: 5) {
+            var slice = Array(cards[i..<min(i + 5, cards.count)])
+            while slice.count < 5 { slice.append(NSView()) }
             let s = NSStackView(views: slice)
             s.distribution = .fillEqually
-            s.spacing = 10
+            s.spacing = 8
             rows.append(s)
         }
         let grid = NSStackView(views: rows)
@@ -1157,27 +1158,16 @@ extension SettingsController {
         let ver = (info?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
         let v = Self.appleVerification()
 
-        let iconBox = NSView()
-        iconBox.wantsLayer = true
-        iconBox.layer?.cornerRadius = 16
-        iconBox.layer?.cornerCurve = .continuous
-        iconBox.layer?.backgroundColor = NSColor.systemBlue.cgColor
-        iconBox.layer?.shadowColor = NSColor.systemBlue.cgColor
-        iconBox.layer?.shadowOpacity = 0.35
-        iconBox.layer?.shadowRadius = 16
-        iconBox.layer?.shadowOffset = .zero
-        iconBox.translatesAutoresizingMaskIntoConstraints = false
-        let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
-        let glyph = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Qwerky icon")?.withSymbolConfiguration(cfg) ?? NSImage())
-        glyph.contentTintColor = .white
-        glyph.translatesAutoresizingMaskIntoConstraints = false
-        iconBox.addSubview(glyph)
-        NSLayoutConstraint.activate([
-            iconBox.widthAnchor.constraint(equalToConstant: 64), iconBox.heightAnchor.constraint(equalToConstant: 64),
-            glyph.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
-        ])
+        let iconView = NSImageView(image: NSApp.applicationIconImage ?? NSImage())
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.setAccessibilityLabel("Qwerky icon")
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([iconView.widthAnchor.constraint(equalToConstant: 96), iconView.heightAnchor.constraint(equalToConstant: 96)])
 
-        let appName = label("Qwerky", size: 18, weight: .bold)
+        let logotype = QwerkyLogotypeView()
+        let heritage = label("Quicksilver, but qwerky.", size: 13, color: .secondaryLabelColor)
+        DispatchQueue.main.async { logotype.typeIn() }
+
         let versionLine = label("Version \(ver) · free and open source", size: 12, color: .secondaryLabelColor)
         let signLine = label(v.detail, size: 12, color: .secondaryLabelColor)
 
@@ -1188,7 +1178,7 @@ extension SettingsController {
         let licBtn = button("Licenses") { [unowned self] in showLicenses() }
         let btns = buttons([checkBtn, licBtn])
 
-        var centerItems: [NSView] = [iconBox, appName, versionLine, signLine, btns]
+        var centerItems: [NSView] = [iconView, logotype, heritage, versionLine, signLine, btns]
         if host.updatesAvailable && !host.updateStatus.isEmpty {
             centerItems.append(label(host.updateStatus, size: 11.5, color: .secondaryLabelColor))
         }
@@ -1196,7 +1186,9 @@ extension SettingsController {
         centerStack.orientation = .vertical
         centerStack.alignment = .centerX
         centerStack.spacing = 6
-        centerStack.setCustomSpacing(14, after: iconBox)
+        centerStack.setCustomSpacing(10, after: iconView)
+        centerStack.setCustomSpacing(10, after: logotype)
+        centerStack.setCustomSpacing(14, after: heritage)
         centerStack.setCustomSpacing(14, after: signLine)
         centerStack.edgeInsets = NSEdgeInsets(top: 32, left: 0, bottom: 24, right: 0)
         return [centerStack]

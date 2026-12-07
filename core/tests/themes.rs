@@ -1,6 +1,7 @@
 // Intent: LAUN-5 spec, piece 2 - TOML themes with colours, font, size, corners and transparency;
 // an invalid theme falls back to the default with a warning. LAUN-91 piece 5 - Liquid Dark is renamed
-// Liquid (old ids dark and liquid-dark still load), and built-ins appear in the canvas's order.
+// Liquid (old ids dark and liquid-dark still load), and built-ins appear in the canvas's order. LAUN-150 - the brand
+// theme Qwerky is the fifth built-in, optional, with Liquid still the default.
 use launcher_core::theme::{list, resolve};
 use std::fs;
 use std::path::PathBuf;
@@ -13,9 +14,9 @@ fn dir(name: &str) -> PathBuf {
 }
 
 #[test]
-fn four_builtins_are_listed_in_order() {
+fn five_builtins_are_listed_in_order() {
     let names: Vec<String> = list(None).into_iter().map(|t| t.name).collect();
-    assert_eq!(names, ["Liquid", "Daylight", "Quicksilver Classic", "Retro Phosphor"]);
+    assert_eq!(names, ["Liquid", "Daylight", "Quicksilver Classic", "Retro Phosphor", "Qwerky"]);
 }
 
 #[test]

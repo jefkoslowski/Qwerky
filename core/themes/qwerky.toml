@@ -1,0 +1,14 @@
+name = "Qwerky"
+material = "glass"
+font_family = "system"
+font_size = 13.0
+corner_radius = 22.0
+opacity = 0.85
+
+[colors]
+background = "#1A1B1E"
+pane = "#ECE5D50F"
+text = "#F2EEE6"
+secondary = "#B3AFA6"
+accent = "#F05A4B"
+border = "#ECE5D51F"

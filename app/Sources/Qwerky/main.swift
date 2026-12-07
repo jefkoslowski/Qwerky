@@ -215,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: "Qwerky")
+        item.button?.image = Brand.menuBarImage()
         item.isVisible = prefs.showMenuIcon
         let menu = NSMenu()
         let open = menu.addItem(withTitle: "Open Qwerky", action: #selector(showPanel), keyEquivalent: "")
@@ -761,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 // 8. About: centered icon, version, signing state, Licenses sheet.
                 settings.show(.about); await pause(0.3)
-                check("About shows Qwerky, version and signing state", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed"))
+                check("About shows Qwerky, version and signing state", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed") && settings.debugPageText.contains("Quicksilver, but qwerky."))
                 settings.debugClick("Licenses"); await pause(0.4)
                 check("Licenses opens sheet", settings.debugHasSheet)
                 settings.debugClick("OK"); await pause(0.2)
@@ -1119,9 +1119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Secondary labels and selected rows measured over a dark and a light backdrop in every mode, over a scratch data folder and a private clipboard.
             if AppEnv.dataDir() == nil { print("The contrast proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
-            let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid", "daylight", "quicksilver-classic", "retro-phosphor"]
+            let ids = args.firstIndex(of: "--themes").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil } ?? ["liquid", "daylight", "quicksilver-classic", "retro-phosphor", "qwerky"]
             let states = args.firstIndex(of: "--states").flatMap { args.count > $0 + 1 ? args[$0 + 1].split(separator: ",").map(String.init) : nil }
-            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid", "liquid-dark", "daylight"], stateNames: states)
+            runContrastProof(dir: args[i + 1], themeIds: ids, strict: ["liquid", "liquid-dark", "daylight", "qwerky"], stateNames: states)
         } else if let i = args.firstIndex(of: "--update-proof"), args.count > i + 1 {
             // Update checks, downloads, signature checks, the dialog and the install over scratch files; never reads a real feed.
             if AppEnv.dataDir() == nil { print("The update proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
@@ -1169,6 +1169,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Search holds its list until a pause after the last key; over a scratch data folder, through the panel window's key dispatch.
             if AppEnv.dataDir() == nil { print("The pause proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runPauseProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--brand-proof"), args.count > i + 1 {
+            // Captures About, Appearance, the menu bar glyph and the Qwerky-theme panel for review.
+            if AppEnv.dataDir() == nil { print("The brand proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            runBrandProof(dir: args[i + 1])
         } else if args.contains("--enter-proof") {
             // Enter on a learned abbreviation through the panel window's own key dispatch: opens Safari, then the notice shows and fades alone.
             Task { @MainActor in

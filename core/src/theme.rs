@@ -6,11 +6,12 @@ use std::path::Path;
 
 pub const DEFAULT_ID: &str = "liquid";
 
-const BUILTIN: [(&str, &str); 4] = [
+const BUILTIN: [(&str, &str); 5] = [
     ("liquid", include_str!("../themes/liquid-dark.toml")),
     ("daylight", include_str!("../themes/daylight.toml")),
     ("quicksilver-classic", include_str!("../themes/quicksilver-classic.toml")),
     ("retro-phosphor", include_str!("../themes/retro-phosphor.toml")),
+    ("qwerky", include_str!("../themes/qwerky.toml")),
 ];
 
 /// Ids saved before the prototype themes and Liquid rename replaced earlier names.

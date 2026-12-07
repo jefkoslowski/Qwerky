@@ -402,6 +402,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
         var out: [String] = []
         func walk(_ v: NSView) {
             if let t = v as? NSTextField, !t.stringValue.isEmpty { out.append(t.stringValue) }
+            else if v is QwerkyLogotypeView, let l = v.accessibilityLabel() { out.append(l) }
             else if let b = v as? NSButton, !b.title.isEmpty { out.append("[\(b.title)]") }
             v.subviews.forEach(walk)
         }
