@@ -25,7 +25,7 @@ extension AppDelegate {
             panel.staysOpen = false
             panel.apply(themes.load("liquid").theme)
             // A private pasteboard keeps the emoji pick away from the real clipboard.
-            panel.pasteboard = NSPasteboard(name: NSPasteboard.Name("local.qwerky.demo"))
+            panel.pasteboard = NSPasteboard(name: NSPasteboard.Name("io.github.jefkoslowski.qwerky.demo"))
 
             var backdropFrame = NSRect.zero
             // Where the panel opens decides where the 800 x 600 backdrop and the recording go.

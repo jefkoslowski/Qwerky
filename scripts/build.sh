@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 (cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)
 # QWERKY_RESTART_PROOF=1 compiles in the hook scripts/update-restart-proof.sh drives; release.sh refuses it, so no shipped build has the hook.
-RESTART_PROOF=${QWERKY_RESTART_PROOF:-${LAUNCHER_RESTART_PROOF:-}}
+RESTART_PROOF=${QWERKY_RESTART_PROOF:-}
 # QWERKY_PROOFS=1 compiles in the *Proof.swift lab code and the --…-proof modes (the proof scripts and scripts/test.sh set it); a release build has none of it.
 PROOFS=${QWERKY_PROOFS:-}
 FLAGS=""
@@ -17,10 +17,10 @@ mkdir -p "$APP/Contents/MacOS"
 cp "$(cd app && swift build -c release --show-bin-path)/Qwerky" "$APP/Contents/MacOS/Qwerky"
 # QWERKY_VERSION and QWERKY_BUILD name a release. QWERKY_UPDATE_FEED (an https address of the update list) and
 # QWERKY_UPDATE_PUBLIC_KEY (from scripts/update-tool.swift keygen) switch update checks on; without both the app never uses the network.
-VERSION=${QWERKY_VERSION:-${LAUNCHER_VERSION:-0.1.0}}
-BUILD=${QWERKY_BUILD:-${LAUNCHER_BUILD:-1}}
-UPDATE_FEED=${QWERKY_UPDATE_FEED:-${LAUNCHER_UPDATE_FEED:-}}
-UPDATE_PUBLIC_KEY=${QWERKY_UPDATE_PUBLIC_KEY:-${LAUNCHER_UPDATE_PUBLIC_KEY:-}}
+VERSION=${QWERKY_VERSION:-0.1.0}
+BUILD=${QWERKY_BUILD:-1}
+UPDATE_FEED=${QWERKY_UPDATE_FEED:-}
+UPDATE_PUBLIC_KEY=${QWERKY_UPDATE_PUBLIC_KEY:-}
 # The app icon is an Icon Composer document; actool (Xcode 26 or newer) compiles it into the asset catalog and the .icns fallback.
 xcrun actool --version >/dev/null 2>&1 || { echo "building the app icon needs Xcode 26 or newer (xcrun actool)" >&2; exit 1; }
 ICON_OUT=$(mktemp -d)
@@ -35,7 +35,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.qwerky.app</string>
+<key>CFBundleIdentifier</key><string>io.github.jefkoslowski.qwerky</string>
 <key>CFBundleName</key><string>Qwerky</string>
 <key>CFBundleDisplayName</key><string>Qwerky</string>
 <key>CFBundleExecutable</key><string>Qwerky</string>

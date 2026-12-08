@@ -246,7 +246,7 @@ final class ThemeCardView: NSView {
 /// and Backspace (⌫) deletion.
 @MainActor
 final class LeaderRowView: NSView, NSDraggingSource {
-    static let pasteboardType = NSPasteboard.PasteboardType("local.qwerky.leader-row")
+    static let pasteboardType = NSPasteboard.PasteboardType("io.github.jefkoslowski.qwerky.leader-row")
 
     let path: [Character]
     let parentKeys: [Character]

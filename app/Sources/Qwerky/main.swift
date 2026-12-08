@@ -83,7 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let resultsPause: TimeInterval = 0.5
     let args = CommandLine.arguments
     let dataDir: String
-    private let migrationError: String?
     var prefs: Prefs
     let hotkeys = HotkeyCenter()
     let history: ClipboardHistory
@@ -92,7 +91,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         let resolved = Migration.resolveDataDir(migrateDefaults: !args.contains(where: { $0.hasPrefix("--") }))
         dataDir = resolved.path
-        if case .failed(let msg) = resolved.dataOutcome { migrationError = msg } else { migrationError = nil }
         prefs = Prefs.load(dir: resolved.path)
         core = Core(storePath: resolved.path + "/learned.bin")
         plugins = Plugins(userDir: resolved.path + "/plugins")
@@ -105,7 +103,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(prefs.showDockIcon ? .regular : .accessory)
         // Settings that reach the core are applied before the first folder is read.
         Log.shared.setLevel(prefs.logLevel)
-        if let migrationError { Log.shared.error("Migration from Launcher data folder failed: \(migrationError)") }
         core.setSkipHidden(prefs.ignoreHidden)
         core.setLearning(prefs.learn)
         core.prune(days: prefs.keepDays == 0 ? nil : prefs.keepDays)
@@ -156,8 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // a few seconds into a normal run, so a build that opens but crashes or hangs at start is never confirmed.
         let skipConfirm: Bool
         #if RESTART_PROOF
-        skipConfirm = AppEnv.value("QWERKY_SKIP_LAUNCH_CONFIRM", legacy: "LAUNCHER_SKIP_LAUNCH_CONFIRM") != nil
-        if let s = AppEnv.value("QWERKY_UPDATE_CONFIRM_SECONDS", legacy: "LAUNCHER_UPDATE_CONFIRM_SECONDS").flatMap(Int.init) { updater.confirmSeconds = s }
+        skipConfirm = AppEnv.value("QWERKY_SKIP_LAUNCH_CONFIRM") != nil
+        if let s = AppEnv.value("QWERKY_UPDATE_CONFIRM_SECONDS").flatMap(Int.init) { updater.confirmSeconds = s }
         #else
         skipConfirm = false
         #endif
@@ -1127,7 +1124,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AppEnv.dataDir() == nil { print("needs QWERKY_DATA_DIR"); exit(2) }
             runDriftProof(dir: args[(args.firstIndex(of: "--drift-proof") ?? 0) + 1])
         } else if let i = args.firstIndex(of: "--migration-proof"), args.count > i + 1 {
-            // Migrating an existing Launcher install's data folder and bundle defaults to Qwerky over scratch folders and scratch domains.
             if AppEnv.dataDir() == nil { print("The migration proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runMigrationProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--settings-scroll-proof"), args.count > i + 1 {
@@ -1334,7 +1330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.debugState(query: q)
                 panel.snapshot(to: "\(dir)/\(name).png")
             }
-            let scratch = NSPasteboard(name: NSPasteboard.Name("local.qwerky.snapshot"))
+            let scratch = NSPasteboard(name: NSPasteboard.Name("io.github.jefkoslowski.qwerky.snapshot"))
             panel.pasteboard = scratch
             for q in ["12*3", ":heart"] {
                 panel.debugState(query: q)

@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 APP=build/Qwerky.app/Contents/MacOS/Qwerky
 [ -x "$APP" ] || { echo "run QWERKY_PROOFS=1 scripts/build.sh first" >&2; exit 1; }
-env -u QWERKY_DATA_DIR -u LAUNCHER_DATA_DIR "$APP" --demo-proof /dev/null 2>&1 | grep -q "need QWERKY_INDEX_DIRS" || { echo "build/Qwerky.app was built without proofs; run QWERKY_PROOFS=1 scripts/build.sh" >&2; exit 1; }
+env -u QWERKY_DATA_DIR "$APP" --demo-proof /dev/null 2>&1 | grep -q "need QWERKY_INDEX_DIRS" || { echo "build/Qwerky.app was built without proofs; run QWERKY_PROOFS=1 scripts/build.sh" >&2; exit 1; }
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/data" "$W/log" "$W/files/Documents" "$W/frames"
