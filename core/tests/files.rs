@@ -315,3 +315,74 @@ fn virtual_machine_bundles_are_one_file_and_their_insides_are_not_listed() {
     let names = names_in(&d);
     assert!(!names.iter().any(|x| x.starts_with("foto-disk") || x.starts_with("foto-img") || x.starts_with("foto-vmdk")), "{names:?}");
 }
+
+/// A home with the standard folders and realistic contents, plus the default chosen folders scanned into an engine.
+fn home_with_places(tag: &str) -> (PathBuf, Engine) {
+    let h = std::env::temp_dir().join(format!("launcher-places-{}-{}", tag, std::process::id())).join("jeferson");
+    let _ = fs::remove_dir_all(h.parent().unwrap());
+    for d in ["Desktop", "Documents/Projetos", "Downloads/Viagem", "Pictures", "Music", "Movies", "Library/Mobile Documents/com~apple~CloudDocs"] {
+        fs::create_dir_all(h.join(d)).unwrap();
+    }
+    touch(&h.join("Downloads/foto.png"));
+    let mut e = Engine::new(None);
+    for d in ["Desktop", "Documents", "Downloads", "Pictures"] {
+        e.set_root(scan(&h.join(d), usize::MAX));
+    }
+    e.set_home(Some(h.clone()));
+    (h, e)
+}
+
+// Intent: LAUN-192 / the captain's report "se busco pela pasta downloads não encontra nada" - typing a folder name finds the folder itself.
+#[test]
+fn typing_downloads_finds_the_downloads_folder_itself() {
+    let (h, e) = home_with_places("find");
+    for (query, folder) in [
+        ("downloads", "Downloads"),
+        ("Downloads", "Downloads"),
+        ("documents", "Documents"),
+        ("desktop", "Desktop"),
+        ("pictures", "Pictures"),
+        ("music", "Music"),
+        ("movies", "Movies"),
+        ("jeferson", "jeferson"),
+        ("icloud drive", "iCloud Drive"),
+    ] {
+        let hits = e.search(query, 6);
+        let hit = hits.iter().find(|x| x.name == folder).unwrap_or_else(|| panic!("{query}: {hits:?}"));
+        assert_eq!(hit.kind, "folder", "{query}");
+        let want = if folder == "iCloud Drive" { h.join("Library/Mobile Documents/com~apple~CloudDocs") } else if folder == "jeferson" { h.clone() } else { h.join(folder) };
+        assert_eq!(hit.path, want.to_string_lossy(), "{query}");
+    }
+}
+
+#[test]
+fn a_folder_inside_a_chosen_folder_is_listed_once() {
+    let (h, e) = home_with_places("once");
+    let hits = e.search("viagem", 6);
+    assert_eq!(hits.iter().filter(|x| x.path == h.join("Downloads/Viagem").to_string_lossy()).count(), 1, "{hits:?}");
+}
+
+#[test]
+fn a_chosen_folder_outside_home_is_found_by_name() {
+    let d = downloads("chosen");
+    let mut e = engine_with(&d);
+    e.set_home(None);
+    let hits = e.search("downloads", 6);
+    assert_eq!((hits[0].name.as_str(), hits[0].kind, hits[0].path.as_str()), ("Downloads", "folder", d.to_string_lossy().as_ref()));
+}
+
+// Intent: the folder is also found by the name Finder shows (Brazilian Portuguese shows Desktop as Mesa).
+#[test]
+fn finder_display_names_find_the_standard_folders() {
+    use launcher_core::places::finder_names;
+    let names = finder_names(Path::new("/System/Library/CoreServices/SystemFolderLocalizations"), &["pt-BR".to_string()]);
+    assert_eq!(names.get("Desktop").map(String::as_str), Some("Mesa"));
+    assert_eq!(names.get("Pictures").map(String::as_str), Some("Imagens"));
+    let (h, mut e) = home_with_places("finder");
+    e.set_finder_names(names);
+    for (query, folder) in [("mesa", "Desktop"), ("imagens", "Pictures"), ("música", "Music"), ("filmes", "Movies")] {
+        let hits = e.search(query, 6);
+        let hit = hits.iter().find(|x| x.path == h.join(folder).to_string_lossy()).unwrap_or_else(|| panic!("{query}: {hits:?}"));
+        assert_eq!(hit.name, folder, "the shown name stays the file-system one");
+    }
+}

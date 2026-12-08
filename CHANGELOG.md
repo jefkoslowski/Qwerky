@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Typing a folder name such as "downloads" now finds that folder: the chosen folders, Home, Desktop, Documents, Downloads, Pictures, Music, Movies, Applications and iCloud Drive, by file-system name and by the name Finder shows.
+
 ## [0.1.0] - 2026-12-08
 
 First public version. Earlier work is not listed.

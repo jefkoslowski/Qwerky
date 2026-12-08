@@ -11,9 +11,10 @@ use std::path::Path;
 /// A loctable is a few hundred KB at most (Apple's keyword lists dominate); anything larger is not read.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-enum Value {
+pub(crate) enum Value {
     Str(String),
     Dict(Vec<(String, Value)>),
+    List(Vec<Value>),
     Other,
 }
 
@@ -94,6 +95,13 @@ impl<'a> Plist<'a> {
                 }
                 Some(Value::Dict(out))
             }
+            0xA if depth > 0 => {
+                let (n, start) = self.length(pos)?;
+                let end = start.checked_add(n.checked_mul(self.ref_size)?)?;
+                (end <= self.data.len()).then_some(())?;
+                let items = (0..n).filter_map(|i| self.value(self.uint(start + i * self.ref_size, self.ref_size)?, depth - 1)).collect();
+                Some(Value::List(items))
+            }
             _ => Some(Value::Other),
         }
     }
@@ -102,6 +110,11 @@ impl<'a> Plist<'a> {
         let top = self.uint(self.data.len() - 32 + 16, 8)?;
         self.value(top, 2)
     }
+}
+
+/// The top-level value of a binary property list, or None when the bytes are not one.
+pub(crate) fn root_of(data: &[u8]) -> Option<Value> {
+    Plist::open(data)?.root()
 }
 
 /// Display names found in a loctable's bytes, one per language, in file order.

@@ -4,6 +4,7 @@ pub mod ffi;
 pub mod files;
 pub mod localized;
 pub mod operators;
+pub mod places;
 pub mod plugins;
 pub mod store;
 pub mod sync;
@@ -73,6 +74,10 @@ pub struct Engine {
     /// Where saved file indexes live: next to the learned-data file. None keeps nothing on disk.
     index_dir: Option<PathBuf>,
     warning: Option<String>,
+    /// Where Home, Desktop and the other standard folders are looked for; the HOME of the process unless a test says otherwise.
+    home: Option<PathBuf>,
+    /// Finder's names for the standard folders in the person's language, keyed by file-system name.
+    finder_names: HashMap<String, String>,
     /// Off: choosing an item records nothing.
     learning: bool,
 }
@@ -423,6 +428,9 @@ fn hit_order(a: &Hit, b: &Hit) -> Ordering {
 pub fn merge(mut apps: Vec<Hit>, files: Vec<Hit>, limit: usize) -> Vec<Hit> {
     apps.extend(files);
     apps.sort_by(hit_order);
+    // A chosen folder inside another chosen folder is both a place and a name in the index.
+    let mut seen = HashSet::new();
+    apps.retain(|h| seen.insert(h.path.clone()));
     apps.truncate(limit);
     apps
 }
@@ -600,9 +608,21 @@ impl Engine {
             Some(p) => store::load(p),
             None => (Learned::default(), None),
         };
-        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), narrow: Arc::default(), index_dir: store.as_ref().and_then(|p| p.parent()).map(|d| d.join("index")), writer: store.map(Writer::new), warning, learning: true };
+        let mut e = Engine { apps: Vec::new(), app_paths: Arc::default(), roots: Vec::new(), learned_names: Arc::default(), learned: Arc::new(learned), narrow: Arc::default(), index_dir: store.as_ref().and_then(|p| p.parent()).map(|d| d.join("index")), writer: store.map(Writer::new), warning, learning: true, home: None, finder_names: HashMap::new() };
         e.rebuild_names();
+        e.home = std::env::var_os("HOME").map(PathBuf::from);
+        if let Some(h) = &e.home {
+            e.finder_names = places::system_finder_names(h).clone();
+        }
         e
+    }
+
+    pub fn set_home(&mut self, home: Option<PathBuf>) {
+        self.home = home;
+    }
+
+    pub fn set_finder_names(&mut self, names: HashMap<String, String>) {
+        self.finder_names = names;
     }
 
     pub fn warning(&self) -> Option<&str> {
@@ -680,6 +700,21 @@ impl Engine {
             let score = if by_date { score + mtime as f64 } else { score };
             let indices = if reason == "match" { match_indices(&q, &p.lower, &p.item.name) } else { Vec::new() };
             hits.push(Hit { name: p.item.name.clone(), path: p.item.path.clone(), score, reason, kind: "app", indices });
+        }
+        // Folders the file index cannot hold: the chosen folders themselves, Home and the standard places.
+        let chosen: Vec<PathBuf> = self.roots.iter().map(|r| r.root.clone()).collect();
+        for place in places::places(self.home.as_deref(), &chosen, &self.finder_names) {
+            if !filter.accepts(&place.name, &fold(&place.name), files::Kind::Folder) {
+                continue;
+            }
+            let path = place.path.to_string_lossy().into_owned();
+            let own = base_score(&q, &fold(&place.name), &place.name);
+            let base = own.into_iter().chain(place.finder_name.iter().filter_map(|f| hidden_name_score(&q, &fold(f), f))).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
+            let Some((score, reason)) = score(&self.learned, &pre, &q, t, &path, base) else { continue };
+            let Some(mtime) = filter.modified_ok(&path) else { continue };
+            let score = if by_date { score + mtime as f64 } else { score };
+            let indices = if reason == "match" { match_indices(&q, &fold(&place.name), &place.name) } else { Vec::new() };
+            hits.push(Hit { name: place.name, path, score, reason, kind: "folder", indices });
         }
         hits.sort_by(hit_order);
         hits.truncate(limit);

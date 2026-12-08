@@ -140,7 +140,7 @@ fn a_learned_longer_abbreviation_boosts_its_shorter_prefix() {
         for _ in 0..picks {
             e.learn(abbr, path);
         }
-        e.search("ac", 10).iter().position(|h| h.path == path).expect("listed for ac")
+        e.search("ac", 10).iter().filter(|h| h.kind == "app").position(|h| h.path == path).expect("listed for ac")
     };
     assert_eq!((learned("acxyz", 1), learned("zzxyz", 1)), (4, 4), "one pick promotes nothing");
     assert_eq!((learned("acxyz", 2), learned("zzxyz", 2)), (2, 4), "two picks of acxyz lift it over the scattered matches, not over FaceTime");
