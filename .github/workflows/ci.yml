@@ -4,10 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
-    runs-on: macos-15
+    # The glass panel uses NSGlassEffectView, which needs the macOS 26 SDK. macOS 26 images select Xcode 26 by default;
+    # macos-15 selects Xcode 16, whose SDK does not have it.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
