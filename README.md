@@ -77,9 +77,9 @@ Qwerky is free, open source and independent. If it saves you time every day, [co
 
 Copyright © 2026 Jeferson Koslowski.
 
-Qwerky is free software under the [GNU General Public License](LICENSE), version 3 or any later version. You may use, share and change it; if you distribute a changed version, you must share its source under the same license. It comes with no warranty.
+Qwerky is free software under the [GNU General Public License](LICENSE), version 3 or any later version. You may use, share and change it; if you distribute a changed version, you must share its source under the same license. It comes with no warranty. Every copy of the app carries the license's full text and shows it in Settings > About > Licenses.
 
-The open source libraries built into Qwerky keep their own licenses. The app shows their notices in Settings > About > Licenses, and [ThirdPartyNotices.txt](app/Resources/ThirdPartyNotices.txt) holds the same text.
+The open source libraries built into Qwerky keep their own licenses. The same sheet shows their notices under Libraries, and [ThirdPartyNotices.txt](app/Resources/ThirdPartyNotices.txt) holds the same text.
 
 ## Credits
 

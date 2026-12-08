@@ -1196,68 +1196,92 @@ extension SettingsController {
 
     private func showLicenses() {
         let summary = NSTextField(wrappingLabelWithString: """
-        Qwerky is free and open source software, licensed under the GNU General Public License, version 3 or any later version. It comes with no warranty.
+        Qwerky is free software: you can share and change it under the GNU General Public License, version 3 or any later version. It comes with no warranty.
 
         Copyright © 2026 Jeferson Koslowski
-        Source code and full license: github.com/jefkoslowski/Qwerky
+        Source code: github.com/jefkoslowski/Qwerky
         """)
         summary.font = .systemFont(ofSize: 12)
         summary.isSelectable = true
 
+        // The GPL asks that every copy of Qwerky come with its text, so scripts/build.sh puts the repository's LICENSE in the app.
+        let license = Bundle.main.url(forResource: "LICENSE", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            ?? "This copy of Qwerky is missing LICENSE.txt, the text of the GNU General Public License, version 3. The source code at github.com/jefkoslowski/Qwerky has it."
         // scripts/gen-notices.sh writes the notices from what the core links, and scripts/build.sh puts them in the app.
         let notices = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
             ?? "This copy of Qwerky is missing ThirdPartyNotices.txt, the license notices of the libraries built into it. The source code at github.com/jefkoslowski/Qwerky has them."
+        let texts = [(text: license, label: "Qwerky's license, the GNU General Public License, version 3"),
+                     (text: notices, label: "Licenses of the libraries built into Qwerky")]
         let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        // TextKit 1, because TextKit 2 estimates the height of text it has not drawn (about a tenth too tall for these notices) and the scroller would be wrong.
-        let tv = ReadingTextView(usingTextLayoutManager: false)
-        tv.font = mono
-        tv.isEditable = false
-        tv.drawsBackground = false
-        // No side inset: the line fragment padding alone keeps the text off the box's edge, and lines it up with the summary above.
-        tv.textContainerInset = NSSize(width: 0, height: 6)
-        tv.setAccessibilityLabel("Licenses of the libraries built into Qwerky")
-        // The library licenses come hard-wrapped at 80 columns, so the box is 80 columns wide and they keep their own line breaks.
+        // Both texts come hard-wrapped at 80 columns or fewer, so the box is 80 columns wide and they keep their own line breaks.
         let column = ("0" as NSString).size(withAttributes: [.font: mono]).width
-        let padding = tv.textContainer?.lineFragmentPadding ?? 5
+        let padding = NSTextContainer().lineFragmentPadding
         let textWidth = ceil(column * 80 + padding * 2)
         // An overlay scroller draws over the box's right edge; this much room past the 80th column keeps it off the text.
         let scrollerRoom = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
-        // 270 points keeps the sheet, with its shadow, inside the Settings window.
-        let content = NSSize(width: textWidth + scrollerRoom, height: 270)
+
+        let switcher = NSSegmentedControl(labels: ["Qwerky", "Libraries"], trackingMode: .selectOne, target: nil, action: nil)
+        switcher.selectedSegment = 0
+        switcher.setAccessibilityLabel("Whose license to show")
+        switcher.sizeToFit()
+        let gap: CGFloat = 12
+        // The switcher and the box share 270 points, which keeps the sheet, with its shadow, inside the Settings window.
+        let content = NSSize(width: textWidth + scrollerRoom, height: 270 - switcher.frame.height - gap)
         let frame = NSScrollView.frameSize(forContentSize: content, horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
                                            borderType: .noBorder, controlSize: .regular, scrollerStyle: NSScroller.preferredScrollerStyle)
-        let sv = NSScrollView(frame: NSRect(origin: .zero, size: frame))
-        sv.hasVerticalScroller = true
-        sv.automaticallyAdjustsContentInsets = false
-        tv.frame = NSRect(origin: .zero, size: sv.contentSize)
-        tv.minSize = NSSize(width: 0, height: sv.contentSize.height)
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isVerticallyResizable = true
-        tv.isHorizontallyResizable = false
-        tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = false
-        tv.textContainer?.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
-        sv.documentView = tv
-        tv.string = notices
-        // Laid out whole now, the box opens with its scroller at its final size instead of resizing as layout catches up.
-        if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
-        tv.sizeToFit()
+        // One box per text, shown in turn, so each keeps its place when a person switches away and back.
+        let boxes = texts.map { text, label in
+            // TextKit 1, because TextKit 2 estimates the height of text it has not drawn (about a tenth too tall for these notices) and the scroller would be wrong.
+            let tv = ReadingTextView(usingTextLayoutManager: false)
+            tv.font = mono
+            tv.isEditable = false
+            tv.drawsBackground = false
+            // No side inset: the line fragment padding alone keeps the text off the box's edge, and lines it up with the summary above.
+            tv.textContainerInset = NSSize(width: 0, height: 6)
+            tv.setAccessibilityLabel(label)
+            let sv = NSScrollView(frame: NSRect(origin: .zero, size: frame))
+            sv.hasVerticalScroller = true
+            sv.automaticallyAdjustsContentInsets = false
+            tv.frame = NSRect(origin: .zero, size: sv.contentSize)
+            tv.minSize = NSSize(width: 0, height: sv.contentSize.height)
+            tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            tv.isVerticallyResizable = true
+            tv.isHorizontallyResizable = false
+            tv.autoresizingMask = [.width]
+            tv.textContainer?.widthTracksTextView = false
+            tv.textContainer?.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
+            sv.documentView = tv
+            tv.string = text
+            // Laid out whole now, the box opens with its scroller at its final size instead of resizing as layout catches up.
+            if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
+            tv.sizeToFit()
+            return sv
+        }
+        func show(_ i: Int) { for (n, b) in boxes.enumerated() { b.isHidden = n != i } }
+        show(0)
+        // Not in `handlers`: the page drops those when it rebuilds, as it does on an appearance change while the sheet is up.
+        let pick = Handler { _ in show(switcher.selectedSegment) }
+        switcher.target = pick
+        switcher.action = #selector(Handler.fire(_:))
 
         // A label draws its text 2 points inside its frame; this frame puts its text over the box's 80 columns, edge to edge.
         let summaryWidth = textWidth - padding * 2 + 4
         summary.preferredMaxLayoutWidth = summaryWidth
         let summaryHeight = ceil(summary.fittingSize.height)
-        let gap: CGFloat = 12
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: summaryHeight + gap + frame.height))
-        summary.frame = NSRect(x: padding - 2, y: frame.height + gap, width: summaryWidth, height: summaryHeight)
+        let switcherY = frame.height + gap
+        let summaryY = switcherY + switcher.frame.height + gap
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: summaryY + summaryHeight))
+        summary.frame = NSRect(x: padding - 2, y: summaryY, width: summaryWidth, height: summaryHeight)
+        switcher.setFrameOrigin(NSPoint(x: round((frame.width - switcher.frame.width) / 2), y: switcherY))
         box.addSubview(summary)
-        box.addSubview(sv)
+        box.addSubview(switcher)
+        boxes.forEach(box.addSubview)
 
         let alert = NSAlert()
         alert.messageText = "Licenses"
         alert.accessoryView = box
         alert.addButton(withTitle: "OK")
-        present(alert) { _ in }
+        present(alert) { _ in withExtendedLifetime(pick) {} }
     }
 }
 

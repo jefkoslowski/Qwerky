@@ -42,6 +42,8 @@ scripts/build.sh
 APP=build/Qwerky.app
 DMG=build/Qwerky.dmg
 scripts/gen-notices.sh --covers "$PWD/$APP/Contents/MacOS/Qwerky"
+# The GPL asks that every copy come with its text; the DMG holds only the app, so the app carries it.
+cmp -s LICENSE "$APP/Contents/Resources/LICENSE.txt" || { echo "$APP/Contents/Resources/LICENSE.txt is missing or differs from LICENSE" >&2; exit 1; }
 
 # No entitlements file on purpose: the hardened runtime then allows no JIT, unsigned memory or library exceptions.
 # --timestamp is required by notarization and needs the network, so the dry run skips it.

@@ -636,8 +636,20 @@ extension SettingsController {
     }
 
     var debugHasSheet: Bool { window?.attachedSheet != nil }
-    var debugSheetText: String { allViews(window?.attachedSheet?.contentView).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string }.filter { !$0.isEmpty }.joined(separator: " | ") }
+    /// The text on the sheet a person can see; a hidden view's text is left out.
+    var debugSheetText: String {
+        allViews(window?.attachedSheet?.contentView).filter { !$0.isHiddenOrHasHiddenAncestor }
+            .compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string }.filter { !$0.isEmpty }.joined(separator: " | ")
+    }
     var debugStatus: String { status.stringValue }
+
+    /// Picks the segment with this label on the sheet, as a click on it would.
+    @discardableResult func debugPickSheetSegment(_ label: String) -> Bool {
+        guard let c = allViews(window?.attachedSheet?.contentView).compactMap({ $0 as? NSSegmentedControl }).first,
+              let i = (0..<c.segmentCount).first(where: { c.label(forSegment: $0) == label }) else { return false }
+        c.selectedSegment = i
+        return c.sendAction(c.action, to: c.target)
+    }
 
     /// Scrolls the sheet's text box so the line holding `text` sits at its top, as a reader scrolling down to it would.
     @discardableResult func debugScrollSheet(to text: String) -> Bool {

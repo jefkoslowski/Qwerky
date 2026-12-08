@@ -765,6 +765,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.debugClick("Licenses"); await pause(0.4)
                 check("Licenses opens sheet", settings.debugHasSheet)
                 check("Licenses names Qwerky's license, copyright and source", ["GNU General Public License, version 3", "Copyright © 2026 Jeferson Koslowski", "github.com/jefkoslowski/Qwerky"].allSatisfy { settings.debugSheetText.contains($0) }, String(settings.debugSheetText.prefix(400)))
+                // The GPL asks that every copy come with its text, readable offline. `scripts/release.sh` owns that the bundled file is the repository's LICENSE; this check owns that the app carries it and the sheet opens on all of it.
+                let gpl = Bundle.main.url(forResource: "LICENSE", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                check("Licenses opens on the full text of the GNU GPL, version 3, bundled with Qwerky", gpl.map { $0.contains("GNU GENERAL PUBLIC LICENSE") && $0.contains("Version 3, 29 June 2007") && settings.debugSheetText.contains($0) } ?? false, gpl == nil ? "LICENSE.txt is not in the app" : String(settings.debugSheetText.prefix(400)))
+                settings.debugPickSheetSegment("Libraries"); await pause(0.2)
                 // Which libraries the notices name is owned by `scripts/gen-notices.sh --check` and `--covers`; this check owns that the app carries the file and shows all of it.
                 let notices = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                 check("Licenses shows the bundled notices of every library built into Qwerky, whole", notices.map { $0.hasPrefix("Third-party software in Qwerky") && settings.debugSheetText.contains($0) } ?? false, notices == nil ? "ThirdPartyNotices.txt is not in the app" : String(settings.debugSheetText.prefix(400)))

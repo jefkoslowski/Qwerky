@@ -30,6 +30,8 @@ A static library (`liblauncher_core.a`) with no network code. Swift links it thr
 
 `scripts/gen-notices.sh` writes `app/Resources/ThirdPartyNotices.txt`, which `scripts/build.sh` copies into the app and Settings > About > Licenses shows. After a dependency or toolchain change, run it and commit the result: `scripts/test.sh` and `scripts/release.sh` fail when the file is stale, and when the release binary holds code from a crate it leaves out. A crate whose license does not offer MIT stops the generator until someone reads what that license asks of a copy and teaches `gen_notices.rs`.
 
+The GPL asks that every copy of Qwerky come with its text, so `scripts/build.sh` also copies the repository's `LICENSE` into the app as `LICENSE.txt`, which Settings > About > Licenses shows under Qwerky. `scripts/release.sh` fails when the app's copy is missing or differs from `LICENSE`.
+
 ## Swift app (`app/Sources/Qwerky/`)
 
 One executable target, `Qwerky`, plus `CCore` (the generated header and a small C shim) and `QwerkyTests` (XCTest for pure logic).
@@ -91,7 +93,7 @@ Files named `*Proof.swift` are compiled only when `QWERKY_PROOFS=1` (`#if PROOFS
 |---|---|
 | `scripts/build.sh` | Builds the core, then the app, and assembles `build/Qwerky.app` (ad-hoc signed). |
 | `scripts/test.sh` | Rust tests, generated-binding and license-notice checks, `swift test`, and the release binary's no-proofs and notice-coverage checks. CI runs it. |
-| `scripts/release.sh` | Apple signing and DMG, after the same license-notice checks. |
+| `scripts/release.sh` | Apple signing and DMG, after the same license-notice checks and a check that the app carries `LICENSE`. |
 | `scripts/gen-notices.sh` | Rewrites `app/Resources/ThirdPartyNotices.txt`; `--check` fails when it is stale, `--covers <binary>` when the binary holds code from a crate it does not list. |
 
 ## Adding to the panel
