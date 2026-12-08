@@ -296,6 +296,17 @@ extension AppDelegate {
                 func walk(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(walk) }
                 return w?.contentView.map { walk($0).compactMap { ($0 as? NSTextField)?.stringValue }.filter { !$0.isEmpty } } ?? []
             }
+            // The alert is translucent, so a plain window of this app sits behind it. Another app's window is not part of the dialog.
+            @MainActor func plainBackdrop(for appearance: NSAppearance.Name) -> NSWindow {
+                let w = NSWindow(contentRect: NSScreen.screens[0].frame, styleMask: .borderless, backing: .buffered, defer: false)
+                w.level = .floating
+                w.isOpaque = true
+                w.backgroundColor = appearance == .darkAqua ? NSColor(calibratedWhite: 0.12, alpha: 1) : NSColor(calibratedWhite: 0.96, alpha: 1)
+                w.ignoresMouseEvents = true
+                w.collectionBehavior = [.canJoinAllSpaces, .stationary]
+                w.orderFrontRegardless()
+                return w
+            }
             for sheet in [false, true] {
                 for ready in [true, false] {
                     for appearance in [NSAppearance.Name.darkAqua, .aqua] {
@@ -303,7 +314,12 @@ extension AppDelegate {
                         if sheet && !ready { continue }
                         NSApp.appearance = NSAppearance(named: appearance)
                         settings.window?.appearance = NSAppearance(named: appearance)
-                        if sheet { settings.show(.about) } else { settings.window?.orderOut(nil) }
+                        let backdrop = plainBackdrop(for: appearance)
+                        if sheet {
+                            settings.show(.about)
+                            settings.window?.level = .floating
+                            settings.window?.orderFrontRegardless()
+                        } else { settings.window?.orderOut(nil) }
                         change { $0.autoDownloadUpdates = ready }
                         if !ready { try? fm.removeItem(at: stageApp.deletingLastPathComponent()); updater.forgetStaged() }
                         reset(good2)
@@ -347,6 +363,8 @@ extension AppDelegate {
                         RunLoop.main.add(timer, forMode: .common)
                         await updater.checkNow()
                         timer.invalidate()
+                        backdrop.orderOut(nil)
+                        settings.window?.level = .normal
                         await pause(0.6)
                         check("\(name) was not covered by another app's window", covered.isEmpty, "covered by \(covered)")
                         print("\(name): \(seen.texts) \(seen.buttons)")
@@ -356,6 +374,40 @@ extension AppDelegate {
             }
             NSApp.appearance = nil
             settings.window?.appearance = nil
+            // One notice, through the same info() path as an up-to-date answer. The proof stub is off, so the alert is the real one.
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                let name = "notice-uptodate-\(appearance == .darkAqua ? "dark" : "light")"
+                NSApp.appearance = NSAppearance(named: appearance)
+                let backdrop = plainBackdrop(for: appearance)
+                settings.window?.orderOut(nil)
+                reset(writeFeed("current", version: current, dmg: good))
+                updater.notice = nil
+                var seen: (active: Bool, buttons: [String], texts: [String]) = (false, [], [])
+                var settled = 0
+                let timer = Timer(timeInterval: 0.3, repeats: true) { _ in
+                    MainActor.assumeIsolated {
+                        guard let w = NSApp.modalWindow else { return }
+                        settled += 1
+                        guard settled == 3 else { return }
+                        seen = (NSApp.isActive, buttons(in: w), texts(in: w))
+                        let f = w.frame
+                        let top = NSScreen.screens[0].frame.maxY
+                        let m: CGFloat = 24
+                        let p = Process()
+                        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                        p.arguments = ["-x", "-R", "\(Int(f.minX - m)),\(Int(top - f.maxY - m)),\(Int(f.width + 2 * m)),\(Int(f.height + 2 * m))", "\(dir)/\(name).png"]
+                        try? p.run(); p.waitUntilExit()
+                        w.orderOut(nil)
+                        NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                await updater.checkNow()
+                timer.invalidate()
+                backdrop.orderOut(nil)
+                await pause(0.4)
+                check("the update notice (\(name)) shows the up-to-date answer", seen.active && seen.texts.contains("Qwerky is up to date") && seen.buttons == ["OK"], "\(seen)")
+            }
             try? fm.removeItem(at: root.appendingPathComponent("Applications"))
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
