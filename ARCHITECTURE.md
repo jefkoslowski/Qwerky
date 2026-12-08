@@ -24,8 +24,11 @@ A static library (`liblauncher_core.a`) with no network code. Swift links it thr
 | `src/theme.rs`, `themes/` | Theme files in TOML. |
 | `src/ffi.rs` | The C interface. Every function runs inside `guard`, so a Rust panic never unwinds into Swift. |
 | `src/bin/gen_bindings.rs` | Generates the C header and `Wire.swift` from the Rust source. |
+| `src/bin/gen_notices.rs`, `notices/rust-std.toml` | Generates the license notices of every library built into the app: the crates the core links, read from `Cargo.lock` and each package's own license file, the Luau source compiled into it, and the Rust standard library's parts, which `rust-std.toml` lists by hand. |
 
 `scripts/gen-bindings.sh` writes `app/Sources/CCore/include/launcher_core.h` and `app/Sources/Qwerky/Wire.swift`. `scripts/test.sh` fails when either is stale, so never edit them by hand.
+
+`scripts/gen-notices.sh` writes `app/Resources/ThirdPartyNotices.txt`, which `scripts/build.sh` copies into the app and Settings > About > Licenses shows. After a dependency or toolchain change, run it and commit the result: `scripts/test.sh` and `scripts/release.sh` fail when the file is stale, and when the release binary holds code from a crate it leaves out. A crate whose license does not offer MIT stops the generator until someone reads what that license asks of a copy and teaches `gen_notices.rs`.
 
 ## Swift app (`app/Sources/Qwerky/`)
 
@@ -87,8 +90,9 @@ Files named `*Proof.swift` are compiled only when `QWERKY_PROOFS=1` (`#if PROOFS
 | Command | What it does |
 |---|---|
 | `scripts/build.sh` | Builds the core, then the app, and assembles `build/Qwerky.app` (ad-hoc signed). |
-| `scripts/test.sh` | Rust tests, generated-binding check, `swift test`, and the no-proofs-in-release check. CI runs it. |
-| `scripts/release.sh` | Apple signing and DMG. |
+| `scripts/test.sh` | Rust tests, generated-binding and license-notice checks, `swift test`, and the release binary's no-proofs and notice-coverage checks. CI runs it. |
+| `scripts/release.sh` | Apple signing and DMG, after the same license-notice checks. |
+| `scripts/gen-notices.sh` | Rewrites `app/Resources/ThirdPartyNotices.txt`; `--check` fails when it is stale, `--covers <binary>` when the binary holds code from a crate it does not list. |
 
 ## Adding to the panel
 

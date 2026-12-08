@@ -36,9 +36,12 @@ if [ -n "$UPDATE_KEY_FILE" ]; then
 fi
 [ -z "${QWERKY_PROOFS:-}" ] || { echo "QWERKY_PROOFS builds in the proof lab code and must not be set for a release" >&2; exit 1; }
 [ -z "$RESTART_PROOF" ] || { echo "QWERKY_RESTART_PROOF builds in a proof-only hook and must not be set for a release" >&2; exit 1; }
+# A release carries the license notices of every library in it: current with Cargo.lock, and covering the binary.
+scripts/gen-notices.sh --check
 scripts/build.sh
 APP=build/Qwerky.app
 DMG=build/Qwerky.dmg
+scripts/gen-notices.sh --covers "$PWD/$APP/Contents/MacOS/Qwerky"
 
 # No entitlements file on purpose: the hardened runtime then allows no JIT, unsigned memory or library exceptions.
 # --timestamp is required by notarization and needs the network, so the dry run skips it.
