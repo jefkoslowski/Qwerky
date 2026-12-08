@@ -9,7 +9,14 @@
 
 A launcher with a little personality for macOS.
 
-[Download](https://github.com/jefkoslowski/Qwerky/releases) · [Shortcuts](#shortcuts) · [Build from source](#install)
+[![Latest release](https://img.shields.io/github/v/release/jefkoslowski/Qwerky)](https://github.com/jefkoslowski/Qwerky/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jefkoslowski/Qwerky/total)](https://github.com/jefkoslowski/Qwerky/releases)
+[![License: GPL-3.0](https://img.shields.io/github/license/jefkoslowski/Qwerky)](LICENSE)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B-black)](#install)
+
+Compared with Spotlight, Raycast and Alfred: free, no account, no telemetry, sandboxed plugins.
+
+[Download](https://github.com/jefkoslowski/Qwerky/releases/latest) · [Shortcuts](#shortcuts) · [Build from source](#build-from-source)
 
 <img src="docs/brand/demo.gif" alt="Qwerky opening with Shift-Command-Space, finding Safari from three letters, opening a report in Preview, picking an emoji and closing with Esc" width="800">
 
@@ -21,7 +28,7 @@ Qwerky is a keyboard launcher in the spirit of Quicksilver. Press a shortcut, ty
 
 - **Subject, action, target.** The panel is three tiles: what you picked, what to do with it, and what to do it to. Open a file with another app, copy a path or reveal it in Finder without reaching for the mouse.
 - **Finds things by what you type.** Apps, files and folders match by name, by initials (`q3` finds the Q3 report) and in other languages, ignoring accents. It learns which result you choose for each query, on your Mac only.
-- **More than search.** Text, Leader, Clipboard and Emoji modes sit one shortcut away. Type `12*3` for a calculator or `:heart` for an emoji.
+- **More than search.** Text, Leader, Clipboard and Emoji modes sit one shortcut away. Type `12*3` for a calculator, `5 km to mi` for a unit conversion or `:heart` for an emoji.
 - **Fast and light.** A Rust core keeps the index in memory; a native Swift interface draws the glass panel.
 
 ## Shortcuts
@@ -39,10 +46,22 @@ Qwerky is a keyboard launcher in the spirit of Quicksilver. Press a shortcut, ty
 
 ## Install
 
-Qwerky needs macOS 15 or later. It is free, open source and distributed as a signed DMG, never through the App Store.
+Qwerky needs macOS 15 or later. It is free and open source. The download is a DMG signed by the developer and not notarized by Apple. It is never distributed through the App Store.
 
-1. Download the DMG from [Releases](https://github.com/jefkoslowski/Qwerky/releases) and drag Qwerky to Applications.
-2. Open it and follow the short first-run setup.
+1. Download the DMG from the [latest release](https://github.com/jefkoslowski/Qwerky/releases/latest) and drag Qwerky to Applications.
+2. Open Qwerky. macOS says it could not verify the app. Click OK.
+3. Open System Settings > Privacy & Security and click Open Anyway. Enter your Mac password if macOS asks.
+4. On the next warning, click Open Anyway again, then follow the short first-run setup.
+
+On macOS 15 and later, Control-click > Open does not bypass this check.
+
+If you prefer the Terminal, clear the download flag and then open Qwerky from Applications:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Qwerky.app
+```
+
+### Build from source
 
 To build it yourself you need Xcode 26 or later (the app icon is compiled with `actool`) and a Rust toolchain:
 
@@ -57,17 +76,18 @@ Everything stays on your Mac. Qwerky indexes file names, never contents. What it
 
 ## Themes and plugins
 
-Themes are small TOML files: Liquid is the default, with Daylight, Quicksilver Classic, Retro Phosphor and the optional Qwerky theme built in. Plugins are sandboxed Luau scripts; Calculator and Emoji are plugins too. Drop your own into `~/Library/Application Support/Qwerky/`.
+Themes are small TOML files: Liquid is the default, with Daylight, Quicksilver Classic, Retro Phosphor and the optional Qwerky theme built in. Plugins are sandboxed Luau scripts; Calculator, Emoji and Units are built in. Drop your own into `~/Library/Application Support/Qwerky/`.
 
 ## Learn more
 
 - [How Qwerky works](docs/how-it-works.md): every behaviour in detail
 - [Architecture](ARCHITECTURE.md): how the Rust core and the Swift app fit together
+- [Changelog](CHANGELOG.md): changes from the first public version, 0.1.0
 - [Brand guide](docs/brand/README.md): logo files, colours and type
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `scripts/test.sh` before you send a change. The interface follows Apple's Human Interface Guidelines, so new screens should look native.
+Issues and pull requests are welcome. Use the bug and feature forms. Questions go to Discussions, not to issues. Report a vulnerability through the process in [SECURITY.md](SECURITY.md). Run `scripts/test.sh` before you send a change. The interface follows Apple's Human Interface Guidelines, so new screens should look native.
 
 ## Sponsorship
 

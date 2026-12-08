@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in Qwerky does not work as it should.
+title: "Bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Qwerky needs macOS 15 or later. On an older macOS the app will not open, and that is not a bug.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what Qwerky did instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Qwerky version
+      description: Settings > About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu > About This Mac.
+      placeholder: "15.6"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional. The log folder is ~/Library/Logs/Qwerky.
+      render: shell
