@@ -6,6 +6,7 @@
 #                                  QWERKY_SIGN_IDENTITY defaults to "Qwerky Release". The password is read from
 #                                  QWERKY_SIGN_KEYCHAIN_PASSWORD_FILE, or from keychain.password beside the keychain.
 #                                  Writes build/feed.json and build/feed.json.sig, and embeds the update address.
+#                                  The release keychain is on the user search list only while codesign runs.
 #   scripts/release.sh --notarize  needs QWERKY_SIGN_IDENTITY ("Developer ID Application: ..."),
 #                                  QWERKY_NOTARY_PROFILE, QWERKY_UPDATE_KEY_FILE and QWERKY_VERSION.
 # A release build embeds https://github.com/jefkoslowski/Qwerky/releases/latest/download/feed.json and the public
@@ -30,11 +31,46 @@ RESTART_PROOF=${QWERKY_RESTART_PROOF:-}
 KEYCHAIN=${QWERKY_SIGN_KEYCHAIN:-}
 VERSION=${QWERKY_VERSION:-}
 STAGE=
+SAVED_LIST=
+LISTED=
+# Sets the user keychain search list to the arguments, then the list saved before signing.
+# One argument per path, so a space in a path stays one argument.
+search_list() {
+  printf '%s\n' "$SAVED_LIST" | {
+    while IFS= read -r path; do
+      [ -n "$path" ] && set -- "$@" "$path"
+    done
+    security list-keychains -d user -s "$@"
+  }
+}
+# On macOS 26, codesign answers "no identity found" for a keychain that is off the search list, even when --keychain
+# names it. The release keychain joins the list for this one command, and the saved list is put back before a signing
+# error is reported. LISTED stays set until the list is back, so cleanup puts it back after an interruption.
+release_codesign() {
+  # Two steps, because a pipeline's status is its last command's: a failed read must stop here.
+  raw=$(security list-keychains -d user)
+  SAVED_LIST=$(printf '%s\n' "$raw" | scripts/keychain-paths.sh)
+  LISTED=1
+  search_list "$KEYCHAIN"
+  status=0
+  codesign --force --keychain "$KEYCHAIN" "$@" || status=$?
+  search_list
+  LISTED=
+  return "$status"
+}
 cleanup() {
   [ -n "$STAGE" ] && rm -rf "$STAGE"
+  if [ -n "$LISTED" ]; then
+    search_list || echo "could not put back the keychain search list; $KEYCHAIN may still be on it (security list-keychains -d user)" >&2
+  fi
   if [ "$MODE" = sign ] && [ -n "$KEYCHAIN" ]; then security lock-keychain "$KEYCHAIN" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
+# bash runs the EXIT trap on Ctrl-C, but dash, which macOS can use as /bin/sh, does not. These make an interrupt exit
+# through cleanup in both, so Ctrl-C during codesign does not leave the release keychain on the search list.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [ "$MODE" = sign ]; then
   : "${KEYCHAIN:?set QWERKY_SIGN_KEYCHAIN to the release keychain file}"
   case "$KEYCHAIN" in
@@ -91,7 +127,7 @@ fi
 # No entitlements file on purpose: the hardened runtime then allows no JIT, unsigned memory or library exceptions.
 # --timestamp is required by notarization and needs the network. --sign and the dry run skip it.
 if [ "$MODE" = sign ]; then
-  codesign --force --keychain "$KEYCHAIN" --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
+  release_codesign --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
 elif [ "$MODE" = notarize ]; then
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 else
@@ -113,7 +149,7 @@ rm -f "$DMG"
 hdiutil create -quiet -volname Qwerky -srcfolder "$STAGE" -format UDZO -ov "$DMG"
 
 if [ "$MODE" = sign ]; then
-  codesign --force --keychain "$KEYCHAIN" --timestamp=none --sign "$IDENTITY" "$DMG"
+  release_codesign --timestamp=none --sign "$IDENTITY" "$DMG"
 elif [ "$MODE" = notarize ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
   RESULT=$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json) || true
