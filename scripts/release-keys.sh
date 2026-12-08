@@ -9,6 +9,9 @@
 # list if the system added it, and the previous default keychain is put back.
 set -eu
 cd "$(dirname "$0")/.."
+# macOS's own LibreSSL, never the first openssl on PATH. OpenSSL 3 and later, such as Homebrew's, protect a PKCS12
+# with AES-256 and an HMAC-SHA256 MAC by default, and security import rejects that file with "MAC verification failed".
+OPENSSL=/usr/bin/openssl
 [ $# -eq 1 ] || { echo "usage: scripts/release-keys.sh <folder>" >&2; exit 2; }
 DIR=$1
 mkdir -p "$DIR"
@@ -40,11 +43,11 @@ restore() {
 trap restore EXIT
 swift scripts/update-tool.swift keygen "$KEY" > "$PUB"
 chmod 600 "$KEY"
-openssl rand -base64 32 > "$PW"
+"$OPENSSL" rand -base64 32 > "$PW"
 chmod 600 "$PW"
-openssl req -x509 -newkey rsa:2048 -keyout "$DIR/cert.key" -out "$DIR/cert.pem" -days 3650 -nodes \
+"$OPENSSL" req -x509 -newkey rsa:2048 -keyout "$DIR/cert.key" -out "$DIR/cert.pem" -days 3650 -nodes \
   -subj "/CN=Qwerky Release" -addext "extendedKeyUsage=codeSigning" -addext "keyUsage=digitalSignature" 2>/dev/null
-openssl pkcs12 -export -inkey "$DIR/cert.key" -in "$DIR/cert.pem" -out "$P12" -passout "file:$PW"
+"$OPENSSL" pkcs12 -export -inkey "$DIR/cert.key" -in "$DIR/cert.pem" -out "$P12" -passout "file:$PW"
 chmod 600 "$P12" "$DIR/cert.key"
 rm -f "$DIR/cert.key" "$DIR/cert.pem"
 security create-keychain -p "$(cat "$PW")" "$KC"
