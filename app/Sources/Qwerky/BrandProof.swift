@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// Captures the branded surfaces for review: About, its Licenses sheet and Appearance in a dark and a light window, the menu bar glyph on dark and light bars,
+    /// Captures the branded surfaces for review: About, its Licenses sheet (at the top and scrolled to Luau's notice) and Appearance in a dark and a light window, the menu bar glyph on dark and light bars,
     /// and the panel in the Qwerky theme. Over a scratch data folder; writes only into `dir`.
     func runBrandProof(dir: String) {
         Task { @MainActor in
@@ -14,6 +14,9 @@ extension AppDelegate {
                 settings.captureScreen(to: "\(dir)/about-\(name).png")
                 settings.debugClick("Licenses"); await wait(0.8)
                 settings.captureScreen(to: "\(dir)/licenses-\(name).png")
+                // From the rule above Luau's entry: the rule is a full 80 columns, the widest line, to show beside the scroller.
+                settings.debugScrollSheet(to: String(repeating: "─", count: 80) + "\nLuau ("); await wait(0.4)
+                settings.captureScreen(to: "\(dir)/licenses-luau-\(name).png")
                 settings.debugClick("OK"); await wait(0.4)
                 settings.show(.appearance); await wait(0.8)
                 settings.captureScreen(to: "\(dir)/appearance-\(name).png")

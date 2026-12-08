@@ -1195,37 +1195,74 @@ extension SettingsController {
     }
 
     private func showLicenses() {
-        let text = """
+        let summary = NSTextField(wrappingLabelWithString: """
         Qwerky is free and open source software, licensed under the GNU General Public License, version 3 or any later version. It comes with no warranty.
 
         Copyright © 2026 Jeferson Koslowski
         Source code and full license: github.com/jefkoslowski/Qwerky
+        """)
+        summary.font = .systemFont(ofSize: 12)
+        summary.isSelectable = true
 
-        Libraries built into the app:
-        • mlua and Luau (plugins): MIT
-        • serde and serde_json: MIT or Apache-2.0
-        • toml: MIT or Apache-2.0
-        • postcard: MIT or Apache-2.0
-        • crc32fast: MIT or Apache-2.0
-        """
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 0))
-        tv.string = text
+        // scripts/gen-notices.sh writes the notices from what the core links, and scripts/build.sh puts them in the app.
+        let notices = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            ?? "This copy of Qwerky is missing ThirdPartyNotices.txt, the license notices of the libraries built into it. The source code at github.com/jefkoslowski/Qwerky has them."
+        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        // TextKit 1, because TextKit 2 estimates the height of text it has not drawn (about a tenth too tall for these notices) and the scroller would be wrong.
+        let tv = ReadingTextView(usingTextLayoutManager: false)
+        tv.font = mono
         tv.isEditable = false
-        tv.font = .systemFont(ofSize: 12)
         tv.drawsBackground = false
-        tv.textContainerInset = NSSize(width: 0, height: 4)
-        // The box is as tall as the laid-out text, so every line shows without scrolling.
-        if let lm = tv.layoutManager, let tc = tv.textContainer {
-            lm.ensureLayout(for: tc)
-            tv.setFrameSize(NSSize(width: 360, height: ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)))
-        }
-        let sv = NSScrollView(frame: tv.frame)
-        sv.documentView = tv
+        // No side inset: the line fragment padding alone keeps the text off the box's edge, and lines it up with the summary above.
+        tv.textContainerInset = NSSize(width: 0, height: 6)
+        tv.setAccessibilityLabel("Licenses of the libraries built into Qwerky")
+        // The library licenses come hard-wrapped at 80 columns, so the box is 80 columns wide and they keep their own line breaks.
+        let column = ("0" as NSString).size(withAttributes: [.font: mono]).width
+        let padding = tv.textContainer?.lineFragmentPadding ?? 5
+        let textWidth = ceil(column * 80 + padding * 2)
+        // An overlay scroller draws over the box's right edge; this much room past the 80th column keeps it off the text.
+        let scrollerRoom = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
+        // 270 points keeps the sheet, with its shadow, inside the Settings window.
+        let content = NSSize(width: textWidth + scrollerRoom, height: 270)
+        let frame = NSScrollView.frameSize(forContentSize: content, horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
+                                           borderType: .noBorder, controlSize: .regular, scrollerStyle: NSScroller.preferredScrollerStyle)
+        let sv = NSScrollView(frame: NSRect(origin: .zero, size: frame))
         sv.hasVerticalScroller = true
+        sv.automaticallyAdjustsContentInsets = false
+        tv.frame = NSRect(origin: .zero, size: sv.contentSize)
+        tv.minSize = NSSize(width: 0, height: sv.contentSize.height)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = false
+        tv.textContainer?.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
+        sv.documentView = tv
+        tv.string = notices
+        // Laid out whole now, the box opens with its scroller at its final size instead of resizing as layout catches up.
+        if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
+        tv.sizeToFit()
+
+        // A label draws its text 2 points inside its frame; this frame puts its text over the box's 80 columns, edge to edge.
+        let summaryWidth = textWidth - padding * 2 + 4
+        summary.preferredMaxLayoutWidth = summaryWidth
+        let summaryHeight = ceil(summary.fittingSize.height)
+        let gap: CGFloat = 12
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: summaryHeight + gap + frame.height))
+        summary.frame = NSRect(x: padding - 2, y: frame.height + gap, width: summaryWidth, height: summaryHeight)
+        box.addSubview(summary)
+        box.addSubview(sv)
+
         let alert = NSAlert()
         alert.messageText = "Licenses"
-        alert.accessoryView = sv
+        alert.accessoryView = box
         alert.addButton(withTitle: "OK")
         present(alert) { _ in }
     }
+}
+
+/// A read-only text box that keyboard focus passes over. AppKit's focus system scrolls a focused view into sight, which for text many
+/// times taller than its box lands on its middle, both when the sheet opens and on Tab. Clicking still selects text to copy.
+private final class ReadingTextView: NSTextView {
+    override var canBecomeKeyView: Bool { false }
 }

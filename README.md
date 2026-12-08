@@ -79,6 +79,8 @@ Copyright © 2026 Jeferson Koslowski.
 
 Qwerky is free software under the [GNU General Public License](LICENSE), version 3 or any later version. You may use, share and change it; if you distribute a changed version, you must share its source under the same license. It comes with no warranty.
 
+The open source libraries built into Qwerky keep their own licenses. The app shows their notices in Settings > About > Licenses, and [ThirdPartyNotices.txt](app/Resources/ThirdPartyNotices.txt) holds the same text.
+
 ## Credits
 
 Space Grotesk (SIL Open Font License) is used as outlines in the logo. The idea owes a lot to [Quicksilver](https://qsapp.com/). Built with [mlua](https://github.com/mlua-rs/mlua) and Luau.

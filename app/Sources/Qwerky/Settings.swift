@@ -639,6 +639,17 @@ extension SettingsController {
     var debugSheetText: String { allViews(window?.attachedSheet?.contentView).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string }.filter { !$0.isEmpty }.joined(separator: " | ") }
     var debugStatus: String { status.stringValue }
 
+    /// Scrolls the sheet's text box so the line holding `text` sits at its top, as a reader scrolling down to it would.
+    @discardableResult func debugScrollSheet(to text: String) -> Bool {
+        guard let tv = allViews(window?.attachedSheet?.contentView).compactMap({ $0 as? NSTextView }).first(where: { $0.string.contains(text) }),
+              let lm = tv.layoutManager, let tc = tv.textContainer, let sv = tv.enclosingScrollView else { return false }
+        let glyphs = lm.glyphRange(forCharacterRange: (tv.string as NSString).range(of: text), actualCharacterRange: nil)
+        let top = lm.boundingRect(forGlyphRange: glyphs, in: tc).minY + tv.textContainerOrigin.y
+        sv.contentView.scroll(to: NSPoint(x: 0, y: min(top, tv.frame.height - sv.contentView.bounds.height)))
+        sv.reflectScrolledClipView(sv.contentView)
+        return true
+    }
+
     /// A key press delivered through the application, so a Record shortcut sheet sees it as it would a real one.
     func debugKeyDown(code: UInt16, modifiers: NSEvent.ModifierFlags) {
         guard let w = window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { return }

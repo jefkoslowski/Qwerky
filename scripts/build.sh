@@ -28,6 +28,8 @@ trap 'rm -rf "$ICON_OUT"' EXIT
 xcrun actool app/Resources/AppIcon.icon --compile "$ICON_OUT" --app-icon AppIcon --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx --minimum-deployment-target 15.0 --output-partial-info-plist "$ICON_OUT/partial.plist" >/dev/null || { echo "actool could not compile app/Resources/AppIcon.icon; Xcode 26 or newer is required" >&2; exit 1; }
 mkdir -p "$APP/Contents/Resources"
 cp "$ICON_OUT/Assets.car" "$ICON_OUT/AppIcon.icns" "$APP/Contents/Resources/"
+# The libraries' licenses ask for their notices to travel with every copy; Settings > About > Licenses shows this file.
+cp app/Resources/ThirdPartyNotices.txt "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
