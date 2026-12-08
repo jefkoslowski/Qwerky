@@ -65,6 +65,8 @@ enum PixCode {
         return body + String(format: "%04X", crc16(Array(body.utf8)))
     }
 
+    /// The largest QR that fits in `points` with every module the same whole number of pixels at `scale`, so it may be a little
+    /// smaller than `points`. A fractional module would be drawn 3 pixels wide in one place and 4 in the next.
     static func image(payload: String, points: CGFloat, scale: CGFloat) -> NSImage? {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(Data(payload.utf8), forKey: "inputMessage")
@@ -72,12 +74,13 @@ enum PixCode {
         guard let output = filter.outputImage else { return nil }
         let extent = output.extent.integral
         guard extent.width > 0, extent.height > 0 else { return nil }
-        let pixels = max(extent.width, floor(points * max(scale, 1)))
-        let factor = pixels / extent.width
+        let pixelScale = max(scale, 1)
+        let factor = max(1, floor(points * pixelScale / extent.width))
         let scaled = output.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
         let ctx = CIContext(options: [.workingColorSpace: NSNull()])
         guard let cg = ctx.createCGImage(scaled, from: scaled.extent.integral) else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: points, height: points))
+        let side = extent.width * factor / pixelScale
+        return NSImage(cgImage: cg, size: NSSize(width: side, height: side))
     }
 
     private static func field(_ id: String, _ value: String) -> String {

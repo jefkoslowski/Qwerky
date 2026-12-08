@@ -35,6 +35,19 @@ final class SupportTests: XCTestCase {
         XCTAssertEqual(decoded, payload)
     }
 
+    /// Intent: the captain's pixel-perfect rule, applied to the design's 150-point QR. This payload makes a version 7 code,
+    /// 45 modules, and CoreImage adds a one-module margin: 47. Whole pixels give 3 per module at 1x (141 pixels) and
+    /// 6 at 2x (282 pixels), both 141 points. 150 pixels would make some modules 3 pixels wide and others 4.
+    func testQRModulesAreWholePixels() throws {
+        for (scale, pixels) in [(1.0, 141), (2.0, 282)] {
+            let image = try XCTUnwrap(PixCode.image(payload: payload, points: 150, scale: scale))
+            let rep = try XCTUnwrap(image.representations.first as? NSBitmapImageRep ?? NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+            XCTAssertEqual(rep.pixelsWide, pixels, "scale \(scale)")
+            XCTAssertEqual(rep.pixelsHigh, pixels, "scale \(scale)")
+            XCTAssertEqual(image.size, NSSize(width: 141, height: 141), "scale \(scale)")
+        }
+    }
+
     func testReminderIsDueOnceAfterFourteenDays() {
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let wait = SupportReminderClock.wait

@@ -50,14 +50,22 @@ extension AppDelegate {
             presentSupport(region: "US")
             await pause(0.2)
             check("a Mac whose region is not Brazil has no Pix section", !supportWindow.debugText.contains("Pix") && !supportWindow.debugHasQR, supportWindow.debugText)
+            check("GitHub Sponsors and Ko-fi share one grouped list (the design's layout)", supportWindow.debugGroupCount == 1, "\(supportWindow.debugGroupCount) groups")
             presentSupport(region: "BR")
             await pause(0.3)
             check("a Mac whose region is Brazil shows the Pix QR", supportWindow.debugHasQR && supportWindow.debugText.contains(SupportOffer.pixKey), supportWindow.debugText)
+            let order = ["GitHub Sponsors", "Ko-fi", "Pix", "BRAZIL"].map { supportWindow.debugText.range(of: $0)?.lowerBound }
+            check("Pix is the third row of the same list, marked BRAZIL",
+                  supportWindow.debugGroupCount == 1 && order.allSatisfy { $0 != nil } && order.compactMap { $0 } == order.compactMap { $0 }.sorted(),
+                  supportWindow.debugText)
             board.clearContents()
             check("Copy Pix code is on the page", supportWindow.debugClick("Copy Pix code"))
             check("Copy Pix code writes the static payload and nothing is requested",
                   board.string(forType: .string) == payload && opened.isEmpty,
                   board.string(forType: .string) ?? "empty")
+            check("the button reads Copied after the click", supportWindow.debugText.contains("[Copied]") && !supportWindow.debugText.contains("[Copy Pix code]"), supportWindow.debugText)
+            await pause(SupportWindow.copiedFor + 0.3)
+            check("the button reads Copy Pix code again after a moment", supportWindow.debugText.contains("[Copy Pix code]") && !supportWindow.debugText.contains("[Copied]"), supportWindow.debugText)
 
             check("Sponsor on GitHub opens the sponsors page", supportWindow.debugClick("Sponsor on GitHub") && opened.last?.absoluteString == "https://github.com/sponsors/jefkoslowski", "\(opened)")
             check("Give on Ko-fi opens the given page", supportWindow.debugClick("Give on Ko-fi") && opened.last?.absoluteString == "https://ko-fi.com/jefkoslowski", "\(opened)")
@@ -125,6 +133,12 @@ extension AppDelegate {
                 await pause(0.45)
                 captureRegion(supportWindow.frame.insetBy(dx: -20, dy: -20), to: "\(dir)/support-\(name).png")
                 supportWindow.captureScreen(to: "\(dir)/support-window-\(name).png")
+                supportWindow.debugClick("Copy Pix code")
+                await pause(0.2)
+                captureRegion(supportWindow.frame.insetBy(dx: -20, dy: -20), to: "\(dir)/support-copied-\(name).png")
+                presentSupport(region: "US")
+                await pause(0.3)
+                captureRegion(supportWindow.frame.insetBy(dx: -20, dy: -20), to: "\(dir)/support-nopix-\(name).png")
 
                 settings.show(.about)
                 settings.window?.appearance = NSAppearance(named: appearance)

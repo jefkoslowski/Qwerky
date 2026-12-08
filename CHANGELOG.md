@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Support Qwerky window lists GitHub Sponsors, Ko-fi and, on a Mac whose region is Brazil, Pix in one grouped list. Copy Pix code reads Copied for a moment, and the Pix QR is drawn with every module the same size.
+
 ### Fixed
 
 - Typing a folder name such as "downloads" now finds that folder: the chosen folders, Home, Desktop, Documents, Downloads, Pictures, Music, Movies, Applications and iCloud Drive, by file-system name and by the name Finder shows.
