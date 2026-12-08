@@ -9,10 +9,17 @@
 <meta property="og:description" content="A fast, native launcher for macOS. Quicksilver, but qwerky.">
 <meta name="theme-color" content="#1A1B1E">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="preload" href="fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/space-grotesk-700.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+@font-face{font-family:"Inter";font-weight:400;font-style:normal;font-display:swap;src:url(fonts/inter-400.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:500;font-style:normal;font-display:swap;src:url(fonts/inter-500.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:600;font-style:normal;font-display:swap;src:url(fonts/inter-600.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:700;font-style:normal;font-display:swap;src:url(fonts/inter-700.woff2) format("woff2")}
+@font-face{font-family:"Space Grotesk";font-weight:500;font-style:normal;font-display:swap;src:url(fonts/space-grotesk-500.woff2) format("woff2")}
+@font-face{font-family:"Space Grotesk";font-weight:700;font-style:normal;font-display:swap;src:url(fonts/space-grotesk-700.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:500;font-style:normal;font-display:swap;src:url(fonts/jetbrains-mono-500.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:700;font-style:normal;font-display:swap;src:url(fonts/jetbrains-mono-700.woff2) format("woff2")}
 :root{--ink:#1A1B1E;--ink2:#26282D;--cap:#ECE5D5;--capside:#C8BEA8;--red:#F05A4B;--redside:#B32E25;--blue:#3D6FD9;--paper:#F4F0E6;--mute:#8E8B84;--text:#2A2B2F}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -87,6 +94,14 @@ h2{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:clamp(32px,4
 .caption{color:rgba(255,255,255,.6);font-size:14px;text-align:center}
 .caption kbd{font-family:"JetBrains Mono",monospace;color:#fff}
 
+
+/* demo + install */
+.shot{display:block;width:100%;max-width:800px;height:auto;margin:0 auto;border-radius:24px;box-shadow:0 24px 60px rgba(26,27,30,.28)}
+.steps{counter-reset:s;list-style:none;margin:40px 0 0;padding:0;display:grid;gap:14px;max-width:760px}
+.steps li{counter-increment:s;display:flex;gap:18px;align-items:flex-start;background:#fff;border:1px solid #E5DFD1;border-radius:16px;padding:18px 22px;font-size:16.5px;line-height:1.5}
+.steps li::before{content:counter(s);flex:none;width:30px;height:30px;border-radius:9px;background:var(--ink);color:var(--cap);display:flex;align-items:center;justify-content:center;font-family:"Space Grotesk",sans-serif;font-weight:700}
+.note{max-width:760px;font-size:15px;color:#55565C;margin:20px 0 0}
+
 /* features */
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:56px}
 .card{background:#fff;border:1px solid #E5DFD1;border-radius:20px;padding:28px}
@@ -122,7 +137,8 @@ footer .keys{font-size:22px}
  .sc{grid-template-columns:1fr}
  .oss{grid-template-columns:1fr}
  nav ul{display:none}
- .pane{width:104px;height:120px;font-size:13px}
+ .pane{width:88px;height:110px;font-size:13px}
+ .demo{padding:44px 12px}
  .pane .ico{width:44px;height:44px}
 }
 @media (prefers-reduced-motion:reduce){.keys.type .k{animation:none}}
@@ -132,7 +148,7 @@ footer .keys{font-size:22px}
 
 <nav><div class="wrap">
  <a class="brand" href="#top" aria-label="Qwerky home"><img src="icon.svg" alt=""><span class="keys dark" style="font-size:19px"><span class="k"><span>q</span></span><span class="k"><span>w</span></span><span class="k"><span>e</span></span><span class="k"><span>r</span></span><span class="k red"><span>k</span></span><span class="k"><span>y</span></span></span></a>
- <ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#shortcuts">Shortcuts</a></li><li><a href="https://github.com/jefkoslowski/Qwerky">GitHub</a></li></ul>
+ <ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#shortcuts">Shortcuts</a></li><li><a href="#install">Install</a></li><li><a href="#support">Support</a></li><li><a href="https://github.com/jefkoslowski/Qwerky">GitHub</a></li></ul>
 </div></nav>
 
 <header class="hero" id="top"><div class="wrap">
@@ -141,10 +157,10 @@ footer .keys{font-size:22px}
   <h1>Never leave the keyboard.</h1>
   <p class="lede">Qwerky is a fast, native launcher for macOS. <b>Pick a thing, pick a verb, press return</b>: open apps, find files, move them, send them, and get back to work.</p>
   <div class="cta">
-   <a class="btn primary" href="https://github.com/jefkoslowski/Qwerky"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>Get it on GitHub</a>
-   <a class="btn ghost" href="https://github.com/sponsors/jefkoslowski">♥ Sponsor</a>
+   <a class="btn primary" href="https://github.com/jefkoslowski/Qwerky/releases/latest/download/Qwerky.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>Download for macOS</a>
+   <a class="btn ghost" href="https://github.com/jefkoslowski/Qwerky"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>View on GitHub</a>
   </div>
-  <p class="hint">Free and open source · macOS 26 · Summon it with <kbd>⇧⌘Space</kbd></p>
+  <p class="hint">Free and open source · Requires macOS 15 or later · Summon it with <kbd>⇧⌘Space</kbd></p>
  </div>
  <div class="board" aria-hidden="true">
   <div class="row"><span class="c">1</span><span class="c">2</span><span class="c">3</span><span class="c">4</span><span class="c">5</span><span class="c">6</span><span class="c">7</span></div>
@@ -173,6 +189,10 @@ footer .keys{font-size:22px}
  </div>
 </div></section>
 
+<section id="demo" style="padding-top:0"><div class="wrap">
+ <img class="shot" src="demo.gif" width="800" height="600" alt="Qwerky in use: typing a few letters, picking a verb and pressing return">
+</div></section>
+
 <section id="features" style="padding-top:0"><div class="wrap">
  <p class="kicker">Features</p>
  <h2>Small app. Big personality.</h2>
@@ -180,7 +200,7 @@ footer .keys{font-size:22px}
  <div class="grid">
   <div class="card"><span class="k cap"><span>⇥</span></span><h3>Things and verbs</h3><p>Open, reveal, move, copy, send, quit. Every result has actions, and Tab is all it takes to reach them.</p></div>
   <div class="card"><span class="k cap red"><span>✦</span></span><h3>Loose, floating panes</h3><p>No big window in your way. Light panes that appear exactly where your eyes already are.</p></div>
-  <div class="card"><span class="k cap"><span>26</span></span><h3>Native to macOS 26</h3><p>Liquid Glass, system accent color, light and dark mode, reduced motion. It looks like it belongs.</p></div>
+  <div class="card"><span class="k cap"><span>◐</span></span><h3>Native to your Mac</h3><p>Liquid Glass on macOS 26, system accent color, light and dark mode, reduced motion. It looks like it belongs.</p></div>
   <div class="card"><span class="k cap"><span>⌘</span></span><h3>Hold ⌘ for help</h3><p>Forgot a shortcut? Hold Command for a second and a cheat sheet for what you are doing appears.</p></div>
   <div class="card"><span class="k cap"><span>K</span></span><h3>⌘K to tweak</h3><p>Set aliases, change the default action or hide a result without leaving the launcher.</p></div>
   <div class="card"><span class="k cap"><span>{}</span></span><h3>Open source</h3><p>Free forever, built in the open. Read the code, file an issue, or send a pull request.</p></div>
@@ -203,16 +223,31 @@ footer .keys{font-size:22px}
  </div>
 </div></section>
 
-<section><div class="wrap oss">
+<section id="install"><div class="wrap">
+ <p class="kicker">Install</p>
+ <h2>Download, then open it once the long way.</h2>
+ <p class="sub">Qwerky requires macOS 15 or later. The download is signed with its own certificate and is not notarized by Apple, so macOS asks you to allow it the first time.</p>
+ <ol class="steps">
+  <li><span>Download <a href="https://github.com/jefkoslowski/Qwerky/releases/latest/download/Qwerky.dmg">Qwerky.dmg</a> and drag Qwerky to Applications.</span></li>
+  <li><span>Open Qwerky. macOS says it could not verify the app. Click <b>Done</b>.</span></li>
+  <li><span>Open <b>System Settings › Privacy &amp; Security</b> and click <b>Open Anyway</b>. Enter your Mac password if asked.</span></li>
+  <li><span>On the next warning, click <b>Open Anyway</b> again, then follow the short first-run setup.</span></li>
+ </ol>
+ <p class="note">On macOS 15 and later, Control-click › Open does not bypass this check. You only do this once; updates arrive inside the app.</p>
+</div></section>
+
+<section id="support"><div class="wrap oss">
  <div>
   <p class="kicker">Free and open source</p>
   <h2>Made by one person who misses Quicksilver.</h2>
-  <p class="sub">Qwerky is free and open source. If it saves you a few seconds a hundred times a day, consider sponsoring its development, starring the project, or telling a friend.</p>
+  <p class="sub">Qwerky is free and open source. If it saves you a few seconds a hundred times a day, consider supporting its development, starring the project, or telling a friend.</p>
  </div>
  <div class="panel">
   <span class="keys" style="font-size:34px;margin-bottom:8px"><span class="k"><span>q</span></span><span class="k"><span>w</span></span><span class="k"><span>e</span></span><span class="k"><span>r</span></span><span class="k red"><span>k</span></span><span class="k"><span>y</span></span></span>
-  <a class="btn primary" href="https://github.com/jefkoslowski/Qwerky">Get it on GitHub</a>
+  <a class="btn primary" href="https://github.com/jefkoslowski/Qwerky/releases/latest/download/Qwerky.dmg">Download for macOS</a>
   <a class="btn ghost" href="https://github.com/sponsors/jefkoslowski">♥ Sponsor on GitHub</a>
+  <a class="btn ghost" href="https://ko-fi.com/jefkoslowski">Give once on Ko-fi</a>
+  <a class="btn ghost" href="https://github.com/jefkoslowski/Qwerky">View on GitHub</a>
  </div>
 </div></section>
 
