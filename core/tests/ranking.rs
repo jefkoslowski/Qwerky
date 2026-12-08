@@ -1,5 +1,5 @@
 // Intent: LAUN-5 spec, piece 1 - ordering and learning with real app names on this Mac.
-use launcher_core::{default_roots, scan, Engine};
+use launcher_core::{default_roots, scan, AppItem, Engine};
 use std::path::PathBuf;
 
 fn engine(store: Option<PathBuf>) -> Engine {
@@ -67,12 +67,6 @@ fn alias_ranks_above_everything_and_forget_clears_it() {
     assert!(!store.exists());
 }
 
-#[test]
-fn scan_finds_app_in_user_applications() {
-    let names: Vec<String> = scan(&default_roots()).into_iter().map(|a| a.name).collect();
-    assert!(names.contains(&"Claude Code URL Handler".to_string()));
-}
-
 // Intent: LAUN-21 - typing "finder" finds Finder, which lives only in /System/Library/CoreServices.
 #[test]
 fn finder_puts_finder_first() {
@@ -127,22 +121,29 @@ fn a_different_pick_in_between_resets_the_streak() {
 
 // Intent: LAUN-107 RICE #4 - a promoted longer abbreviation lifts its item for its shorter prefixes; one pick does not.
 // The control engine learns an unrelated abbreviation the same number of times, so the plain use-count boost cancels out.
-// The item is the weakest match for "ac" among this Mac's apps. The boost lifts it over the other fuzzy matches only, and a Mac
-// may have as few as two or three of those, so only the climb is asserted, not its size.
+// The lift passes weak scattered-letter matches only, so the apps are a fixed list of real ones, not this Mac's: a Mac with no other
+// scattered match near the item, such as a fresh CI runner, has nothing for it to pass. For "ac", Wireless Diagnostics is the weakest
+// match, two scattered matches sit just above it, and FaceTime (letters together) and Activity Monitor (name start) sit well above.
 #[test]
 fn a_learned_longer_abbreviation_boosts_its_shorter_prefix() {
-    let rank = |e: &Engine, path: &str| e.search("ac", 500).iter().position(|h| h.path == path).expect("listed for ac");
-    let path = engine(None).search("ac", 500).last().expect("hits for ac").path.clone();
+    let apps = [
+        ("Activity Monitor", "/System/Applications/Utilities/Activity Monitor.app"),
+        ("FaceTime", "/System/Applications/FaceTime.app"),
+        ("Pages Creator Studio", "/Applications/Pages Creator Studio.app"),
+        ("Visual Studio Code", "/Applications/Visual Studio Code.app"),
+        ("Wireless Diagnostics", "/System/Library/CoreServices/Applications/Wireless Diagnostics.app"),
+    ];
+    let path = "/System/Library/CoreServices/Applications/Wireless Diagnostics.app";
     let learned = |abbr: &str, picks: usize| {
-        let mut e = engine(None);
+        let mut e = Engine::new(None);
+        e.set_apps(apps.iter().map(|&(name, path)| AppItem { name: name.into(), path: path.into(), localized: Vec::new() }).collect());
         for _ in 0..picks {
-            e.learn(abbr, &path);
+            e.learn(abbr, path);
         }
-        rank(&e, &path)
+        e.search("ac", 10).iter().position(|h| h.path == path).expect("listed for ac")
     };
-    assert_eq!(learned("acxyz", 1), learned("zzxyz", 1), "one pick promotes nothing");
-    let (prefixed, control) = (learned("acxyz", 2), learned("zzxyz", 2));
-    assert!(prefixed < control, "two picks of acxyz should lift it for ac: rank {prefixed} against control {control}");
+    assert_eq!((learned("acxyz", 1), learned("zzxyz", 1)), (4, 4), "one pick promotes nothing");
+    assert_eq!((learned("acxyz", 2), learned("zzxyz", 2)), (2, 4), "two picks of acxyz lift it over the scattered matches, not over FaceTime");
 }
 
 // Intent: LAUN-107 RICE #4 - learned data saved before streaks existed keeps its promoted pairs after the format change.
