@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0]
+## [0.1.0] - 2026-12-08
 
-First public version. Earlier work is not listed. The date and notes are added here when 0.1.0 is published.
+First public version. Earlier work is not listed.
+
+### Added
+
+- A keyboard launcher for macOS 15 or later that searches apps, files and plugins from one panel.
+- Built-in Calculator, Emoji and Units plugins.
+- Automatic updates from a signed update list, with rollback if the new version does not start.
+- A Support Qwerky window with links to GitHub Sponsors and Ko-fi.
+
+### Notes
+
+- The DMG is signed with Qwerky's own certificate and is not notarized by Apple. See the README for the first-open steps.
+
+[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jefkoslowski/Qwerky/releases/tag/v0.1.0
