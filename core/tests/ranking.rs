@@ -62,6 +62,8 @@ fn alias_ranks_above_everything_and_forget_clears_it() {
     assert_eq!(top(&e, "saf"), "Calculator");
     e.forget();
     assert_eq!(top(&e, "saf"), "Safari");
+    // The delete runs on the background writer; dropping the engine waits for it to finish.
+    drop(e);
     assert!(!store.exists());
 }
 
