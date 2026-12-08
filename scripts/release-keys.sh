@@ -23,12 +23,19 @@ if [ -e "$KEY" ] || [ -e "$KC" ] || [ -e "$P12" ]; then
   exit 1
 fi
 # Saved before any keychain command, and restored even if a later step fails.
-DEFAULT=$(security default-keychain 2>/dev/null | tr -d '"') || DEFAULT=""
-LIST=$(security list-keychains 2>/dev/null | tr -d '"' | tr '\n' ' ') || LIST=""
+# -d user is the domain create-keychain edits. Paths are one per line so a space in a path stays one argument.
+DEFAULT=$(security default-keychain -d user 2>/dev/null | scripts/keychain-paths.sh) || DEFAULT=""
+LIST=$(security list-keychains -d user 2>/dev/null | scripts/keychain-paths.sh) || LIST=""
 restore() {
-  if [ -n "$DEFAULT" ]; then security default-keychain -s "$DEFAULT" >/dev/null 2>&1 || true; fi
-  # shellcheck disable=SC2086
-  if [ -n "$LIST" ]; then security list-keychains -s $LIST >/dev/null 2>&1 || true; fi
+  if [ -n "$DEFAULT" ]; then security default-keychain -d user -s "$DEFAULT" >/dev/null 2>&1 || true; fi
+  [ -n "$LIST" ] || return 0
+  printf '%s\n' "$LIST" | {
+    set --
+    while IFS= read -r path; do
+      [ -n "$path" ] && set -- "$@" "$path"
+    done
+    [ $# -gt 0 ] && security list-keychains -d user -s "$@" >/dev/null 2>&1 || true
+  }
 }
 trap restore EXIT
 swift scripts/update-tool.swift keygen "$KEY" > "$PUB"

@@ -15,8 +15,8 @@ final class UpdateSigningTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("qwerky-signing-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         keychain = root.appendingPathComponent("scratch.keychain-db")
-        savedList = try keychainSearchList()
-        savedDefault = try run("/usr/bin/security", ["default-keychain"]).replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        savedList = try keychainPaths(run("/usr/bin/security", ["list-keychains", "-d", "user"]))
+        savedDefault = try keychainPaths(run("/usr/bin/security", ["default-keychain", "-d", "user"])).first ?? ""
         try run("/usr/bin/security", ["create-keychain", "-p", "scratch", keychain.path])
         // create-keychain adds the new file to the search list. codesign --keychain does not need that, so put the list back at once.
         try restoreKeychains()
@@ -30,6 +30,12 @@ final class UpdateSigningTests: XCTestCase {
         if let keychain { _ = try? run("/usr/bin/security", ["delete-keychain", keychain.path]) }
         try? restoreKeychains()
         if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    /// Intent: the signing review. A keychain path with a space must stay one path, or restoring the search list drops that keychain.
+    func testKeychainPathParserKeepsASpace() throws {
+        let sample = "    \"/Volumes/My Drive/Work Keys.keychain-db\"\n    \"/Library/Keychains/System.keychain\"\n"
+        XCTAssertEqual(try keychainPaths(sample), ["/Volumes/My Drive/Work Keys.keychain-db", "/Library/Keychains/System.keychain"])
     }
 
     func testOwnCertificateCopyAcceptsADifferentValidSignature() throws {
@@ -146,19 +152,35 @@ final class UpdateSigningTests: XCTestCase {
         return text
     }
 
-    private func keychainSearchList() throws -> [String] {
-        try run("/usr/bin/security", ["list-keychains"])
-            .replacingOccurrences(of: "\"", with: "")
-            .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
-            .filter { !$0.isEmpty }
+    private func keychainPaths(_ output: String) throws -> [String] {
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/keychain-paths.sh")
+        let p = Process()
+        p.executableURL = script
+        let input = Pipe()
+        let out = Pipe()
+        let err = Pipe()
+        p.standardInput = input
+        p.standardOutput = out
+        p.standardError = err
+        try p.run()
+        input.fileHandleForWriting.write(Data(output.utf8))
+        input.fileHandleForWriting.closeFile()
+        p.waitUntilExit()
+        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        if p.terminationStatus != 0 {
+            let why = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            throw NSError(domain: "UpdateSigningTests", code: Int(p.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "keychain-paths.sh failed: \(why)"])
+        }
+        return text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
     }
 
     private func restoreKeychains() throws {
         guard !savedList.isEmpty else { return }
-        try run("/usr/bin/security", ["list-keychains", "-s"] + savedList)
+        try run("/usr/bin/security", ["list-keychains", "-d", "user", "-s"] + savedList)
         if !savedDefault.isEmpty {
-            try run("/usr/bin/security", ["default-keychain", "-s", savedDefault])
+            try run("/usr/bin/security", ["default-keychain", "-d", "user", "-s", savedDefault])
         }
     }
 }
