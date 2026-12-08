@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Rust core, then the Swift app, and assembles build/Qwerky.app (ad-hoc signed; scripts/release.sh does the Apple signing).
+# Builds the Rust core, then the Swift app, and assembles build/Qwerky.app (ad-hoc signed; scripts/release.sh re-signs the release).
 set -eu
 cd "$(dirname "$0")/.."
 (cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)

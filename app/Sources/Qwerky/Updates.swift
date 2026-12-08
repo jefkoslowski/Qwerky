@@ -253,7 +253,6 @@ final class Updater {
     /// The dialog: "Qwerky 0.2.0 is available" with Download and Restart, and Later.
     static func alert(for r: UpdateRelease, current: String, ready: Bool) -> NSAlert {
         let a = NSAlert()
-        a.icon = AppIcon.image()
         a.messageText = "Qwerky \(r.version) is available"
         a.informativeText = "You have \(current)." + (r.notes.map { " " + $0 } ?? "") + (ready ? " It is downloaded and checked." : "")
         a.addButton(withTitle: ready ? "Restart to Update" : "Download and Restart")
@@ -271,7 +270,6 @@ final class Updater {
     private func info(_ title: String, _ text: String) async {
         if let notice { notice(title, text); return }
         let a = NSAlert()
-        a.icon = AppIcon.image()
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: "OK")
@@ -457,14 +455,3 @@ final class Updater {
     }
 }
 
-/// The icon the update alerts show. Alerts have none of their own; the compiled AppIcon.icns is the one the bundle ships.
-/// A missing file stays blank: a drawn stand-in would be mistaken for the app icon.
-enum AppIcon {
-    static func image() -> NSImage {
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        return NSImage(size: NSSize(width: 128, height: 128))
-    }
-}

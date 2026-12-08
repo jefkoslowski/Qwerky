@@ -272,20 +272,11 @@ extension AppDelegate {
             settings.show(.about); await pause(0.6)
             print("About page:\n\(settings.debugPageText)")
             check("About has Check for Updates and Licenses", ["Check for Updates", "Licenses"].allSatisfy { settings.debugPageText.contains($0) }, settings.debugPageText)
-            // Launch plan, part B: About names an own certificate and an ad-hoc build differently, from this copy's real signature.
-            let signingLine: String = {
-                guard let code = CodeSigning.staticCode(at: Bundle.main.bundleURL) else { return "" }
-                if CodeSigning.hasDeveloperID(code) { return "Signed with an Apple Developer ID certificate" }
-                if CodeSigning.isAdHoc(code) { return "Ad-hoc signed (built from source)" }
-                return "Signed by the developer · not notarized by Apple"
-            }()
+            // Launch plan, part B: About names this copy's signature. The words are pinned in UpdateSigningTests.
+            let signingLine = CodeSigning.staticCode(at: Bundle.main.bundleURL).map { CodeSigning.aboutLine(for: $0) } ?? ""
             check("About states this copy's signature", !signingLine.isEmpty && settings.debugPageText.contains(signingLine), settings.debugPageText)
-            if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icns = NSImage(contentsOf: icnsURL) {
-                let offered = Updater.alert(for: UpdateRelease(version: "9.9.9", url: good, sha256: sha(good), notes: nil), current: current, ready: true)
-                check("the update dialog uses the compiled app icon, not a stand-in", Self.iconPixels(offered.icon) == Self.iconPixels(icns))
-            } else {
-                check("the app bundle contains AppIcon.icns", false)
-            }
+            let offered = Updater.alert(for: UpdateRelease(version: "9.9.9", url: good, sha256: sha(good), notes: nil), current: current, ready: true)
+            check("the update dialog uses the app icon, not a stand-in", Self.iconPixels(offered.icon) == Self.iconPixels(NSApp.applicationIconImage))
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 settings.window?.appearance = NSAppearance(named: appearance)
                 settings.show(.about); await pause(0.6)

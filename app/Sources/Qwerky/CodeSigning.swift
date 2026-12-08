@@ -20,9 +20,8 @@ enum CodeSigning {
     static func isAdHoc(_ code: SecStaticCode) -> Bool {
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return false }
-        let flags = ((info as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32) ?? 0
-        // kSecCodeSignatureAdhoc. The Swift overlay does not expose that C constant.
-        return (flags & 0x2) != 0
+        let raw = ((info as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32) ?? 0
+        return SecCodeSignatureFlags(rawValue: raw).contains(.adhoc)
     }
 
     /// A source build and an own-certificate release are both valid and not a Developer ID, so About names them apart.

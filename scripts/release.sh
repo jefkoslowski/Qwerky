@@ -54,7 +54,8 @@ else
   IDENTITY=-
 fi
 if [ "$MODE" = sign ] || [ "$MODE" = notarize ]; then
-  printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}(-[0-9A-Za-z.]+)?$' || { echo "QWERKY_VERSION is not a release version" >&2; exit 1; }
+  # The list this writes is the stable channel. A suffix such as -beta.1 would be offered to every Stable user.
+  printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$' || { echo "QWERKY_VERSION is not a stable version; the update list has only a stable channel" >&2; exit 1; }
   UPDATE_PUBLIC_KEY=$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")
   export QWERKY_UPDATE_FEED=$FEED_URL
   export QWERKY_UPDATE_PUBLIC_KEY=$UPDATE_PUBLIC_KEY
@@ -100,8 +101,8 @@ codesign --verify --strict --verbose=2 "$APP"
 codesign -d --entitlements - --xml "$APP" 2>&1 | grep -q "<key>" && { echo "unexpected entitlements" >&2; exit 1; }
 codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime" || { echo "hardened runtime flag missing" >&2; exit 1; }
 if [ "$MODE" = sign ]; then
-  # Authority is printed only with --verbose=4. The short listing has no certificate line.
-  codesign -dv --verbose=4 "$APP" 2>&1 | grep -q "Authority=$IDENTITY" || { echo "the app is not signed by $IDENTITY" >&2; exit 1; }
+  # The short listing omits Authority. --verbose=2 prints it.
+  codesign -dv --verbose=2 "$APP" 2>&1 | grep -q "Authority=$IDENTITY" || { echo "the app is not signed by $IDENTITY" >&2; exit 1; }
   codesign -dv --verbose=4 "$APP" 2>&1 | grep -q "^Timestamp=" && { echo "unexpected Apple timestamp" >&2; exit 1; }
 fi
 

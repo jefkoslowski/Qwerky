@@ -8,12 +8,18 @@ import Security
 final class UpdateSigningTests: XCTestCase {
     private var root: URL!
     private var keychain: URL!
+    private var savedList: [String] = []
+    private var savedDefault = ""
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("qwerky-signing-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         keychain = root.appendingPathComponent("scratch.keychain-db")
+        savedList = try keychainSearchList()
+        savedDefault = try run("/usr/bin/security", ["default-keychain"]).replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         try run("/usr/bin/security", ["create-keychain", "-p", "scratch", keychain.path])
+        // create-keychain adds the new file to the search list. codesign --keychain does not need that, so put the list back at once.
+        try restoreKeychains()
         try run("/usr/bin/security", ["set-keychain-settings", keychain.path])
         try run("/usr/bin/security", ["unlock-keychain", "-p", "scratch", keychain.path])
         try makeIdentity("Qwerky Fixture A")
@@ -22,6 +28,7 @@ final class UpdateSigningTests: XCTestCase {
 
     override func tearDownWithError() throws {
         if let keychain { _ = try? run("/usr/bin/security", ["delete-keychain", keychain.path]) }
+        try? restoreKeychains()
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
@@ -67,7 +74,9 @@ final class UpdateSigningTests: XCTestCase {
     private func developerIDApp() throws -> URL {
         let apps = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "/Applications"), includingPropertiesForKeys: nil)) ?? []
         for app in apps where app.pathExtension == "app" {
-            if let signed = CodeSigning.staticCode(at: app), CodeSigning.hasDeveloperID(signed) { return app }
+            guard let signed = CodeSigning.staticCode(at: app), CodeSigning.hasDeveloperID(signed) else { continue }
+            guard Updater.codeProblem(app, running: nil) == nil else { continue }
+            return app
         }
         throw XCTSkip("This Mac has no Developer ID app in /Applications, so this case is the live check's.")
     }
@@ -135,5 +144,21 @@ final class UpdateSigningTests: XCTestCase {
             throw NSError(domain: "UpdateSigningTests", code: Int(p.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "\(tool) failed: \(why)"])
         }
         return text
+    }
+
+    private func keychainSearchList() throws -> [String] {
+        try run("/usr/bin/security", ["list-keychains"])
+            .replacingOccurrences(of: "\"", with: "")
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+            .filter { !$0.isEmpty }
+    }
+
+    private func restoreKeychains() throws {
+        guard !savedList.isEmpty else { return }
+        try run("/usr/bin/security", ["list-keychains", "-s"] + savedList)
+        if !savedDefault.isEmpty {
+            try run("/usr/bin/security", ["default-keychain", "-s", savedDefault])
+        }
     }
 }

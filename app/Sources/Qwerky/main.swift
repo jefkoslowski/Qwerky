@@ -780,12 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 // 8. About: centered icon, version, signing state, Licenses sheet.
                 settings.show(.about); await pause(0.3)
-                let signingLine: String = {
-                    guard let code = CodeSigning.staticCode(at: Bundle.main.bundleURL) else { return "" }
-                    if CodeSigning.hasDeveloperID(code) { return "Signed with an Apple Developer ID certificate" }
-                    if CodeSigning.isAdHoc(code) { return "Ad-hoc signed (built from source)" }
-                    return "Signed by the developer · not notarized by Apple"
-                }()
+                let signingLine = CodeSigning.staticCode(at: Bundle.main.bundleURL).map { CodeSigning.aboutLine(for: $0) } ?? ""
                 check("About shows Qwerky, version and this copy's signing line", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && !signingLine.isEmpty && settings.debugPageText.contains(signingLine) && settings.debugPageText.contains("Quicksilver, but qwerky."), settings.debugPageText)
                 settings.debugClick("Licenses"); await pause(0.4)
                 check("Licenses opens sheet", settings.debugHasSheet)
