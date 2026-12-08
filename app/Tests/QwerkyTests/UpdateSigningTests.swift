@@ -18,7 +18,7 @@ final class UpdateSigningTests: XCTestCase {
         savedList = try keychainPaths(run("/usr/bin/security", ["list-keychains", "-d", "user"]))
         savedDefault = try keychainPaths(run("/usr/bin/security", ["default-keychain", "-d", "user"])).first ?? ""
         try run("/usr/bin/security", ["create-keychain", "-p", "scratch", keychain.path])
-        // create-keychain adds the new file to the search list. codesign --keychain does not need that, so put the list back at once.
+        // create-keychain may add the new file to the search list. Put the list back at once; signedApp adds it only while codesign runs.
         try restoreKeychains()
         try run("/usr/bin/security", ["set-keychain-settings", keychain.path])
         try run("/usr/bin/security", ["unlock-keychain", "-p", "scratch", keychain.path])
@@ -99,7 +99,12 @@ final class UpdateSigningTests: XCTestCase {
 
     private func signedApp(name: String, binary: String, identity: String) throws -> URL {
         let app = try bundle(name: name, binary: binary)
-        try run("/usr/bin/codesign", ["--force", "--keychain", keychain.path, "--sign", identity, app.path])
+        // On macOS 26, codesign finds no identity in a keychain that is off the search list, even when --keychain names it.
+        // The scratch keychain joins the list for this one command, so the person's list differs only while codesign runs.
+        try run("/usr/bin/security", ["list-keychains", "-d", "user", "-s", keychain.path] + savedList)
+        let signing = Result { try run("/usr/bin/codesign", ["--force", "--keychain", keychain.path, "--sign", identity, app.path]) }
+        try restoreKeychains()
+        _ = try signing.get()
         return app
     }
 
