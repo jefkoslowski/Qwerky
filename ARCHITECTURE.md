@@ -44,7 +44,7 @@ One executable target, `Qwerky`, plus `CCore` (the generated header and a small 
 | `Core.swift` | The only Swift file that calls the C interface. Decodes the JSON the core returns into `Wire` types, exposes `Core` (search, learn, files) and `Plugins` (own lock, so a slow plugin never holds up search). |
 | `Hotkey.swift` | The global shortcut (Carbon). |
 | `Watcher.swift` | FSEvents: refreshes the index when apps or watched folders change. |
-| `Prefs.swift`, `Migration.swift` | Preferences, and the data folder and its migration from older names. |
+| `Prefs.swift`, `Migration.swift` | Preferences, the data folder, and the one-time preference copy from the pre-release bundle identifier. |
 | `Updates.swift` | Signed-feed update check and install. |
 | `Log.swift`, `Metrics.swift`, `Measure.swift` | Logging and timings shown in Settings. |
 

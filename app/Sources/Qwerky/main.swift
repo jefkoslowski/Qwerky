@@ -350,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         } else if let i = args.firstIndex(of: "--files-proof"), args.count > i + 1 {
-            // Searches, browses and the empty state through the panel window's key dispatch over the folders in LAUNCHER_INDEX_DIRS; used by validation.
+            // Searches, browses and the empty state through the panel window's key dispatch over the folders in QWERKY_INDEX_DIRS; used by validation.
             let dir = args[i + 1]
             panel.animates = false
             Task { @MainActor in
@@ -439,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         } else if args.contains("--busy-proof") {
-            // LAUNCHER_INDEX_DIRS="<Documents-like>:<Downloads-like>": while the first changes continuously, files saved in the second are found fast.
+            // QWERKY_INDEX_DIRS="<Documents-like>:<Downloads-like>": while the first changes continuously, files saved in the second are found fast.
             Task { @MainActor in
                 let fm = FileManager.default
                 let docs = core.indexRoots[0], dl = core.indexRoots[1]
@@ -470,7 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         } else if let i = args.firstIndex(of: "--index-settings-proof"), args.count > i + 1 {
-            // Settings with the folders in LAUNCHER_INDEX_DIRS: counts, and "No access" for a refused folder.
+            // Settings with the folders in QWERKY_INDEX_DIRS: counts, and "No access" for a refused folder.
             let dir = args[i + 1]
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
@@ -815,7 +815,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if let i = args.firstIndex(of: "--first-run-proof"), args.count > i + 1 {
             // Walks the three first-run steps (Permissions, Shortcut, Try it), Skip from each, both shortcut choices against a scratch
-            // Spotlight plist, the Try it practice checklist, and the menu bar menu over scratch folders (LAUNCHER_DATA_DIR, LAUNCHER_INDEX_DIRS).
+            // Spotlight plist, the Try it practice checklist, and the menu bar menu over scratch folders (QWERKY_DATA_DIR, QWERKY_INDEX_DIRS).
             let dir = args[i + 1]
             panel.animates = false
             Task { @MainActor in
