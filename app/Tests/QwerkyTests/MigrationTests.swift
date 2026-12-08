@@ -41,9 +41,12 @@ final class MigrationTests: XCTestCase {
         let defaults = UserDefaults.standard
         let old = "local.qwerky.tests.old"
         let new = "local.qwerky.tests.new"
-        defer { Self.removeScratchDomain(old, defaults: defaults); Self.removeScratchDomain(new, defaults: defaults) }
-        Self.removeScratchDomain(old, defaults: defaults)
-        Self.removeScratchDomain(new, defaults: defaults)
+        defaults.removePersistentDomain(forName: old)
+        defaults.removePersistentDomain(forName: new)
+        defer {
+            defaults.removePersistentDomain(forName: old)
+            defaults.removePersistentDomain(forName: new)
+        }
         defaults.setPersistentDomain(["a": 1, "b": 2], forName: old)
         defaults.setPersistentDomain(["b": 9], forName: new)
         XCTAssertTrue(Migration.migrateBundleDefaults(from: old, to: new, defaults: defaults))
@@ -51,15 +54,6 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(moved?["a"] as? Int, 1)
         XCTAssertEqual(moved?["b"] as? Int, 9)
         XCTAssertFalse(Migration.migrateBundleDefaults(from: old, to: new, defaults: defaults), "the second launch migrates nothing")
-    }
-
-    /// `removePersistentDomain` leaves an empty plist, so the file has to go too or each run adds one.
-    private static func removeScratchDomain(_ name: String, defaults: UserDefaults) {
-        defaults.removePersistentDomain(forName: name)
-        defaults.synchronize()
-        let plist = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Preferences/\(name).plist")
-        try? FileManager.default.removeItem(at: plist)
     }
 
     func testPreferenceCopySourceIsThePreReleaseIdentifier() {

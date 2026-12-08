@@ -45,8 +45,8 @@ extension AppDelegate {
             let oldDomain = "io.github.jefkoslowski.qwerky.migration-proof-old"
             let newDomain = "io.github.jefkoslowski.qwerky.migration-proof-new"
             let defaults = UserDefaults.standard
-            removeProofDomain(oldDomain, defaults: defaults, fm: fm)
-            removeProofDomain(newDomain, defaults: defaults, fm: fm)
+            defaults.removePersistentDomain(forName: oldDomain)
+            defaults.removePersistentDomain(forName: newDomain)
             defaults.setPersistentDomain([
                 "NSWindow Frame Settings": "100 100 820 600",
                 "LegacyFlag": true,
@@ -103,19 +103,12 @@ extension AppDelegate {
                   && AppEnv.updateKey(in: ["LAUNCHER_UPDATE_KEY": "k"]) == nil
                   && AppEnv.updateOpener(in: ["LAUNCHER_UPDATE_OPENER": "/bin/true"]) == nil)
 
-            removeProofDomain(oldDomain, defaults: defaults, fm: fm)
-            removeProofDomain(newDomain, defaults: defaults, fm: fm)
+            defaults.removePersistentDomain(forName: oldDomain)
+            defaults.removePersistentDomain(forName: newDomain)
+            defaults.synchronize()
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
         }
-    }
-
-    /// `exit` skips `defer`, and `removePersistentDomain` leaves the plist, so both have to happen before the process ends.
-    private func removeProofDomain(_ name: String, defaults: UserDefaults, fm: FileManager) {
-        defaults.removePersistentDomain(forName: name)
-        defaults.synchronize()
-        let plist = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist")
-        try? fm.removeItem(at: plist)
     }
 }
 #endif
