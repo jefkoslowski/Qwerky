@@ -253,6 +253,8 @@ final class Updater {
     /// The dialog: "Qwerky 0.2.0 is available" with Download and Restart, and Later.
     static func alert(for r: UpdateRelease, current: String, ready: Bool) -> NSAlert {
         let a = NSAlert()
+        // Unset, NSAlert draws the app icon but leaves this property nil, so a proof cannot tell that from a missing icon.
+        a.icon = NSApp.applicationIconImage
         a.messageText = "Qwerky \(r.version) is available"
         a.informativeText = "You have \(current)." + (r.notes.map { " " + $0 } ?? "") + (ready ? " It is downloaded and checked." : "")
         a.addButton(withTitle: ready ? "Restart to Update" : "Download and Restart")
@@ -270,6 +272,7 @@ final class Updater {
     private func info(_ title: String, _ text: String) async {
         if let notice { notice(title, text); return }
         let a = NSAlert()
+        a.icon = NSApp.applicationIconImage
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: "OK")
