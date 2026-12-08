@@ -258,7 +258,8 @@ extension AppDelegate {
             updater.config.target = Bundle.main.bundleURL
 
             // MARK: menu and About
-            check("the menu has Check for Updates… after Settings…", item.menu!.items.map(\.title).contains("Check for Updates…") && item.menu!.items.map(\.title).firstIndex(of: "Check for Updates…") == item.menu!.items.map(\.title).firstIndex(of: "Settings…")! + 1, "\(item.menu!.items.map(\.title))")
+            let menuTitles = item.menu!.items.map(\.title)
+            check("the menu has Check for Updates… after Settings…", menuTitles.contains("Check for Updates…") && menuTitles.firstIndex(of: "Check for Updates…") == menuTitles.firstIndex(of: "Support Qwerky…").map { $0 + 1 } && menuTitles.firstIndex(of: "Support Qwerky…") == menuTitles.firstIndex(of: "Settings…").map { $0 + 1 }, "\(menuTitles)")
             answer = false
             settings.show(.general); await pause(0.6)
             check("General has the update controls", ["Check for updates automatically", "Channel"].allSatisfy { settings.debugPageText.contains($0) }, settings.debugPageText)

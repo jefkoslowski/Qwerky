@@ -36,6 +36,7 @@ protocol SettingsHost: AnyObject {
     func importPrefs(_ p: Prefs) -> String?
     func deleteAllData()
     var dataDir: String { get }
+    func showSupport()
 }
 
 /// Runs a closure when a control is used; the controller keeps these alive for the page they belong to.
@@ -84,7 +85,7 @@ enum SettingsTab: Int, CaseIterable {
             "plugin calculator emoji unit converter switch install permission sandbox limits memory",
             "privacy accessibility full disk access clipboard permission delete data stored",
             "log level config toml export import reset speed memory diagnostics",
-            "version signature licenses verified apple update check",
+            "version signature licenses verified apple update check support sponsor donation pix ko-fi",
         ][rawValue]
     }
 }

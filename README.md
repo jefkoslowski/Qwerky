@@ -91,7 +91,7 @@ Issues and pull requests are welcome. Use the bug and feature forms. Questions g
 
 ## Sponsorship
 
-Qwerky is free, open source and independent. If it saves you time every day, [consider sponsoring](https://github.com/sponsors/jefkoslowski) its development.
+Qwerky is free, open source and independent. If it saves you time every day, [consider sponsoring](https://github.com/sponsors/jefkoslowski) its development, or give once on [Ko-fi](https://ko-fi.com/jefkoslowski).
 
 ## License
 

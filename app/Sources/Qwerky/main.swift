@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openItem: NSMenuItem?
     private var pauseItem: NSMenuItem?
     var firstRun: FirstRunController?
+    var supportWindow: SupportWindow!
+    var supportReminder: SupportReminder?
 
     /// The clipboard shortcut is held system-wide only while the clipboard history is on, so a person who never turns it on keeps it in their other apps.
     /// The menu item shows it only while the registration holds, so the menu never promises a shortcut another app owns.
@@ -232,6 +234,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pause.target = self
         pauseItem = pause
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        let support = menu.addItem(withTitle: "Support Qwerky…", action: #selector(showSupport), keyEquivalent: "")
+        support.target = self
+        if let img = NSImage(systemSymbolName: "heart", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 14, weight: .regular)) {
+            img.isTemplate = true
+            support.image = img
+        }
         if updater.isConfigured { menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesNow), keyEquivalent: "").target = self }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Qwerky", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -267,6 +275,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         if readsIndex && !firstRunPending && !firstRunProof { watchIndexRoots() }
         if firstRunPending { startFirstRun() }
+        supportWindow = SupportWindow()
+        if !args.contains(where: { $0.hasPrefix("--") }) {
+            let reminder = SupportReminder(dir: dataDir)
+            reminder.openSupport = { [weak self] in self?.showSupport() }
+            reminder.avoid = { [weak self] in
+                guard let self else { return nil }
+                if self.panel.isVisible { return self.panel.panel.frame }
+                return nil
+            }
+            reminder.anchor = { [weak self] in self?.item.button?.window?.frame }
+            reminder.blocked = { [weak self] in self?.firstRun != nil }
+            supportReminder = reminder
+            reminder.start()
+        }
 
         #if PROOFS
         if args.contains("--measure") {
@@ -1021,7 +1043,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let menu = item.menu!
                 func menuTitles() -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
                 print("menu: \(menuTitles())")
-                check("menu groups Open Qwerky and Clipboard History, then Pause Qwerky with Settings…, then Quit Qwerky apart", menuTitles().filter { $0 != "Check for Updates…" } == ["Open Qwerky", "Clipboard History", "-", "Pause Qwerky", "Settings…", "-", "Quit Qwerky"])
+                check("menu groups Open Qwerky and Clipboard History, then Pause Qwerky with Settings…, then Quit Qwerky apart", menuTitles().filter { $0 != "Check for Updates…" } == ["Open Qwerky", "Clipboard History", "-", "Pause Qwerky", "Settings…", "Support Qwerky…", "-", "Quit Qwerky"])
                 let open = menu.items[0]
                 check("Open Qwerky shows no key for a shortcut a menu cannot draw (\(prefs.hotkey.text))", open.keyEquivalent == "" && open.keyEquivalentModifierMask == [.control, .option], "\(open.keyEquivalent) \(open.keyEquivalentModifierMask)")
                 change { $0.hotkey = Hotkey.standard }
@@ -1177,6 +1199,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Search holds its list until a pause after the last key; over a scratch data folder, through the panel window's key dispatch.
             if AppEnv.dataDir() == nil { print("The pause proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             runPauseProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--support-proof"), args.count > i + 1 {
+            if AppEnv.dataDir() == nil { print("The support proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            runSupportProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--brand-proof"), args.count > i + 1 {
             // Captures About, Appearance, the menu bar glyph and the Qwerky-theme panel for review.
             if AppEnv.dataDir() == nil { print("The brand proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
@@ -1348,6 +1373,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showPanel() { panel.show() }
     @objc func showClipboard() { panel.showClipboard() }
     @objc func showSettings() { settings.show() }
+    @objc func showSupport() {
+        presentSupport(region: Locale.autoupdatingCurrent.region?.identifier ?? "")
+    }
+    func presentSupport(region: String) {
+        if supportWindow == nil { supportWindow = SupportWindow() }
+        supportWindow.show(SupportOffer.content(region: region))
+    }
     @objc func checkForUpdatesNow() { Task { await updater.checkNow() } }
     var updatesAvailable: Bool { updater.isConfigured }
     var updateStatus: String { updater.statusLine }
@@ -1537,7 +1569,7 @@ extension AppDelegate: SettingsHost {
     func deleteAllData() {
         core.forget()
         let fm = FileManager.default
-        for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
+        for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName, SupportReminderStore.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
         EmojiCatalog.clearRecent(dir: dataDir)
         resetSettings()
         // Last, so no save queued by the settings reset can bring the file back.

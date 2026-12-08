@@ -1176,7 +1176,8 @@ extension SettingsController {
             else { tell("This build has no update address, so it never uses the network.") }
         }
         let licBtn = button("Licenses") { [unowned self] in showLicenses() }
-        let btns = buttons([checkBtn, licBtn])
+        let supportBtn = button("Support Qwerky…") { [unowned self] in host.showSupport() }
+        let btns = buttons([checkBtn, licBtn, supportBtn])
 
         var centerItems: [NSView] = [iconView, logotype, heritage, versionLine, signLine, btns]
         if host.updatesAvailable && !host.updateStatus.isEmpty {
