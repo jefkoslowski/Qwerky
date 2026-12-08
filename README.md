@@ -55,6 +55,12 @@ Qwerky needs macOS 15 or later. It is free and open source. The download is a DM
 
 On macOS 15 and later, Control-click > Open does not bypass this check.
 
+If you use Homebrew, install from the tap and follow the first-open steps it prints:
+
+```sh
+brew install --cask jefkoslowski/tap/qwerky
+```
+
 If you prefer the Terminal, clear the download flag and then open Qwerky from Applications:
 
 ```sh
