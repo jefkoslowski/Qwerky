@@ -179,6 +179,12 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// The mode the panel is in; each open starts in `defaultMode`.
     var mode = Mode.search
     var defaultMode = Mode.search
+    /// Settings > General > Switch modes as you type.
+    var switchesModes = true
+    /// The mode was chosen by the text typed, not by hand; only such a mode goes back to Search when the text loses its shape.
+    var modeAuto = false
+    /// ⌘1 right after an automatic switch keeps the text in Search; typing does not switch again until the field empties or the panel closes.
+    var searchPinned = false
     /// Whether a Search opening shows the last command run again; kept in memory only, so a restart starts clean.
     var reopensLastCommand = true
     /// The rows a search with no result offers, in order, and the site "Search the web" opens (Settings).

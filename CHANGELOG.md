@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Qwerky switches modes as you type: a calculation such as `12*3` or `5 km to mi` opens Text, and a leading `:` or the word emoji opens Emoji. Backspacing the text away returns to Search, and ⌘1 right after a switch keeps the text in Search. Turn it off in Settings > General > Switch modes as you type.
+
 ### Changed
 
 - The Support Qwerky window lists GitHub Sponsors, Ko-fi and, on a Mac whose region is Brazil, Pix in one grouped list. Copy Pix code reads Copied for a moment, and the Pix QR is drawn with every module the same size.

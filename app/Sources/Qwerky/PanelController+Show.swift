@@ -30,6 +30,8 @@ extension PanelController {
         field.stringValue = ""
         resetReveal()
         mode = openMode ?? defaultMode
+        modeAuto = false
+        searchPinned = false
         highlight.layer?.backgroundColor = Shell.rowFill(mode, theme).cgColor
         endSheet()
         setPlaceholder(field, mode.placeholder)

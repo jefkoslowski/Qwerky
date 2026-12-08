@@ -12,7 +12,7 @@ extension PanelController {
         if f === field {
             menu = nil; resetActionFilter(); actionIdx = 0
             if held.replacedByTyping, !field.stringValue.isEmpty { held.clear(); heldChanged() }
-            update(query: field.stringValue); scheduleReveal()
+            if !followText() { update(query: field.stringValue); scheduleReveal() }
         }
         else if f === aliasField { refresh(animated: false) }
         else if f === actionField { actionFilter = actionField.stringValue; actionIdx = 0; refresh(animated: false) }

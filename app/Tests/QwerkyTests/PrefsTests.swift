@@ -7,6 +7,7 @@ final class PrefsTests: XCTestCase {
         var p = Prefs()
         p.showDockIcon = true
         p.keepDays = 365
+        p.switchModes = false
         p.clipboardOn = true
         p.disabledPlugins = ["emoji"]
         p.theme = "daylight"

@@ -41,6 +41,8 @@ extension PanelController {
         else if focus > 0 { setFocus(focus - 1) }
         else if mode == .leader && !leaderPath.isEmpty { leaderPath.removeAll(); refresh() }
         else if !field.stringValue.isEmpty {
+            searchPinned = false
+            if modeAuto { setMode(.search); return }
             field.stringValue = ""
             actionIdx = 0
             update(query: "")

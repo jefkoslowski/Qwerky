@@ -24,7 +24,7 @@ extension PanelController {
         if query.isEmpty { resetReveal() }
         switch mode {
         case .text: updateText(query, generation: gen, waitForPlugins: waitForPlugins); return
-        case .emoji: emojiItems = EmojiCatalog.search(query, dir: leaderDir); emojiSel = 0; refresh(); return
+        case .emoji: emojiItems = EmojiCatalog.search(modeAuto ? ModeGuess.emojiQuery(query) : query, dir: leaderDir); emojiSel = 0; refresh(); return
         case .leader: refresh(); return
         case .clipboard: loadClipboard(query: query, keeping: keeping); refresh(); return
         case .search: break

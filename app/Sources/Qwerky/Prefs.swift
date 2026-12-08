@@ -40,6 +40,8 @@ struct Prefs: Equatable {
     var panelSize = PanelSize.regular
     var appearOn = AppearOn.cursor
     var defaultMode = Mode.search
+    /// Search follows the typed text: a calculation opens Text, ":" or the word "emoji" opens Emoji.
+    var switchModes = true
     /// Open Search with the last command run still typed and chosen, ready for Enter.
     var reopenLastCommand = true
     /// Search draws its result list a moment after the last key instead of with every key.
@@ -99,6 +101,7 @@ struct Prefs: Equatable {
         out.append("panel_size = " + str(panelSize.rawValue.lowercased()))
         out.append("appear_on = " + str(appearOn == .main ? "main" : "cursor"))
         out.append("default_mode = " + str(defaultMode.configName))
+        out.append("switch_modes_as_you_type = \(switchModes)")
         out.append("reopen_last_command = \(reopenLastCommand)")
         out.append("results_after_pause = \(resultsAfterPause)")
         out.append("appearance = " + str(appearance.configName))
@@ -161,6 +164,7 @@ struct Prefs: Equatable {
             case "panel_size": guard let s = v as? String, let c = PanelSize.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.panelSize = c
             case "appear_on": guard let s = v as? String, s == "main" || s == "cursor" else { return bad() }; p.appearOn = s == "main" ? .main : .cursor
             case "default_mode": guard let s = v as? String, let m = Mode(configName: s) else { return bad() }; p.defaultMode = m
+            case "switch_modes_as_you_type": guard let b = v as? Bool else { return bad() }; p.switchModes = b
             case "reopen_last_command": guard let b = v as? Bool else { return bad() }; p.reopenLastCommand = b
             case "results_after_pause": guard let b = v as? Bool else { return bad() }; p.resultsAfterPause = b
             case "appearance": guard let s = v as? String, let a = AppearanceChoice.allCases.first(where: { $0.configName == s }) else { return bad() }; p.appearance = a

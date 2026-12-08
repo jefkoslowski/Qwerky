@@ -28,7 +28,7 @@ Qwerky is a keyboard launcher in the spirit of Quicksilver. Press a shortcut, ty
 
 - **Subject, action, target.** The panel is three tiles: what you picked, what to do with it, and what to do it to. Open a file with another app, copy a path or reveal it in Finder without reaching for the mouse.
 - **Finds things by what you type.** Apps, files and folders match by name, by initials (`q3` finds the Q3 report) and in other languages, ignoring accents. It learns which result you choose for each query, on your Mac only.
-- **More than search.** Text, Leader, Clipboard and Emoji modes sit one shortcut away. Type `12*3` for a calculator, `5 km to mi` for a unit conversion or `:heart` for an emoji.
+- **More than search.** Text, Leader, Clipboard and Emoji modes sit one shortcut away. Type `12*3` for a calculator, `5 km to mi` for a unit conversion or `:heart` for an emoji, and Qwerky switches to the right mode as you type.
 - **Fast and light.** A Rust core keeps the index in memory; a native Swift interface draws the glass panel.
 
 ## Shortcuts

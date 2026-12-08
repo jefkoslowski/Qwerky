@@ -7,11 +7,14 @@ import UniformTypeIdentifiers
 @MainActor
 extension PanelController {
     /// Switches the panel to another mode with an empty field; each mode keeps nothing of the one before.
-    func setMode(_ m: Mode) {
+    /// `keeping` leaves the typed text in the field and searches it in the new mode; it is what the automatic switch and ⌘1 after it use.
+    func setMode(_ m: Mode, keeping text: String? = nil, auto: Bool = false) {
         mode = m
+        modeAuto = auto
+        searchPinned = false
         resetReveal()
         highlight.layer?.backgroundColor = Shell.rowFill(m, theme).cgColor
-        field.stringValue = ""
+        if text == nil { field.stringValue = "" }
         setPlaceholder(field, m.placeholder)
         levels = []
         held.clear()
@@ -31,8 +34,34 @@ extension PanelController {
         pluginHits = []
         results = coreHits
         if m == .leader { loadLeader() }
-        update(query: "")
-        panel.makeFirstResponder(m == .leader ? nil : field)
+        // The calculation was already answered by the plugins to confirm the switch, so Text draws its answer in this frame, not a moment later.
+        update(query: text ?? "", waitForPlugins: auto && m == .text)
+        if m == .leader { panel.makeFirstResponder(nil) }
+        else if text == nil || panel.firstResponder !== field.currentEditor() { panel.makeFirstResponder(field) }
+        if let text { field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0) }
+    }
+
+    /// The mode the text just typed calls for, from Search only; true when it switched, with the answer already drawn.
+    func followText() -> Bool {
+        let text = field.stringValue
+        if text.isEmpty { searchPinned = false }
+        guard switchesModes else { return false }
+        switch mode {
+        case .search:
+            guard !searchPinned, levels.isEmpty, held.isEmpty, pendingAlias == nil, !text.isEmpty else { return false }
+            let target = ModeGuess.mode(for: text) { [plugins] q in
+                plugins.search(q).hits.contains { $0.subtitle?.hasPrefix("Emoji") != true } || !TextEngine.quick(q).isEmpty
+            }
+            guard target != .search else { return false }
+            setMode(target, keeping: text, auto: true)
+            return true
+        case .text where modeAuto, .emoji where modeAuto:
+            let keeps = mode == .text ? ModeGuess.startsWithNumber(text) : ModeGuess.isEmojiShaped(text)
+            guard text.isEmpty || !keeps else { return false }
+            setMode(.search, keeping: text)
+            return true
+        default: return false
+        }
     }
 
     /// Clipboard mode: what was copied, pinned first, narrowed to the entries holding every word typed; the row `keeping` stays chosen.

@@ -83,7 +83,13 @@ extension PanelController {
         }
         if flags == .command && e.keyCode == 43 { hide(); onSettings?(); return true }
         if flags.isEmpty, e.keyCode == 43, commaTrick() { return true }
-        if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) { setMode(m); return true }
+        if flags == .command, let m = Mode.allCases.first(where: { $0.keyCode == e.keyCode }) {
+            if m == .search, modeAuto, !field.stringValue.isEmpty {
+                setMode(.search, keeping: field.stringValue)
+                searchPinned = true
+            } else { setMode(m) }
+            return true
+        }
         if mode == .leader && flags.isSubset(of: .shift) { return leaderKey(e) }
         if mode == .emoji && flags == .command && (e.keyCode == 36 || e.keyCode == 76) { runEmoji(paste: true); return true }
         if mode == .clipboard && flags == .command {

@@ -176,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.setScale(prefs.panelSize.scale)
         panel.opensOnMainDisplay = prefs.appearOn == .main
         panel.defaultMode = prefs.defaultMode
+        panel.switchesModes = prefs.switchModes
         panel.reopensLastCommand = prefs.reopenLastCommand
         panel.fallbacks = prefs.fallbacks
         panel.webEngine = prefs.webEngine
@@ -1171,6 +1172,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AppEnv.dataDir() == nil { print("The modes proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
             panel.animates = false
             runModesProof(dir: args[i + 1])
+        } else if let i = args.firstIndex(of: "--auto-mode-proof"), args.count > i + 1 {
+            // The mode following the typed text, through the panel window's key dispatch over a scratch data folder.
+            if AppEnv.dataDir() == nil { print("The auto-mode proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
+            panel.animates = false
+            runAutoModeProof(dir: args[i + 1])
         } else if let i = args.firstIndex(of: "--motion-proof"), args.count > i + 1 {
             // The panel's motion, measured from the layers while it runs over a scratch data folder.
             if AppEnv.dataDir() == nil { print("The motion proof needs QWERKY_DATA_DIR, so it never touches real data."); exit(2) }
@@ -1446,6 +1452,7 @@ extension AppDelegate: SettingsHost {
         if old.clipboardHotkey != next.clipboardHotkey && (!next.clipboardOn || hotkeys.currentClipboard != next.clipboardHotkey) { syncClipboardHotkey() }
         panel.opensOnMainDisplay = next.appearOn == .main
         panel.defaultMode = next.defaultMode
+        panel.switchesModes = next.switchModes
         panel.reopensLastCommand = next.reopenLastCommand
         panel.fallbacks = next.fallbacks
         panel.webEngine = next.webEngine
