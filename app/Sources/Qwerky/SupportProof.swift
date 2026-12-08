@@ -70,9 +70,9 @@ extension AppDelegate {
             panel.show()
             await pause(0.3)
             let reminder = SupportReminder(dir: dataDir)
-            reminder.openSupport = { presentSupport(region: "BR") }
-            reminder.avoid = { panel.isVisible ? panel.panel.frame : nil }
-            reminder.anchor = { item.button?.window?.frame }
+            reminder.openSupport = { self.presentSupport(region: "BR") }
+            reminder.avoid = { self.panel.isVisible ? self.panel.panel.frame : nil }
+            reminder.anchor = { self.item.button?.window?.frame }
             let start = Date(timeIntervalSince1970: 1_700_000_000)
             let early = SupportReminderRecord(firstUsed: start, shown: false)
             check("the early record is saved", SupportReminderStore.save(early, dir: dataDir))
@@ -136,8 +136,12 @@ extension AppDelegate {
                 check("the capture record is saved", SupportReminderStore.save(early, dir: dataDir))
                 reminder.start(now: start.addingTimeInterval(SupportReminderClock.wait))
                 await pause(0.3)
-                if let n = reminderFrame() {
-                    captureRegion(n.insetBy(dx: -16, dy: -16), to: "\(dir)/notice-\(name).png")
+                if let w = NSApp.windows.first(where: { $0.title == "Qwerky" && $0.isVisible }) {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", "\(dir)/notice-window-\(name).png"]
+                    try? p.run()
+                    p.waitUntilExit()
                 }
                 reminder.close()
                 back.orderOut(nil)
