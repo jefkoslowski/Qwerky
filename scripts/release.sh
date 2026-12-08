@@ -1,66 +1,119 @@
 #!/bin/sh
-# Signs Qwerky.app with the hardened runtime and no entitlements, packs build/Qwerky.dmg, and with --notarize
-# submits it to Apple and staples the ticket.
+# Signs Qwerky.app with the hardened runtime and no entitlements, packs build/Qwerky.dmg.
 #   scripts/release.sh             dry run: ad-hoc signature, no keychain, no network (checks the pipeline only)
-#   scripts/release.sh --notarize  needs QWERKY_SIGN_IDENTITY ("Developer ID Application: ...") and
-#                                  QWERKY_NOTARY_PROFILE (a `xcrun notarytool store-credentials` profile)
-# Set QWERKY_VERSION (and QWERKY_BUILD) for a release, and QWERKY_UPDATE_FEED with QWERKY_UPDATE_PUBLIC_KEY to build in update checks (see scripts/build.sh).
-# QWERKY_UPDATE_KEY_FILE, when set, is checked against QWERKY_UPDATE_PUBLIC_KEY before anything is built.
+#   scripts/release.sh --sign      own certificate, no timestamp and no notarization. Needs QWERKY_SIGN_KEYCHAIN
+#                                  (the release keychain file), QWERKY_UPDATE_KEY_FILE and QWERKY_VERSION.
+#                                  QWERKY_SIGN_IDENTITY defaults to "Qwerky Release". The password is read from
+#                                  QWERKY_SIGN_KEYCHAIN_PASSWORD_FILE, or from keychain.password beside the keychain.
+#                                  Writes build/feed.json and build/feed.json.sig, and embeds the update address.
+#   scripts/release.sh --notarize  needs QWERKY_SIGN_IDENTITY ("Developer ID Application: ..."),
+#                                  QWERKY_NOTARY_PROFILE, QWERKY_UPDATE_KEY_FILE and QWERKY_VERSION.
+# A release build embeds https://github.com/jefkoslowski/Qwerky/releases/latest/download/feed.json and the public
+# key of QWERKY_UPDATE_KEY_FILE. A dry run does not, unless those variables were already set for scripts/build.sh.
 set -eu
 cd "$(dirname "$0")/.."
+usage() { echo "usage: scripts/release.sh [--sign | --notarize]" >&2; exit 2; }
 MODE=dry
 case "${1:-}" in
   "") ;;
+  --sign) MODE=sign ;;
   --notarize) MODE=notarize ;;
-  *) echo "usage: scripts/release.sh [--notarize]" >&2; exit 2 ;;
+  *) usage ;;
 esac
-[ $# -le 1 ] || { echo "usage: scripts/release.sh [--notarize]" >&2; exit 2; }
+[ $# -le 1 ] || usage
+FEED_URL=https://github.com/jefkoslowski/Qwerky/releases/latest/download/feed.json
 SIGN_IDENTITY=${QWERKY_SIGN_IDENTITY:-}
 NOTARY_PROFILE=${QWERKY_NOTARY_PROFILE:-}
 UPDATE_KEY_FILE=${QWERKY_UPDATE_KEY_FILE:-}
 UPDATE_PUBLIC_KEY=${QWERKY_UPDATE_PUBLIC_KEY:-}
 RESTART_PROOF=${QWERKY_RESTART_PROOF:-}
-if [ "$MODE" = notarize ]; then
+KEYCHAIN=${QWERKY_SIGN_KEYCHAIN:-}
+VERSION=${QWERKY_VERSION:-}
+STAGE=
+cleanup() {
+  [ -n "$STAGE" ] && rm -rf "$STAGE"
+  if [ "$MODE" = sign ] && [ -n "$KEYCHAIN" ]; then security lock-keychain "$KEYCHAIN" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+if [ "$MODE" = sign ]; then
+  : "${KEYCHAIN:?set QWERKY_SIGN_KEYCHAIN to the release keychain file}"
+  case "$KEYCHAIN" in
+    *login.keychain*) echo "QWERKY_SIGN_KEYCHAIN must be the release keychain, not the login keychain" >&2; exit 1 ;;
+  esac
+  IDENTITY=${SIGN_IDENTITY:-Qwerky Release}
+  : "${UPDATE_KEY_FILE:?set QWERKY_UPDATE_KEY_FILE to the Ed25519 key file}"
+  : "${VERSION:?set QWERKY_VERSION}"
+elif [ "$MODE" = notarize ]; then
   # Fail before touching the keychain or the network.
   : "${SIGN_IDENTITY:?set QWERKY_SIGN_IDENTITY to a Developer ID Application identity}"
   : "${NOTARY_PROFILE:?set QWERKY_NOTARY_PROFILE to a notarytool keychain profile}"
+  : "${UPDATE_KEY_FILE:?set QWERKY_UPDATE_KEY_FILE to the Ed25519 key file}"
+  : "${VERSION:?set QWERKY_VERSION}"
   IDENTITY=$SIGN_IDENTITY
 else
   IDENTITY=-
 fi
+if [ "$MODE" = sign ] || [ "$MODE" = notarize ]; then
+  printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}(-[0-9A-Za-z.]+)?$' || { echo "QWERKY_VERSION is not a release version" >&2; exit 1; }
+  UPDATE_PUBLIC_KEY=$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")
+  export QWERKY_UPDATE_FEED=$FEED_URL
+  export QWERKY_UPDATE_PUBLIC_KEY=$UPDATE_PUBLIC_KEY
+  export QWERKY_VERSION=$VERSION
+fi
 
 # Fail before building when the signing key is not the one the app will trust, or the app would be unable to update itself.
 if [ -n "$UPDATE_KEY_FILE" ]; then
-  : "${UPDATE_PUBLIC_KEY:?set QWERKY_UPDATE_PUBLIC_KEY, the public key built into this release}"
-  [ "$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")" = "$UPDATE_PUBLIC_KEY" ] || { echo "QWERKY_UPDATE_KEY_FILE is not the private half of QWERKY_UPDATE_PUBLIC_KEY" >&2; exit 1; }
+  : "${QWERKY_UPDATE_PUBLIC_KEY:?set QWERKY_UPDATE_PUBLIC_KEY, the public key built into this release}"
+  [ "$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")" = "$QWERKY_UPDATE_PUBLIC_KEY" ] || { echo "QWERKY_UPDATE_KEY_FILE is not the private half of QWERKY_UPDATE_PUBLIC_KEY" >&2; exit 1; }
 fi
 [ -z "${QWERKY_PROOFS:-}" ] || { echo "QWERKY_PROOFS builds in the proof lab code and must not be set for a release" >&2; exit 1; }
 [ -z "$RESTART_PROOF" ] || { echo "QWERKY_RESTART_PROOF builds in a proof-only hook and must not be set for a release" >&2; exit 1; }
 # A release carries the license notices of every library in it: current with Cargo.lock, and covering the binary.
 scripts/gen-notices.sh --check
+if [ "$MODE" = sign ]; then
+  PW_FILE=${QWERKY_SIGN_KEYCHAIN_PASSWORD_FILE:-$(dirname "$KEYCHAIN")/keychain.password}
+  [ -f "$PW_FILE" ] || { echo "set QWERKY_SIGN_KEYCHAIN_PASSWORD_FILE, or put keychain.password next to the keychain" >&2; exit 1; }
+  # unlock-keychain has no password-file flag, so the password is passed with -p and never printed.
+  security unlock-keychain -p "$(cat "$PW_FILE")" "$KEYCHAIN"
+fi
 scripts/build.sh
 APP=build/Qwerky.app
 DMG=build/Qwerky.dmg
 scripts/gen-notices.sh --covers "$PWD/$APP/Contents/MacOS/Qwerky"
 # The GPL asks that every copy come with its text; the DMG holds only the app, so the app carries it.
 cmp -s LICENSE "$APP/Contents/Resources/LICENSE.txt" || { echo "$APP/Contents/Resources/LICENSE.txt is missing or differs from LICENSE" >&2; exit 1; }
+if [ "$MODE" = sign ] || [ "$MODE" = notarize ]; then
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :QwerkyUpdateFeed' "$APP/Contents/Info.plist")" = "$FEED_URL" ] || { echo "the release app does not embed $FEED_URL" >&2; exit 1; }
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :QwerkyUpdatePublicKey' "$APP/Contents/Info.plist")" = "$UPDATE_PUBLIC_KEY" ] || { echo "the release app does not embed the update public key" >&2; exit 1; }
+fi
 
 # No entitlements file on purpose: the hardened runtime then allows no JIT, unsigned memory or library exceptions.
-# --timestamp is required by notarization and needs the network, so the dry run skips it.
-if [ "$MODE" = notarize ]; then TS=--timestamp; else TS=--timestamp=none; fi
-codesign --force --options runtime $TS --sign "$IDENTITY" "$APP"
+# --timestamp is required by notarization and needs the network. --sign and the dry run skip it.
+if [ "$MODE" = sign ]; then
+  codesign --force --keychain "$KEYCHAIN" --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
+elif [ "$MODE" = notarize ]; then
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+else
+  codesign --force --options runtime --timestamp=none --sign - "$APP"
+fi
 codesign --verify --strict --verbose=2 "$APP"
 codesign -d --entitlements - --xml "$APP" 2>&1 | grep -q "<key>" && { echo "unexpected entitlements" >&2; exit 1; }
 codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime" || { echo "hardened runtime flag missing" >&2; exit 1; }
+if [ "$MODE" = sign ]; then
+  # Authority is printed only with --verbose=4. The short listing has no certificate line.
+  codesign -dv --verbose=4 "$APP" 2>&1 | grep -q "Authority=$IDENTITY" || { echo "the app is not signed by $IDENTITY" >&2; exit 1; }
+  codesign -dv --verbose=4 "$APP" 2>&1 | grep -q "^Timestamp=" && { echo "unexpected Apple timestamp" >&2; exit 1; }
+fi
 
 STAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
 hdiutil create -quiet -volname Qwerky -srcfolder "$STAGE" -format UDZO -ov "$DMG"
 
-if [ "$MODE" = notarize ]; then
+if [ "$MODE" = sign ]; then
+  codesign --force --keychain "$KEYCHAIN" --timestamp=none --sign "$IDENTITY" "$DMG"
+elif [ "$MODE" = notarize ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
   RESULT=$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json) || true
   echo "$RESULT"
@@ -74,7 +127,17 @@ if [ "$MODE" = notarize ]; then
   xcrun stapler validate "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 fi
-# The DMG's SHA-256 goes in the update list, which is then signed with the key file (`swift scripts/update-tool.swift sign <key> feed.json`).
-# Taken last, because notarization and stapling change the DMG's bytes.
-echo "update list sha256: $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
+# The DMG's SHA-256 is taken last, because signing the DMG, and notarization, change its bytes.
+if [ "$MODE" = sign ] || [ "$MODE" = notarize ]; then
+  SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+  URL="https://github.com/jefkoslowski/Qwerky/releases/download/v${VERSION}/Qwerky.dmg"
+  FEED=build/feed.json
+  printf '%s' "{\"stable\":{\"version\":\"${VERSION}\",\"url\":\"${URL}\",\"sha256\":\"${SHA}\"}}" > "$FEED"
+  swift scripts/update-tool.swift sign "$UPDATE_KEY_FILE" "$FEED" > build/feed.json.sig
+  # CryptoKit's signature is not the same bytes twice, so this checks the public key, not a second sign.
+  swift scripts/update-tool.swift verify "$UPDATE_KEY_FILE" "$FEED" build/feed.json.sig
+  echo "wrote $FEED and build/feed.json.sig"
+else
+  echo "dmg sha256: $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
+fi
 echo "built $DMG ($MODE)"

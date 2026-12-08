@@ -1,0 +1,56 @@
+#!/bin/sh
+# Creates the long-lived release signing material in one folder outside the repository.
+#   scripts/release-keys.sh <folder>
+# Writes update.key (Ed25519, mode 600), update.pub, release.keychain-db, keychain.password
+# (mode 600) and QwerkyRelease.p12 (mode 600, same password). Refuses to overwrite a key that
+# is already there. The certificate is named "Qwerky Release" and lasts 10 years: a signature
+# made with --timestamp=none is trusted only while the certificate is still valid.
+# Does not add the keychain to the login search list. A created keychain is removed from that
+# list if the system added it, and the previous default keychain is put back.
+set -eu
+cd "$(dirname "$0")/.."
+[ $# -eq 1 ] || { echo "usage: scripts/release-keys.sh <folder>" >&2; exit 2; }
+DIR=$1
+mkdir -p "$DIR"
+chmod 700 "$DIR"
+KEY="$DIR/update.key"
+PUB="$DIR/update.pub"
+KC="$DIR/release.keychain-db"
+PW="$DIR/keychain.password"
+P12="$DIR/QwerkyRelease.p12"
+if [ -e "$KEY" ] || [ -e "$KC" ] || [ -e "$P12" ]; then
+  echo "refusing to overwrite signing material already in $DIR" >&2
+  exit 1
+fi
+# Saved before any keychain command, and restored even if a later step fails.
+DEFAULT=$(security default-keychain 2>/dev/null | tr -d '"') || DEFAULT=""
+LIST=$(security list-keychains 2>/dev/null | tr -d '"' | tr '\n' ' ') || LIST=""
+restore() {
+  if [ -n "$DEFAULT" ]; then security default-keychain -s "$DEFAULT" >/dev/null 2>&1 || true; fi
+  # shellcheck disable=SC2086
+  if [ -n "$LIST" ]; then security list-keychains -s $LIST >/dev/null 2>&1 || true; fi
+}
+trap restore EXIT
+swift scripts/update-tool.swift keygen "$KEY" > "$PUB"
+chmod 600 "$KEY"
+openssl rand -base64 32 > "$PW"
+chmod 600 "$PW"
+openssl req -x509 -newkey rsa:2048 -keyout "$DIR/cert.key" -out "$DIR/cert.pem" -days 3650 -nodes \
+  -subj "/CN=Qwerky Release" -addext "extendedKeyUsage=codeSigning" -addext "keyUsage=digitalSignature" 2>/dev/null
+openssl pkcs12 -export -inkey "$DIR/cert.key" -in "$DIR/cert.pem" -out "$P12" -passout "file:$PW"
+chmod 600 "$P12" "$DIR/cert.key"
+rm -f "$DIR/cert.key" "$DIR/cert.pem"
+security create-keychain -p "$(cat "$PW")" "$KC"
+security set-keychain-settings "$KC"
+security unlock-keychain -p "$(cat "$PW")" "$KC"
+security import "$P12" -k "$KC" -P "$(cat "$PW")" -T /usr/bin/codesign -T /usr/bin/security
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$(cat "$PW")" "$KC" >/dev/null
+# Lock and open again before reporting success. A keychain left unlocked can hide a password that will not open it later.
+security lock-keychain "$KC" || true
+security unlock-keychain -p "$(cat "$PW")" "$KC"
+security lock-keychain "$KC" || true
+# create-keychain leaves the file readable by others; it holds the certificate's private key.
+chmod 600 "$KC"
+echo "created $DIR"
+echo "identity: Qwerky Release"
+echo "public key: $(cat "$PUB")"

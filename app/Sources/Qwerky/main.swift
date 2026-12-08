@@ -780,7 +780,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 // 8. About: centered icon, version, signing state, Licenses sheet.
                 settings.show(.about); await pause(0.3)
-                check("About shows Qwerky, version and signing state", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && settings.debugPageText.contains("Signed") && settings.debugPageText.contains("Quicksilver, but qwerky."))
+                let signingLine: String = {
+                    guard let code = CodeSigning.staticCode(at: Bundle.main.bundleURL) else { return "" }
+                    if CodeSigning.hasDeveloperID(code) { return "Signed with an Apple Developer ID certificate" }
+                    if CodeSigning.isAdHoc(code) { return "Ad-hoc signed (built from source)" }
+                    return "Signed by the developer · not notarized by Apple"
+                }()
+                check("About shows Qwerky, version and this copy's signing line", settings.window?.title == "Qwerky Settings" && settings.debugPageText.contains("Qwerky") && !settings.debugPageText.contains("Launcher") && settings.debugPageText.contains("free and open source") && !signingLine.isEmpty && settings.debugPageText.contains(signingLine) && settings.debugPageText.contains("Quicksilver, but qwerky."), settings.debugPageText)
                 settings.debugClick("Licenses"); await pause(0.4)
                 check("Licenses opens sheet", settings.debugHasSheet)
                 check("Licenses names Qwerky's license, copyright and source", ["GNU General Public License, version 3", "Copyright © 2026 Jeferson Koslowski", "github.com/jefkoslowski/Qwerky"].allSatisfy { settings.debugSheetText.contains($0) }, String(settings.debugSheetText.prefix(400)))

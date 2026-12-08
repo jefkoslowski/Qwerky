@@ -1144,13 +1144,8 @@ extension SettingsController {
 
     /// Whether the app's own signature is an Apple Developer ID one, read from the signature on disk.
     static func appleVerification() -> (verified: Bool, detail: String) {
-        var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess, let code else { return (false, "The app's signature could not be read.") }
-        var devID: SecRequirement?
-        SecRequirementCreateWithString("anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]" as CFString, [], &devID)
-        if let devID, SecStaticCodeCheckValidity(code, [], devID) == errSecSuccess { return (true, "Signed with an Apple Developer ID certificate") }
-        if SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess { return (false, "Signed on this Mac (not yet notarized by Apple)") }
-        return (false, "This copy is not signed")
+        guard let code = CodeSigning.staticCode(at: Bundle.main.bundleURL) else { return (false, "The app's signature could not be read.") }
+        return (CodeSigning.hasDeveloperID(code), CodeSigning.aboutLine(for: code))
     }
 
     func aboutPage() -> [NSView] {

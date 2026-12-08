@@ -93,7 +93,7 @@ Files named `*Proof.swift` are compiled only when `QWERKY_PROOFS=1` (`#if PROOFS
 |---|---|
 | `scripts/build.sh` | Builds the core, then the app, and assembles `build/Qwerky.app` (ad-hoc signed). |
 | `scripts/test.sh` | Rust tests, generated-binding and license-notice checks, `swift test`, and the release binary's no-proofs and notice-coverage checks. CI runs it. |
-| `scripts/release.sh` | Apple signing and DMG, after the same license-notice checks and a check that the app carries `LICENSE`. |
+| `scripts/release.sh` | DMG, after the same license-notice checks and a check that the app carries `LICENSE`. No arguments is an ad-hoc dry run; `--sign` uses the own certificate and writes the update list; `--notarize` is the Apple Developer ID path. |
 | `scripts/gen-notices.sh` | Rewrites `app/Resources/ThirdPartyNotices.txt`; `--check` fails when it is stale, `--covers <binary>` when the binary holds code from a crate it does not list. |
 
 ## Adding to the panel

@@ -272,6 +272,20 @@ extension AppDelegate {
             settings.show(.about); await pause(0.6)
             print("About page:\n\(settings.debugPageText)")
             check("About has Check for Updates and Licenses", ["Check for Updates", "Licenses"].allSatisfy { settings.debugPageText.contains($0) }, settings.debugPageText)
+            // Launch plan, part B: About names an own certificate and an ad-hoc build differently, from this copy's real signature.
+            let signingLine: String = {
+                guard let code = CodeSigning.staticCode(at: Bundle.main.bundleURL) else { return "" }
+                if CodeSigning.hasDeveloperID(code) { return "Signed with an Apple Developer ID certificate" }
+                if CodeSigning.isAdHoc(code) { return "Ad-hoc signed (built from source)" }
+                return "Signed by the developer · not notarized by Apple"
+            }()
+            check("About states this copy's signature", !signingLine.isEmpty && settings.debugPageText.contains(signingLine), settings.debugPageText)
+            if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icns = NSImage(contentsOf: icnsURL) {
+                let offered = Updater.alert(for: UpdateRelease(version: "9.9.9", url: good, sha256: sha(good), notes: nil), current: current, ready: true)
+                check("the update dialog uses the compiled app icon, not a stand-in", Self.iconPixels(offered.icon) == Self.iconPixels(icns))
+            } else {
+                check("the app bundle contains AppIcon.icns", false)
+            }
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
                 settings.window?.appearance = NSAppearance(named: appearance)
                 settings.show(.about); await pause(0.6)
@@ -355,6 +369,17 @@ extension AppDelegate {
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
         }
+    }
+
+    private static func iconPixels(_ image: NSImage?) -> [UInt8] {
+        guard let image, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return [] }
+        rep.size = NSSize(width: 16, height: 16)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: 16, height: 16))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let bytes = rep.bitmapData else { return [] }
+        return Array(UnsafeBufferPointer(start: bytes, count: 16 * 16 * 4))
     }
 }
 

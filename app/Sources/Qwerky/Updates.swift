@@ -253,7 +253,7 @@ final class Updater {
     /// The dialog: "Qwerky 0.2.0 is available" with Download and Restart, and Later.
     static func alert(for r: UpdateRelease, current: String, ready: Bool) -> NSAlert {
         let a = NSAlert()
-        a.icon = AppIcon.make()
+        a.icon = AppIcon.image()
         a.messageText = "Qwerky \(r.version) is available"
         a.informativeText = "You have \(current)." + (r.notes.map { " " + $0 } ?? "") + (ready ? " It is downloaded and checked." : "")
         a.addButton(withTitle: ready ? "Restart to Update" : "Download and Restart")
@@ -271,7 +271,7 @@ final class Updater {
     private func info(_ title: String, _ text: String) async {
         if let notice { notice(title, text); return }
         let a = NSAlert()
-        a.icon = AppIcon.make()
+        a.icon = AppIcon.image()
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: "OK")
@@ -358,21 +358,23 @@ final class Updater {
         return codeProblem(app)
     }
 
-    /// nil when the app's signature is intact and, if this copy is signed by a developer, is by the same one.
+    /// nil when the app's signature is intact and, when this copy has an Apple Developer ID, is by the same developer.
     nonisolated static func codeProblem(_ app: URL) -> String? {
+        var me: SecCode?, mine: SecStaticCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &mine) == errSecSuccess else { return codeProblem(app, running: nil) }
+        return codeProblem(app, running: mine)
+    }
+
+    /// `running` is this copy. An own-certificate or ad-hoc copy does not compare developers: that comparison would
+    /// reject a later Developer ID release, and the signed list is the check until this copy itself has a Developer ID.
+    nonisolated static func codeProblem(_ app: URL, running: SecStaticCode?) -> String? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return "The new app's signature could not be read." }
         let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures)
         guard SecStaticCodeCheckValidity(code, strict, nil) == errSecSuccess else { return "The new app's signature is not valid." }
-        var me: SecCode?, mine: SecStaticCode?
-        guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &mine) == errSecSuccess, let mine else { return nil }
-        var infoRef: CFDictionary?
-        SecCodeCopySigningInformation(mine, SecCSFlags(rawValue: kSecCSSigningInformation), &infoRef)
-        let flags = ((infoRef as? [String: Any])?[kSecCodeInfoFlags as String] as? UInt32) ?? 0
-        // An ad-hoc copy (a build from source) has no developer to compare with; the signed list's hash is the check then.
-        guard flags & 0x2 == 0 else { return nil }
+        guard let running, CodeSigning.hasDeveloperID(running) else { return nil }
         var req: SecRequirement?
-        guard SecCodeCopyDesignatedRequirement(mine, [], &req) == errSecSuccess, let req else { return nil }
+        guard SecCodeCopyDesignatedRequirement(running, [], &req) == errSecSuccess, let req else { return nil }
         return SecStaticCodeCheckValidity(code, strict, req) == errSecSuccess ? nil : "The new app is not signed by the same developer as this one."
     }
 
@@ -455,26 +457,14 @@ final class Updater {
     }
 }
 
-/// A placeholder icon for the update alerts and About (a purple bolt); the app has no icon file yet, and without
-/// one the alerts show macOS's blank placeholder. Drawn as macOS app icons are: a rounded square inset in its canvas (824 of 1024) with a soft shadow.
+/// The icon the update alerts show. Alerts have none of their own; the compiled AppIcon.icns is the one the bundle ships.
+/// A missing file stays blank: a drawn stand-in would be mistaken for the app icon.
 enum AppIcon {
-    static func make(size: CGFloat = 128) -> NSImage {
-        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            let body = rect.insetBy(dx: size * 0.098, dy: size * 0.098)
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
-            shadow.shadowBlurRadius = size * 0.03
-            shadow.shadowOffset = NSSize(width: 0, height: -size * 0.01)
-            NSGraphicsContext.saveGraphicsState()
-            shadow.set()
-            NSColor.systemPurple.setFill()
-            NSBezierPath(roundedRect: body, xRadius: body.width * 0.225, yRadius: body.width * 0.225).fill()
-            NSGraphicsContext.restoreGraphicsState()
-            let config = NSImage.SymbolConfiguration(pointSize: body.width * 0.5, weight: .semibold).applying(.init(paletteColors: [.white]))
-            if let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Qwerky")?.withSymbolConfiguration(config) {
-                bolt.draw(in: NSRect(x: rect.midX - bolt.size.width / 2, y: rect.midY - bolt.size.height / 2, width: bolt.size.width, height: bolt.size.height))
-            }
-            return true
+    static func image() -> NSImage {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) {
+            return image
         }
+        return NSImage(size: NSSize(width: 128, height: 128))
     }
 }
