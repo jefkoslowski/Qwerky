@@ -39,11 +39,6 @@ enum Migration {
     static let newBundleID = "io.github.jefkoslowski.qwerky"
     static let bundleMigrationMarker = "QwerkyMigratedFromBundleID"
 
-    enum DataOutcome: Equatable, Sendable {
-        case nothingToMigrate
-        case skippedOverride
-    }
-
     /// Copies UserDefaults keys from the old bundle identifier once, without overwriting keys already set in the new domain.
     @discardableResult
     static func migrateBundleDefaults(
@@ -72,14 +67,14 @@ enum Migration {
         migrateDefaults: Bool = true,
         defaults: UserDefaults = .standard,
         fileManager fm: FileManager = .default
-    ) -> (path: String, dataOutcome: DataOutcome, defaultsMigrated: Bool) {
+    ) -> (path: String, defaultsMigrated: Bool) {
         if let explicit = AppEnv.dataDir(in: env) {
-            return (explicit, .skippedOverride, false)
+            return (explicit, false)
         }
         let base = appSupport ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let newDir = base.appendingPathComponent(newAppName).path
         let targetBundle = (bundleID?.isEmpty == false ? bundleID! : newBundleID)
         let defaultsMigrated = migrateDefaults ? migrateBundleDefaults(from: oldBundleID, to: targetBundle, defaults: defaults) : false
-        return (newDir, .nothingToMigrate, defaultsMigrated)
+        return (newDir, defaultsMigrated)
     }
 }

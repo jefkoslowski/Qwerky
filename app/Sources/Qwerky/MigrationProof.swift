@@ -38,21 +38,15 @@ extension AppDelegate {
             let resolved = Migration.resolveDataDir(env: [:], appSupport: appSupport, bundleID: "io.github.jefkoslowski.qwerky.proof", migrateDefaults: false)
             check("a leftover Launcher folder is left in place and no Qwerky config is created from it",
                   resolved.path == newDir
-                  && resolved.dataOutcome == .nothingToMigrate
                   && fm.fileExists(atPath: oldDir + "/config.toml")
                   && !fm.fileExists(atPath: newDir + "/config.toml"),
-                  "path=\(resolved.path) outcome=\(resolved.dataOutcome)")
+                  "path=\(resolved.path)")
 
-            let pid = ProcessInfo.processInfo.processIdentifier
-            let oldDomain = "io.github.jefkoslowski.qwerky.migration-proof-old.\(pid)"
-            let newDomain = "io.github.jefkoslowski.qwerky.migration-proof-new.\(pid)"
+            let oldDomain = "io.github.jefkoslowski.qwerky.migration-proof-old"
+            let newDomain = "io.github.jefkoslowski.qwerky.migration-proof-new"
             let defaults = UserDefaults.standard
-            defaults.removePersistentDomain(forName: oldDomain)
-            defaults.removePersistentDomain(forName: newDomain)
-            defer {
-                defaults.removePersistentDomain(forName: oldDomain)
-                defaults.removePersistentDomain(forName: newDomain)
-            }
+            removeProofDomain(oldDomain, defaults: defaults, fm: fm)
+            removeProofDomain(newDomain, defaults: defaults, fm: fm)
             defaults.setPersistentDomain([
                 "NSWindow Frame Settings": "100 100 820 600",
                 "LegacyFlag": true,
@@ -85,9 +79,9 @@ extension AppDelegate {
 
             let freshBase = root.appendingPathComponent("fresh-install")
             let freshOutcome = Migration.resolveDataDir(env: [:], appSupport: freshBase, bundleID: newDomain, migrateDefaults: false)
-            check("fresh install reports nothingToMigrate and writes no config.toml",
-                  freshOutcome.dataOutcome == .nothingToMigrate && !fm.fileExists(atPath: Prefs.path(in: freshOutcome.path)),
-                  "\(freshOutcome)")
+            check("fresh install writes no config.toml",
+                  !fm.fileExists(atPath: Prefs.path(in: freshOutcome.path)),
+                  "\(freshOutcome.path)")
 
             let overrideBase = root.appendingPathComponent("override-guard")
             let overrideOld = overrideBase.appendingPathComponent("Launcher").path
@@ -96,7 +90,6 @@ extension AppDelegate {
             let overrideOut = Migration.resolveDataDir(env: ["QWERKY_DATA_DIR": dir + "/explicit"], appSupport: overrideBase, bundleID: newDomain, migrateDefaults: true)
             check("explicit QWERKY_DATA_DIR skips migration and leaves the Launcher folder alone",
                   overrideOut.path == dir + "/explicit"
-                  && overrideOut.dataOutcome == .skippedOverride
                   && overrideOut.defaultsMigrated == false
                   && fm.fileExists(atPath: overrideOld + "/config.toml"))
             check("AppEnv reads QWERKY_* and ignores LAUNCHER_*",
@@ -110,9 +103,19 @@ extension AppDelegate {
                   && AppEnv.updateKey(in: ["LAUNCHER_UPDATE_KEY": "k"]) == nil
                   && AppEnv.updateOpener(in: ["LAUNCHER_UPDATE_OPENER": "/bin/true"]) == nil)
 
+            removeProofDomain(oldDomain, defaults: defaults, fm: fm)
+            removeProofDomain(newDomain, defaults: defaults, fm: fm)
             print(failed == 0 ? "ALL OK" : "\(failed) FAILED"); fflush(stdout)
             exit(failed == 0 ? 0 : 1)
         }
+    }
+
+    /// `exit` skips `defer`, and `removePersistentDomain` leaves the plist, so both have to happen before the process ends.
+    private func removeProofDomain(_ name: String, defaults: UserDefaults, fm: FileManager) {
+        defaults.removePersistentDomain(forName: name)
+        defaults.synchronize()
+        let plist = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist")
+        try? fm.removeItem(at: plist)
     }
 }
 #endif
