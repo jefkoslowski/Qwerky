@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - Qwerky switches modes as you type: a calculation such as `12*3` or `5 km to mi` opens Text, and a leading `:` or the word emoji opens Emoji. Backspacing the text away returns to Search, and ⌘1 right after a switch keeps the text in Search. Turn it off in Settings > General > Switch modes as you type.
@@ -34,5 +36,6 @@ First public version. Earlier work is not listed.
 
 - The DMG is signed with Qwerky's own certificate and is not notarized by Apple. See the README for the first-open steps.
 
-[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jefkoslowski/Qwerky/releases/tag/v0.1.0
