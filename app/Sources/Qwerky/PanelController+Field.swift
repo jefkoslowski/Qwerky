@@ -70,7 +70,8 @@ extension PanelController {
         case #selector(NSResponder.moveRight(_:)):
             // The ⌘K filter is typed in with these arrows; they move its caret only.
             if menu != nil { return false }
-            if mode == .emoji, textView.selectedRange.location == (textView.string as NSString).length { moveEmoji(1, 0); return true }
+            // The field is hidden, so its caret is never visible: Emoji arrows always move the grid.
+            if mode == .emoji { moveEmoji(1, 0); return true }
             // Only at the end of the typed text; elsewhere the arrow still moves the caret.
             if mode == .text {
                 guard focus == 0, textView.selectedRange.location == (textView.string as NSString).length, results.indices.contains(self.sel) else { return false }
@@ -81,7 +82,7 @@ extension PanelController {
             enterFolder()
         case #selector(NSResponder.moveLeft(_:)):
             if menu != nil { return false }
-            if mode == .emoji, textView.selectedRange.location == 0 { moveEmoji(-1, 0); return true }
+            if mode == .emoji { moveEmoji(-1, 0); return true }
             guard focus == 0, !levels.isEmpty, textView.selectedRange.location == 0 else { return false }
             leaveFolder()
         default:

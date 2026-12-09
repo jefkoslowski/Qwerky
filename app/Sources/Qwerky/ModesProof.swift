@@ -178,6 +178,16 @@ extension AppDelegate {
             let first = panel.debugEmoji.selected
             await key("\u{F703}", 124)
             check("→ moves to the next emoji", panel.debugEmoji.selected != first)
+            // The hidden field's caret must not gate the side arrows: after typing, ← and → each move.
+            await fresh()
+            await type(":ang"); await pause(0.4)
+            var arrowMoves: [Bool] = []
+            for (ch, code) in [("\u{F703}", 124), ("\u{F703}", 124), ("\u{F702}", 123), ("\u{F702}", 123), ("\u{F703}", 124), ("\u{F703}", 124)] as [(String, UInt16)] {
+                let before = panel.debugEmoji.selected
+                await key(ch, code)
+                arrowMoves.append(panel.debugEmoji.selected != before)
+            }
+            check("Emoji ← and → move the selection on every press after typing, caret or not", arrowMoves.allSatisfy { $0 }, "\(arrowMoves)")
             pb.clearContents()
             pasteSent = 0
             await fresh(); await key("5", 23, .command)
