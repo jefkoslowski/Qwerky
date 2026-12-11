@@ -1,8 +1,20 @@
 #!/bin/sh
-# Builds the Rust core, then the Swift app, and assembles build/Qwerky.app (ad-hoc signed; scripts/release.sh re-signs the release).
+# Builds the Rust core for Apple silicon and Intel, then the Swift app as one universal binary, and assembles
+# build/Qwerky.app (ad-hoc signed; scripts/release.sh re-signs the release).
+# Needs both Rust targets: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 set -eu
 cd "$(dirname "$0")/.."
-(cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release)
+ARCHS="aarch64-apple-darwin x86_64-apple-darwin"
+for T in $ARCHS; do
+  rustup target list --installed 2>/dev/null | grep -qx "$T" || { echo "missing Rust target $T; run: rustup target add $T" >&2; exit 1; }
+  (cd core && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="-D warnings" cargo build --release --target "$T")
+done
+# The Swift package links one static library; lipo joins the two slices so that a single swift build covers both.
+# It lives beside, not in, core/target/release, which scripts/test.sh keeps for the host architecture.
+CORE_LIB=$PWD/core/target/universal/release
+mkdir -p "$CORE_LIB"
+lipo -create core/target/aarch64-apple-darwin/release/liblauncher_core.a core/target/x86_64-apple-darwin/release/liblauncher_core.a -output "$CORE_LIB/liblauncher_core.a"
+export QWERKY_CORE_LIB=$CORE_LIB
 # QWERKY_RESTART_PROOF=1 compiles in the hook scripts/update-restart-proof.sh drives; release.sh refuses it, so no shipped build has the hook.
 RESTART_PROOF=${QWERKY_RESTART_PROOF:-}
 # QWERKY_PROOFS=1 compiles in the *Proof.swift lab code and the --…-proof modes (the proof scripts and scripts/test.sh set it); a release build has none of it.
@@ -10,11 +22,11 @@ PROOFS=${QWERKY_PROOFS:-}
 FLAGS=""
 [ -n "$RESTART_PROOF" ] && FLAGS="-Xswiftc -DRESTART_PROOF"
 [ -n "$PROOFS" ] && FLAGS="$FLAGS -Xswiftc -DPROOFS"
-(cd app && swift build -c release $FLAGS)
+(cd app && swift build -c release --arch arm64 --arch x86_64 $FLAGS)
 APP=build/Qwerky.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp "$(cd app && swift build -c release --show-bin-path)/Qwerky" "$APP/Contents/MacOS/Qwerky"
+cp "$(cd app && swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Qwerky" "$APP/Contents/MacOS/Qwerky"
 # QWERKY_VERSION and QWERKY_BUILD name a release. QWERKY_UPDATE_FEED (an https address of the update list) and
 # QWERKY_UPDATE_PUBLIC_KEY (from scripts/update-tool.swift keygen) switch update checks on; without both the app never uses the network.
 VERSION=${QWERKY_VERSION:-0.1.0}
@@ -58,5 +70,8 @@ if [ -n "$UPDATE_FEED" ] || [ -n "$UPDATE_PUBLIC_KEY" ]; then
   [ "$(printf '%s' "$UPDATE_PUBLIC_KEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ] || { echo "QWERKY_UPDATE_PUBLIC_KEY must be the base64 of a 32-byte key (from scripts/update-tool.swift keygen)" >&2; exit 1; }
   /usr/libexec/PlistBuddy -c "Add :QwerkyUpdateFeed string $UPDATE_FEED" -c "Add :QwerkyUpdatePublicKey string $UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
 fi
+# Both slices must be there: an app that lacks one fails to open on that kind of Mac.
+ARCHS_IN=$(lipo -archs "$APP/Contents/MacOS/Qwerky" | tr ' ' '\n' | sort | tr '\n' ' ')
+[ "$ARCHS_IN" = "arm64 x86_64 " ] || { echo "Qwerky is not universal (lipo -archs: $ARCHS_IN)" >&2; exit 1; }
 codesign --force --sign - "$APP"
 echo "built $APP"

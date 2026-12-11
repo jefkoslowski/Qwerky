@@ -22,3 +22,47 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('core/Cargo.lock') }}
       - name: Rust and Swift tests
         run: scripts/test.sh
+
+  # Proves the x86_64 slice of the universal app on a real Intel Mac: the Rust and Swift tests run for x86_64, the
+  # universal build is made there, and the built app is launched. macOS 15 has no Liquid Glass, so this also runs the
+  # no-glass path that macOS 26 never takes.
+  test-intel:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: cargo-intel-${{ runner.os }}-${{ hashFiles('core/Cargo.lock') }}
+      # The macOS 15 image's default Xcode 16 has no NSGlassEffectView and no Icon Composer compiler; it also holds Xcode 26.
+      - name: Select Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Rust and Swift tests, x86_64
+        run: |
+          test "$(uname -m)" = x86_64
+          scripts/test.sh
+      - name: Universal build
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          scripts/build.sh
+          lipo -archs build/Qwerky.app/Contents/MacOS/Qwerky
+          scripts/gen-notices.sh --covers "$PWD/build/Qwerky.app/Contents/MacOS/Qwerky"
+      - name: Launch the x86_64 slice
+        run: |
+          sw_vers -productVersion
+          S=$(mktemp -d)
+          mkdir -p "$S/data" "$S/idx"
+          QWERKY_DATA_DIR="$S/data" QWERKY_INDEX_DIRS="$S/idx" QWERKY_LOG_DIR="$S/log" build/Qwerky.app/Contents/MacOS/Qwerky > "$S/out.txt" 2>&1 &
+          PID=$!
+          sleep 10
+          kill -0 "$PID" || { cat "$S/out.txt"; echo "Qwerky exited at launch" >&2; exit 1; }
+          # The process is the x86_64 slice: this runner is an Intel Mac and has no other.
+          file build/Qwerky.app/Contents/MacOS/Qwerky
+          ps -o pid,command -p "$PID"
+          kill "$PID"

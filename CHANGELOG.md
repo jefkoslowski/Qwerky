@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Qwerky runs on Intel Macs. The app is now universal, so one download runs natively on Apple silicon and on Intel Macs with macOS 15 or later.
+
 ### Fixed
 
 - Finder Selection and Finder Folder work in the released app. The hardened runtime blocked the request to Finder without any message; the app is now signed with the one entitlement that allows it, so macOS asks once for permission to control Finder and then the selection arrives.
