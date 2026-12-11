@@ -19,3 +19,22 @@ if nm "$(cd app && swift build -c release --show-bin-path)/Qwerky" | grep -q "Pr
 fi
 # The notices must cover every crate whose code the release binary holds, the Rust standard library's included.
 scripts/gen-notices.sh --covers "$(cd app && swift build -c release --show-bin-path)/Qwerky"
+# The release entitlement check must accept the shipped entitlements file alone, and refuse none or an extra one.
+# Any signed Mach-O serves, so a copy of /usr/bin/true stands in for the app.
+ENT_DIR=$(mktemp -d)
+trap 'rm -rf "$ENT_DIR"' EXIT
+cat > "$ENT_DIR/extra.entitlements" <<'P'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>com.apple.security.automation.apple-events</key><true/>
+<key>com.apple.security.cs.allow-jit</key><true/>
+</dict></plist>
+P
+cp /usr/bin/true "$ENT_DIR/code"
+codesign --force --options runtime --entitlements scripts/Qwerky.entitlements --sign - "$ENT_DIR/code"
+scripts/check-entitlements.sh "$ENT_DIR/code"
+codesign --force --options runtime --entitlements "$ENT_DIR/extra.entitlements" --sign - "$ENT_DIR/code"
+if scripts/check-entitlements.sh "$ENT_DIR/code" 2>/dev/null; then echo "check-entitlements.sh accepted an extra entitlement" >&2; exit 1; fi
+codesign --force --options runtime --sign - "$ENT_DIR/code"
+if scripts/check-entitlements.sh "$ENT_DIR/code" 2>/dev/null; then echo "check-entitlements.sh accepted code with no entitlements" >&2; exit 1; fi
