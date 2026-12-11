@@ -69,9 +69,10 @@ xattr -dr com.apple.quarantine /Applications/Qwerky.app
 
 ### Build from source
 
-To build it yourself you need Xcode 26 or later (the app icon is compiled with `actool`) and a Rust toolchain:
+To build it yourself you need Xcode 26 or later (the app icon is compiled with `actool`) and a Rust toolchain from [rustup](https://rustup.rs) with both macOS targets, which the build joins into one binary:
 
 ```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 scripts/build.sh      # produces build/Qwerky.app
 scripts/test.sh       # Rust tests, Swift tests and release checks
 ```
