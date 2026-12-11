@@ -16,7 +16,7 @@ A launcher with a little personality for macOS.
 
 Compared with Spotlight, Raycast and Alfred: free, no account, no telemetry, sandboxed plugins.
 
-[Download](https://github.com/jefkoslowski/Qwerky/releases/latest) · [Shortcuts](#shortcuts) · [Build from source](#build-from-source)
+[Website](https://jefkoslowski.github.io/Qwerky/) · [Download](https://github.com/jefkoslowski/Qwerky/releases/latest) · [Shortcuts](#shortcuts) · [Build from source](#build-from-source)
 
 <img src="docs/brand/demo.gif" alt="Qwerky opening with Shift-Command-Space, finding Safari from three letters, opening a report in Preview, picking an emoji and closing with Esc" width="800">
 
@@ -46,7 +46,7 @@ Qwerky is a keyboard launcher in the spirit of Quicksilver. Press a shortcut, ty
 
 ## Install
 
-Qwerky needs macOS 15 or later. It is free and open source. The download is a DMG signed by the developer and not notarized by Apple. It is never distributed through the App Store.
+Qwerky needs macOS 15 or later on a Mac with Apple silicon. It is free and open source. The download is a DMG signed by the developer and not notarized by Apple. It is never distributed through the App Store.
 
 1. Download the DMG from the [latest release](https://github.com/jefkoslowski/Qwerky/releases/latest) and drag Qwerky to Applications.
 2. Open Qwerky. macOS says it could not verify the app. Click Done.
