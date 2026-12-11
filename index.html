@@ -7,6 +7,20 @@
 <meta name="description" content="Qwerky is a fast, native launcher for macOS. Pick a thing, pick a verb, press return. Quicksilver, but qwerky.">
 <meta property="og:title" content="Qwerky — Never leave the keyboard">
 <meta property="og:description" content="A fast, native launcher for macOS. Quicksilver, but qwerky.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Qwerky">
+<meta property="og:url" content="https://jefkoslowski.github.io/Qwerky/">
+<meta property="og:image" content="https://jefkoslowski.github.io/Qwerky/share.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Qwerky logo, the line Never leave the keyboard, and the launcher panel showing TextEdit with its actions.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Qwerky — Never leave the keyboard">
+<meta name="twitter:description" content="A fast, native launcher for macOS. Quicksilver, but qwerky.">
+<meta name="twitter:image" content="https://jefkoslowski.github.io/Qwerky/share.png">
+<meta name="twitter:image:alt" content="The Qwerky logo, the line Never leave the keyboard, and the launcher panel showing TextEdit with its actions.">
+<link rel="canonical" href="https://jefkoslowski.github.io/Qwerky/">
 <meta name="theme-color" content="#1A1B1E">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="preload" href="fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
@@ -160,7 +174,7 @@ footer .keys{font-size:22px}
    <a class="btn primary" href="https://github.com/jefkoslowski/Qwerky/releases/latest/download/Qwerky.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>Download for macOS</a>
    <a class="btn ghost" href="https://github.com/jefkoslowski/Qwerky"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>View on GitHub</a>
   </div>
-  <p class="hint">Free and open source · Requires macOS 15 or later · Summon it with <kbd>⇧⌘Space</kbd></p>
+  <p class="hint">Free and open source · Requires macOS 15 or later on Apple silicon · Summon it with <kbd>⇧⌘Space</kbd></p>
  </div>
  <div class="board" aria-hidden="true">
   <div class="row"><span class="c">1</span><span class="c">2</span><span class="c">3</span><span class="c">4</span><span class="c">5</span><span class="c">6</span><span class="c">7</span></div>
@@ -203,7 +217,7 @@ footer .keys{font-size:22px}
   <div class="card"><span class="k cap"><span>◐</span></span><h3>Native to your Mac</h3><p>Liquid Glass on macOS 26, system accent color, light and dark mode, reduced motion. It looks like it belongs.</p></div>
   <div class="card"><span class="k cap"><span>⌘</span></span><h3>Hold ⌘ for help</h3><p>Forgot a shortcut? Hold Command for a second and a cheat sheet for what you are doing appears.</p></div>
   <div class="card"><span class="k cap"><span>K</span></span><h3>⌘K to tweak</h3><p>Set aliases, change the default action or hide a result without leaving the launcher.</p></div>
-  <div class="card"><span class="k cap"><span>=</span></span><h3>Answers as you type</h3><p>Type 12*3 or 5 km to mi and the answer appears at once: sums, units, time zones and currency, with no mode to pick.</p></div>
+  <div class="card"><span class="k cap"><span>=</span></span><h3>Answers as you type</h3><p>Type 12*3 or 5 km to mi and the answer appears at once: sums, units, time zones and currency (rates ship with each version; no network), with no mode to pick.</p></div>
   <div class="card"><span class="k cap"><span>⌂</span></span><h3>Folders by name</h3><p>Type downloads or desktop and the folder is there, from your chosen folders and the standard places.</p></div>
   <div class="card"><span class="k cap"><span>:</span></span><h3>Emoji by name</h3><p>Type a leading colon or the word emoji and search by name, then paste straight into the app in front.</p></div>
   <div class="card"><span class="k cap"><span>{}</span></span><h3>Open source</h3><p>Free forever, built in the open. Read the code, file an issue, or send a pull request.</p></div>
@@ -229,7 +243,7 @@ footer .keys{font-size:22px}
 <section id="install"><div class="wrap">
  <p class="kicker">Install</p>
  <h2>Download, then open it once the long way.</h2>
- <p class="sub">Qwerky requires macOS 15 or later. The download is signed with its own certificate and is not notarized by Apple, so macOS asks you to allow it the first time.</p>
+ <p class="sub">Qwerky requires macOS 15 or later on a Mac with Apple silicon. The download is signed with its own certificate and is not notarized by Apple, so macOS asks you to allow it the first time.</p>
  <ol class="steps">
   <li><span>Download <a href="https://github.com/jefkoslowski/Qwerky/releases/latest/download/Qwerky.dmg">Qwerky.dmg</a> and drag Qwerky to Applications.</span></li>
   <li><span>Open Qwerky. macOS says it could not verify the app. Click <b>Done</b>.</span></li>
