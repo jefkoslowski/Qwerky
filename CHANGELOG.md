@@ -5,6 +5,8 @@ All notable changes to Qwerky are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [0.3.0] - 2026-12-12
 
 ### Added
@@ -14,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Finder Selection and Finder Folder work in the released app. The hardened runtime blocked the request to Finder without any message; the app is now signed with the one entitlement that allows it, so macOS asks once for permission to control Finder and then the selection arrives.
+- In Emoji, ← and → move through the grid on every press, also after you type to search.
 
 ## [0.2.0] - 2026-12-08
 
@@ -44,6 +47,7 @@ First public version. Earlier work is not listed.
 
 - The DMG is signed with Qwerky's own certificate and is not notarized by Apple. See the README for the first-open steps.
 
+[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jefkoslowski/Qwerky/releases/tag/v0.1.0
