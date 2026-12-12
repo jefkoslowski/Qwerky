@@ -1,5 +1,5 @@
 #!/bin/sh
-# Signs Qwerky.app with the hardened runtime and no entitlements, packs build/Qwerky.dmg.
+# Signs Qwerky.app with the hardened runtime and one entitlement (Apple Events, scripts/Qwerky.entitlements), packs build/Qwerky.dmg.
 #   scripts/release.sh             dry run: ad-hoc signature, no keychain, no network (checks the pipeline only)
 #   scripts/release.sh --sign      own certificate, no timestamp and no notarization. Needs QWERKY_SIGN_KEYCHAIN
 #                                  (the release keychain file), QWERKY_UPDATE_KEY_FILE and QWERKY_VERSION.
@@ -124,17 +124,20 @@ if [ "$MODE" = sign ] || [ "$MODE" = notarize ]; then
   [ "$(/usr/libexec/PlistBuddy -c 'Print :QwerkyUpdatePublicKey' "$APP/Contents/Info.plist")" = "$UPDATE_PUBLIC_KEY" ] || { echo "the release app does not embed the update public key" >&2; exit 1; }
 fi
 
-# No entitlements file on purpose: the hardened runtime then allows no JIT, unsigned memory or library exceptions.
+# The only entitlement is Apple Events: without it the hardened runtime blocks the AppleScript that Finder Selection and
+# Finder Folder use, with no prompt and no result. It adds no JIT, unsigned memory or library exception, and it does not
+# change the designated requirement, so installed copies keep their Accessibility and Full Disk Access grants.
+ENTITLEMENTS=scripts/Qwerky.entitlements
 # --timestamp is required by notarization and needs the network. --sign and the dry run skip it.
 if [ "$MODE" = sign ]; then
-  release_codesign --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
+  release_codesign --options runtime --entitlements "$ENTITLEMENTS" --timestamp=none --sign "$IDENTITY" "$APP"
 elif [ "$MODE" = notarize ]; then
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  codesign --force --options runtime --entitlements "$ENTITLEMENTS" --timestamp --sign "$IDENTITY" "$APP"
 else
-  codesign --force --options runtime --timestamp=none --sign - "$APP"
+  codesign --force --options runtime --entitlements "$ENTITLEMENTS" --timestamp=none --sign - "$APP"
 fi
 codesign --verify --strict --verbose=2 "$APP"
-codesign -d --entitlements - --xml "$APP" 2>&1 | grep -q "<key>" && { echo "unexpected entitlements" >&2; exit 1; }
+scripts/check-entitlements.sh "$APP"
 codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime" || { echo "hardened runtime flag missing" >&2; exit 1; }
 if [ "$MODE" = sign ]; then
   # The short listing omits Authority. --verbose=2 prints it.

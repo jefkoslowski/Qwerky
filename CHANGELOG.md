@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Finder Selection and Finder Folder work in the released app. The hardened runtime blocked the request to Finder without any message; the app is now signed with the one entitlement that allows it, so macOS asks once for permission to control Finder and then the selection arrives.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
