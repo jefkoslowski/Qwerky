@@ -79,7 +79,7 @@ scripts/test.sh       # Rust tests, Swift tests and release checks
 
 ## Privacy
 
-Everything stays on your Mac. Qwerky indexes file names, never contents. What it learns from your choices lives in one local file you can erase in Settings › Privacy. Clipboard history is off until you turn it on. Plugins run in a sandbox with no network, files or processes. A build only checks for updates when it was built with an update address.
+Everything stays on your Mac. Qwerky indexes file names, never contents. What it learns from your choices lives in one local file you can erase in Settings › Privacy. Clipboard history is off until you turn it on. Plugins run in a sandbox with no network, files or processes. Qwerky goes online for two things only. A build checks for updates when it was built with an update address. Text mode looks up exchange rates from [Frankfurter](https://frankfurter.dev) when you convert a currency and its saved table is over 6 hours old: one request for the whole table, sent with nothing you type, never at launch or on a timer. Turn it off in Settings › General › Currency and Text uses the last saved table or the one built into your version.
 
 ## Themes and plugins
 

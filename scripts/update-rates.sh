@@ -1,18 +1,33 @@
 #!/bin/sh
-# Rewrites app/Sources/Qwerky/Rates.swift from the European Central Bank's daily reference rates. Run it before a release; the app itself never goes online.
+# Rewrites app/Sources/Qwerky/Rates.swift, the table built into each version, from Frankfurter (api.frankfurter.dev), the same source the app
+# fetches while Live exchange rates is on. Run it before a release; it is the only part of the build that goes online.
+# Frankfurter's whole table also carries crypto and metals, so only the currencies its /v2/currencies list marks as "currency" are kept.
 set -eu
 cd "$(dirname "$0")/.."
 python3 - <<'P'
-import re, urllib.request
-x = urllib.request.urlopen("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", timeout=30).read().decode()
-date = re.search(r"time='([\d-]+)'", x).group(1)
-rows = re.findall(r"currency='(\w+)' rate='([\d.]+)'", x)
-if len(rows) < 20:
-    raise SystemExit("unexpected answer from the ECB")
-body = "\n".join('        "%s": %s,' % r for r in rows)
+import json, re, urllib.request
+
+def get(path):
+    req = urllib.request.Request("https://api.frankfurter.dev/v2/" + path, headers={"User-Agent": "Qwerky"})
+    return json.load(urllib.request.urlopen(req, timeout=30))
+
+fiat = {c["iso_code"] for c in get("currencies") if c["type"] == "currency"}
+rows = sorted((r["quote"], r["rate"], r["date"]) for r in get("rates?base=EUR") if r["base"] == "EUR" and r["quote"] in fiat and r["quote"] != "EUR")
+if len(rows) < 100 or "USD" not in {r[0] for r in rows}:
+    raise SystemExit("unexpected answer from Frankfurter")
+for _, rate, date in rows:
+    if not (rate > 0) or not re.fullmatch(r"\d{4}-\d\d-\d\d", date):
+        raise SystemExit("unexpected row from Frankfurter")
+newest = max(r[2] for r in rows)
+body = "\n".join('        "%s": .init(%s, "%s"),' % (q, repr(rate), d) for q, rate, d in rows)
 open("app/Sources/Qwerky/Rates.swift", "w").write(
-    '/// Euro foreign-exchange reference rates published by the European Central Bank, shipped with each version of the app (the app never goes online).\n'
-    '/// Refresh before a release: `scripts/update-rates.sh`. Units of each currency per 1 EUR.\n'
-    'enum Rates {\n    static let date = "%s"\n    static let perEuro: [String: Double] = [\n        "EUR": 1,\n%s\n    ]\n}\n' % (date, body))
-print("rates of", date)
+    '/// Euro foreign-exchange rates from Frankfurter (api.frankfurter.dev), the table built into each version of the app. Qwerky uses it until it has\n'
+    '/// fetched a newer one (Settings > General > Live exchange rates), and whenever it cannot.\n'
+    '/// Refresh before a release: `scripts/update-rates.sh`. Units of each currency per 1 EUR, with the day each rate is for.\n'
+    'enum Rates {\n'
+    '    /// The newest day in the table.\n'
+    '    static let date = "%s"\n'
+    '    static let table: [String: RateEntry] = [\n'
+    '        "EUR": .init(1, "%s"),\n%s\n    ]\n}\n' % (newest, newest, body))
+print("rates of", newest, "for", len(rows) + 1, "currencies")
 P

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Text mode converts currency with live exchange rates. When you convert a currency and the saved rates are over 6 hours old, Qwerky fetches one table of 161 currencies from Frankfurter (api.frankfurter.dev), sending nothing you type. The answer appears at once from the saved or built-in rates and updates in place. It never fetches at launch or on a timer, and waits 15 minutes after a failure.
+- The currency answer says how old its rate is: today's rate, yesterday's rate, rate of Dec 11, offline, or built-in rate. A long amount is dropped from that line before the age is.
+- Settings > General > Currency has a Live exchange rates switch, on by default. Off, Qwerky uses the last saved rates or the ones built into the version. Delete all data erases the saved rates.
+
+### Changed
+
+- Qwerky now goes online for exchange rates as well as update checks. The Privacy note, General and the documentation say so.
+- The built-in rates come from Frankfurter instead of the European Central Bank, so they cover 161 currencies instead of 30.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

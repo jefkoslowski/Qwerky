@@ -57,7 +57,7 @@ enum SettingsTab: Int, CaseIterable {
     }
     var subtitle: String {
         [
-            "Startup, the panel and updates.",
+            "Startup, the panel, currency and updates.",
             "How Qwerky looks and moves.",
             "Shortcuts, aliases and Leader keys, in one place.",
             "What Qwerky searches and what it learns from you.",

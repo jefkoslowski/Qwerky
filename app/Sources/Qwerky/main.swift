@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hotkeys = HotkeyCenter()
     let history: ClipboardHistory
     var updater: Updater!
+    var rates: RateService!
 
     override init() {
         let resolved = Migration.resolveDataDir(migrateDefaults: !args.contains(where: { $0.hasPrefix("--") }))
@@ -187,6 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         panel.listPause = pausesResults && prefs.resultsAfterPause ? Self.resultsPause : 0
         panel.leaderDir = dataDir
+        rates = RateService(dir: dataDir, enabled: { [unowned self] in self.prefs.liveRates })
+        rates.onChange = { [weak self] in self?.panel.ratesChanged() }
+        panel.rates = rates
         panel.history = history
         hotkeys.setAction { [weak self] in MainActor.assumeIsolated { self?.panel.toggle() } }
         hotkeyOK = hotkeys.register(prefs.hotkey)
@@ -516,6 +520,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     await shot("\(idx + 1)-\(t.title.lowercased())-light")
                 }
                 settings.window?.appearance = nil
+
+                // Settings > General > Currency: Live exchange rates is on by default, saved in config.toml and read back.
+                settings.show(.general); await pause(0.35)
+                check("General has the Live exchange rates switch, on by default", settings.debugRow("Live exchange rates") != nil && prefs.liveRates)
+                settings.debugUse(row: "Live exchange rates"); await pause(0.3)
+                check("switching Live exchange rates off is saved as live_exchange_rates = false", !prefs.liveRates && ((try? String(contentsOfFile: Prefs.path(in: dataDir), encoding: .utf8)) ?? "").contains("live_exchange_rates = false"))
+                settings.debugScroll(to: 230); await pause(0.3)
+                await shot("general-currency-off")
+                settings.debugUse(row: "Live exchange rates"); await pause(0.3)
+                check("and on again", prefs.liveRates)
+                await shot("general-currency-on")
+                settings.debugScroll(to: 0)
 
                 // Group cards (General) and metric cards (Advanced) are built under Dark, then the whole app switches appearance
                 // the way a System Settings change does, with no page rebuild: each card's drawn fill must follow (black at 5% in Light, white at 5% in Dark).
@@ -1573,8 +1589,9 @@ extension AppDelegate: SettingsHost {
     func deleteAllData() {
         core.forget()
         let fm = FileManager.default
-        for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName, SupportReminderStore.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
+        for f in ["learned.bin", "learned.json", "theme.txt", "config.toml", Leader.fileName, SupportReminderStore.fileName, SavedRates.fileName] { try? fm.removeItem(atPath: dataDir + "/" + f) }
         EmojiCatalog.clearRecent(dir: dataDir)
+        rates.erase()
         resetSettings()
         // Last, so no save queued by the settings reset can bring the file back.
         history.clear()

@@ -68,6 +68,8 @@ struct Prefs: Equatable {
     var checkForUpdates = true
     var autoDownloadUpdates = true
     var updateChannel = UpdateChannel.stable
+    /// Text mode looks up the latest exchange rates online when a currency is converted; off, it uses the table it saved or the one built in.
+    var liveRates = true
     /// Folders whose names are searched; nil means the defaults.
     var indexFolders: [String]? = nil
     var theme: String? = nil
@@ -119,6 +121,7 @@ struct Prefs: Equatable {
         out.append("check_for_updates = \(checkForUpdates)")
         out.append("auto_download_updates = \(autoDownloadUpdates)")
         out.append("update_channel = " + str(updateChannel.configName))
+        out.append("live_exchange_rates = \(liveRates)")
         if let f = indexFolders { out.append("index_folders = [" + f.map(str).joined(separator: ", ") + "]") }
         if let t = theme { out.append("theme = " + str(t)) }
         out.append("fallbacks = [" + fallbacks.map { str($0.configName) }.joined(separator: ", ") + "]")
@@ -181,6 +184,7 @@ struct Prefs: Equatable {
             case "log_level": guard let s = v as? String, let l = LogLevel.allCases.first(where: { $0.rawValue.lowercased() == s }) else { return bad() }; p.logLevel = l
             case "check_for_updates": guard let b = v as? Bool else { return bad() }; p.checkForUpdates = b
             case "auto_download_updates": guard let b = v as? Bool else { return bad() }; p.autoDownloadUpdates = b
+            case "live_exchange_rates": guard let b = v as? Bool else { return bad() }; p.liveRates = b
             case "update_channel": guard let s = v as? String, let c = UpdateChannel.allCases.first(where: { $0.configName == s }) else { return bad() }; p.updateChannel = c
             case "index_folders": guard let a = v as? [String], a.allSatisfy({ $0.hasPrefix("/") }) else { return bad() }; p.indexFolders = a
             case "theme": guard let s = v as? String else { return bad() }; p.theme = s

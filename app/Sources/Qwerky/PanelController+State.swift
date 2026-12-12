@@ -81,7 +81,8 @@ extension PanelController {
     /// Text mode: currency, time zones and text changes answer at once; sums and units come from the plugins a moment later.
     func updateText(_ query: String, generation gen: Int, waitForPlugins: Bool) {
         let q = query.trimmingCharacters(in: .whitespaces)
-        coreHits = q.isEmpty ? [] : TextEngine.quick(q).map { Hit(name: $0.title, path: "", score: 0, reason: "text", subtitle: $0.detail, copy: $0.copy) }
+        if TextEngine.isCurrencyQuery(q) { rates?.refreshIfNeeded() }
+        coreHits = q.isEmpty ? [] : TextEngine.quick(q, now: rates?.clock.now ?? Date(), local: rates?.clock.zone ?? .current, rates: rates?.book ?? .builtInOnly).map { Hit(name: $0.title, path: "", score: 0, reason: "text", subtitle: $0.detail, copy: $0.copy) }
         results = coreHits
         sel = 0
         textAlsoSel = nil
@@ -101,6 +102,19 @@ extension PanelController {
             let answer = plugins.search(q)
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.append(answer, generation: gen) } }
         }
+    }
+
+    /// A fetch of exchange rates ended: the conversion on the tile is worked out again, in place, with the table it left.
+    func ratesChanged() {
+        guard mode == .text else { return }
+        let q = words.trimmingCharacters(in: .whitespaces)
+        guard TextEngine.isCurrencyQuery(q) else { return }
+        let fresh = TextEngine.quick(q, now: rates?.clock.now ?? Date(), local: rates?.clock.zone ?? .current, rates: rates?.book ?? .builtInOnly).map { Hit(name: $0.title, path: "", score: 0, reason: "text", subtitle: $0.detail, copy: $0.copy) }
+        guard !fresh.isEmpty else { return }
+        coreHits = fresh
+        results = coreHits + pluginHits
+        textAlso = TextEngine.alsoUnderstood(for: results[0])
+        refresh()
     }
 
     /// Proxy objects whose name the typed words start come after the apps and files.

@@ -11,7 +11,7 @@ extension SettingsController {
         let showInIdx: Int = p.showMenuIcon && p.showDockIcon ? 2 : p.showDockIcon ? 1 : p.showMenuIcon ? 0 : 3
         let sizes = PanelSize.allCases, places = AppearOn.allCases, modes = Mode.allCases
         let channels = UpdateChannel.allCases
-        let updatesSub: String? = host.updatesAvailable ? nil : "This build has no update address, so it never uses the network."
+        let updatesSub: String? = host.updatesAvailable ? nil : "This build has no update address, so it never checks for updates."
         return [
             header("Startup"),
             group([
@@ -33,6 +33,10 @@ extension SettingsController {
                 row("Reopen with the last command", "Search opens with what you last ran, ready for Return.", control: toggle(p.reopenLastCommand, accessibility: "Reopen with the last command") { [unowned self] on in host.change { $0.reopenLastCommand = on } }),
                 row("Show results", control: segmented(["As you type", "After a pause"], selected: p.resultsAfterPause ? 1 : 0, accessibility: "Show results") { [unowned self] i in host.change { $0.resultsAfterPause = (i == 1) } }),
                 row("Reset Position", "Puts the panel back in the centre of the screen.", control: button("Reset Position", accessibility: "Reset Position") { [unowned self] in host.resetPanelPosition() }),
+            ]),
+            header("Currency"),
+            group([
+                row("Live exchange rates", "Looks up current rates online when you convert.", control: toggle(p.liveRates, accessibility: "Live exchange rates") { [unowned self] on in host.change { $0.liveRates = on } }),
             ]),
             header("Updates"),
             group([
@@ -945,7 +949,7 @@ extension SettingsController {
 
         let note = NSTextField(wrappingLabelWithString: "")
         let attr = NSMutableAttributedString(string: "Everything stays on this Mac. ", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
-        attr.append(NSAttributedString(string: "Qwerky reads only names of files and folders you chose, and what you copy while the clipboard history is on. It contacts the network only to check for updates.", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))
+        attr.append(NSAttributedString(string: "Qwerky reads only names of files and folders you chose, and what you copy while the clipboard history is on. It contacts the network only to check for updates and, while Live exchange rates is on, to fetch exchange rates: one request for the whole table, with nothing you type.", attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))
         note.attributedStringValue = attr
         let noteRow = NSStackView(views: [note])
         noteRow.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
@@ -992,7 +996,7 @@ extension SettingsController {
                     try? FileManager.default.createDirectory(atPath: host.dataDir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: host.dataDir))
                 }),
-                row("Delete all data", "Learned data, aliases, history and settings. Plugins and themes stay.", control: button("Delete…", danger: true, accessibility: "Delete all data") { [unowned self] in confirmDeleteAll() }),
+                row("Delete all data", "Learned data, aliases, history, saved exchange rates and settings. Plugins and themes stay.", control: button("Delete…", danger: true, accessibility: "Delete all data") { [unowned self] in confirmDeleteAll() }),
             ]),
         ]
     }
@@ -1000,7 +1004,7 @@ extension SettingsController {
     private func confirmDeleteAll() {
         let alert = NSAlert()
         alert.messageText = "Delete all data?"
-        alert.informativeText = "This erases everything Qwerky learned, your aliases, your clipboard history and your settings, and goes back to the default theme. Plugins and theme files you added stay."
+        alert.informativeText = "This erases everything Qwerky learned, your aliases, your clipboard history, saved exchange rates and your settings, and goes back to the default theme. Plugins and theme files you added stay."
         alert.alertStyle = .warning
         let go = alert.addButton(withTitle: "Delete all data"); go.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -1169,7 +1173,7 @@ extension SettingsController {
 
         let checkBtn = button("Check for Updates") { [unowned self] in
             if host.updatesAvailable { host.checkForUpdatesNow() }
-            else { tell("This build has no update address, so it never uses the network.") }
+            else { tell("This build has no update address, so it never checks for updates.") }
         }
         let licBtn = button("Licenses") { [unowned self] in showLicenses() }
         let supportBtn = button("Support Qwerky…") { [unowned self] in host.showSupport() }

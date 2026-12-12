@@ -15,6 +15,23 @@ extension AppDelegate {
             @MainActor func type(_ s: String) async { for c in s { panel.debugKey(String(c), code: 0); try? await Task.sleep(for: .milliseconds(40)) } }
             @MainActor func key(_ c: String, _ code: UInt16, _ m: NSEvent.ModifierFlags = []) async { panel.debugKey(c, code: code, modifiers: m); await pause(0.25) }
             @MainActor func shot(_ n: String) { panel.captureScreen(to: "\(dir)/\(n).png") }
+            /// The panel as a person sees it on a plain desktop: a window of one colour behind it, then the screen region captured at full resolution.
+            @MainActor func shotOnDesktop(_ n: String, light: Bool) async {
+                let screen = NSScreen.screens[0].frame
+                panel.debugMove(drawnTopLeft: NSPoint(x: screen.maxX - panel.drawnFrame.width - 80, y: screen.maxY - 120))
+                let area = panel.drawnFrame.insetBy(dx: -48, dy: -48)
+                let desk = NSWindow(contentRect: area, styleMask: [.borderless], backing: .buffered, defer: false)
+                desk.isOpaque = true; desk.hasShadow = false; desk.ignoresMouseEvents = true; desk.level = NSWindow.Level(rawValue: panel.debugWindowLevel.rawValue - 1)
+                desk.backgroundColor = light ? NSColor(srgbRed: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF7 / 255, alpha: 1) : NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 1)
+                desk.orderFront(nil)
+                await pause(0.5)
+                let top = NSScreen.screens[0].frame.height - area.maxY
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                p.arguments = ["-x", "-R", "\(Int(area.minX)),\(Int(top)),\(Int(area.width)),\(Int(area.height))", "\(dir)/\(n).png"]
+                try? p.run(); p.waitUntilExit()
+                desk.orderOut(nil)
+            }
             @MainActor func fresh() async { panel.hide(); await pause(0.3); panel.toggle(); await pause(0.4) }
             @MainActor func rows() -> [String] { panel.debugListWithBadges }
 
@@ -28,13 +45,22 @@ extension AppDelegate {
             var opened: [String] = []
             panel.leaderOpen = { opened.append($0); return true }
 
-            // Currency and time zones, with a fixed clock.
-            let noon = ISO8601DateFormatter().date(from: "2026-12-03T12:00:00Z")!
+            // Currency and time zones, with a fixed clock and injected tables: no check here depends on today's rates or on the network.
+            let noon = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
             let utc = TimeZone(identifier: "UTC")!
-            let eur = TextEngine.quick("100 usd to eur", now: noon, local: utc)
-            check("100 USD to EUR (100 ÷ 1.0856) uses the shipped rate and shows its date", eur.first?.title == "= 92.11 EUR" && eur.first?.detail == "100 USD · local rate, Dec 2", "\(eur)")
-            check("the shipped rates are dated \(Rates.date) and say so as “local rate, \(TextEngine.rateDay)”", Rates.date == "2026-12-02" && TextEngine.rateDay == "Dec 2")
-            check("an unknown currency gives no answer", TextEngine.quick("100 usd to xyz", now: noon, local: utc).isEmpty)
+            let builtIn = ["EUR": RateEntry(1, "2026-12-11"), "USD": RateEntry(1.0856, "2026-12-11"), "BRL": RateEntry(6.0, "2026-12-10")]
+            let eur = TextEngine.quick("100 usd to eur", now: noon, local: utc, rates: RateBook(saved: nil, builtIn: builtIn))
+            check("100 USD to EUR (100 ÷ 1.0856) uses the built-in rate and says so with its day", eur.first?.title == "= 92.11 EUR" && eur.first?.detail == "100 USD · built-in rate, Dec 11", "\(eur)")
+            func detail(_ saved: [String: RateEntry], offline: Bool = false) -> String? {
+                TextEngine.quick("100 usd to eur", now: noon, local: utc, rates: RateBook(saved: saved, builtIn: builtIn, offline: offline)).first?.detail
+            }
+            check("a saved rate of today is “today's rate”", detail(["USD": RateEntry(1.1, "2026-12-12")]) == "100 USD · today's rate")
+            check("a saved rate of the day before is “yesterday's rate”", detail(["USD": RateEntry(1.1, "2026-12-11")]) == "100 USD · yesterday's rate")
+            check("an older saved rate that is still the newest says its day", detail(["USD": RateEntry(1.1, "2026-12-11")], offline: true) == "100 USD · offline, yesterday's rate")
+            let older = RateBook(saved: ["USD": RateEntry(1.1, "2026-12-08")], builtIn: ["USD": RateEntry(1, "2026-12-01"), "EUR": RateEntry(1, "2026-12-01")], offline: true)
+            check("offline, the saved table's day is named", TextEngine.quick("100 usd to eur", now: noon, local: utc, rates: older).first?.detail == "100 USD · offline, rate of Dec 8")
+            check("a pair takes the older currency's day", TextEngine.quick("100 usd to brl", now: noon, local: utc, rates: RateBook(saved: ["USD": RateEntry(1.1, "2026-12-12")], builtIn: builtIn)).first?.detail == "100 USD · built-in rate, Dec 10")
+            check("an unknown currency gives no answer", TextEngine.quick("100 usd to xyz", now: noon, local: utc, rates: RateBook(saved: nil, builtIn: builtIn)).isEmpty)
             let london = TextEngine.quick("3pm london to tokyo", now: noon, local: utc)
             check("3pm London to Tokyo is 12:00 AM the next day", london.first?.title == "= 12:00 AM" && london.first?.detail.hasSuffix("next day") == true, "\(london)")
             let ny = TextEngine.quick("9:30 tokyo to new york", now: noon, local: utc)
@@ -85,12 +111,58 @@ extension AppDelegate {
             await fresh(); await key("2", 19, .command)
             await type("upper hello world"); await pause(0.4)
             check("text changes answer in the tile and list lowercase in Also understood", panel.debugTextAnswer?.text == "HELLO WORLD" && rows().contains("lowercase | hello world"), "\(String(describing: panel.debugTextAnswer)) \(rows())")
+            // Live rates over a scripted network: the tile answers from the built-in table at once and updates in place when the fetch ends.
+            let liveDay = Rates.date
+            var clockNow = ISO8601DateFormatter().date(from: liveDay + "T12:00:00Z")!
+            var asked = 0
+            var offlineNow = false
+            var liveTable = Rates.table.mapValues { RateEntry($0.rate, liveDay) }
+            liveTable["USD"] = RateEntry(1.2, liveDay)
+            let liveJSON = try! JSONSerialization.data(withJSONObject: liveTable.map { ["date": $0.value.date, "base": "EUR", "quote": $0.key, "rate": $0.value.rate] as [String: Any] })
+            let service = RateService(dir: dataDir, fetch: { req in
+                asked += 1
+                try await Task.sleep(for: .milliseconds(250))
+                if offlineNow { throw URLError(.notConnectedToInternet) }
+                return (liveJSON, HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["ETag": "\"scripted\""])!)
+            }, now: { clockNow }, zone: utc, enabled: { [unowned self] in self.prefs.liveRates })
+            service.onChange = { [unowned self] in self.panel.ratesChanged() }
+            rates = service
+            panel.rates = service
+            let ratesFile = dataDir + "/" + SavedRates.fileName
             await fresh(); await key("2", 19, .command)
-            await type("100 usd to eur"); await pause(0.4)
-            check("currency shows 92.11 EUR in the tile, its local rate date and Also understood rows", panel.debugTextAnswer?.text == "92.11 EUR" && panel.debugTextDetail == "100 USD · local rate, Dec 2" && rows().first == "Also understood" && rows().contains("Rounded | 92"), "\(String(describing: panel.debugTextAnswer)) detail=\(String(describing: panel.debugTextDetail)) \(rows())")
+            await type("12*3 and 100 usd to"); await pause(0.4)
+            check("opening Text and typing something that is not a conversion fetches nothing", asked == 0 && !FileManager.default.fileExists(atPath: ratesFile), "asked=\(asked)")
+            await fresh(); await key("2", 19, .command)
+            await type("100 usd to eur"); await pause(0.05)
+            let builtInAnswer = String(format: "%.2f EUR", 100 / Rates.table["USD"]!.rate)
+            check("the answer does not wait for the network: the built-in rate shows first", panel.debugTextAnswer?.text == builtInAnswer && panel.debugTextDetail == "100 USD · built-in rate, \(RateDay.short(Rates.date))", "\(String(describing: panel.debugTextAnswer)) \(String(describing: panel.debugTextDetail))")
+            await pause(0.7)
+            check("the fetched rate replaces it in place: 100 ÷ 1.2 = 83.33 EUR, today's rate, with Also understood rows", panel.debugTextAnswer?.text == "83.33 EUR" && panel.debugTextDetail == "100 USD · today's rate" && rows().first == "Also understood" && rows().contains("Rounded | 83") && asked == 1, "\(String(describing: panel.debugTextAnswer)) detail=\(String(describing: panel.debugTextDetail)) asked=\(asked) \(rows())")
+            check("the table was saved as rates.json with its ETag", SavedRates.load(dir: dataDir)?.etag == "\"scripted\"" && SavedRates.load(dir: dataDir)?.rates["USD"]?.rate == 1.2)
             shot("5-text-currency")
             await key("\r", 36)
-            check("Enter copies the answer without the thousands separator", pb.string(forType: .string) == "92.11", "\(pb.string(forType: .string) ?? "nil")")
+            check("Enter copies the answer without the thousands separator", pb.string(forType: .string) == "83.33", "\(pb.string(forType: .string) ?? "nil")")
+            await fresh(); await key("2", 19, .command)
+            await type("100 usd to brl"); await pause(0.4)
+            check("a table under 6 hours old is not fetched again", asked == 1, "asked=\(asked)")
+            clockNow += 7 * 3600; offlineNow = true
+            await fresh(); await key("2", 19, .command)
+            await type("100 usd to eur"); await pause(0.7)
+            check("over 6 hours old and offline: one attempt, the saved rate stays and says offline", asked == 2 && panel.debugTextAnswer?.text == "83.33 EUR" && panel.debugTextDetail == "100 USD · offline, today's rate", "asked=\(asked) \(String(describing: panel.debugTextDetail))")
+            clockNow += 10 * 60
+            await fresh(); await key("2", 19, .command)
+            await type("100 usd to eur"); await pause(0.4)
+            check("10 minutes after a failure it does not try again", asked == 2, "asked=\(asked)")
+            clockNow += 6 * 60; offlineNow = false
+            await fresh(); await key("2", 19, .command)
+            await type("100 usd to eur"); await pause(0.7)
+            check("16 minutes after it tries again and is online again", asked == 3 && panel.debugTextDetail == "100 USD · today's rate", "asked=\(asked) \(String(describing: panel.debugTextDetail))")
+            change { $0.liveRates = false }
+            clockNow += 7 * 3600
+            await fresh(); await key("2", 19, .command)
+            await type("100 usd to eur"); await pause(0.7)
+            check("with Live exchange rates off nothing is fetched and the saved table still answers", asked == 3 && panel.debugTextAnswer?.text == "83.33 EUR", "asked=\(asked)")
+            change { $0.liveRates = true }
             await fresh(); await key("2", 19, .command)
             await type("5 km to mi"); await pause(0.4)
             check("units answer in Text mode", panel.debugTextAnswer?.text == "3.10686 mi", "\(String(describing: panel.debugTextAnswer))")
@@ -173,6 +245,7 @@ extension AppDelegate {
             check("the copied emoji moves first in Frequently used", panel.debugEmojiTile?.glyph == "🚀", "\(String(describing: panel.debugEmojiTile))")
             let recentPath = (panel.leaderDir ?? "") + "/emoji-recent.json"
             deleteAllData()
+            check("Delete all data removes rates.json and the saved table", !FileManager.default.fileExists(atPath: ratesFile) && service.saved == nil)
             await fresh(); await key("5", 23, .command)
             check("Delete all data removes emoji-recent.json and resets Frequently used to 😀", !FileManager.default.fileExists(atPath: recentPath) && panel.debugEmojiTile?.glyph == "😀", "exists=\(FileManager.default.fileExists(atPath: recentPath)) glyph=\(String(describing: panel.debugEmojiTile))")
             let first = panel.debugEmoji.selected
@@ -224,13 +297,22 @@ extension AppDelegate {
             // The Subject field in every built-in theme. Retro Phosphor's Menlo once wrapped "100 usd to eur" onto a second line and sliced the
             // first in half, and cut Clipboard's "Search copies…" to "Search": 14 characters of Menlo at 15 pt are 126.4 pt wide.
             let original = panel.theme
-            for id in ["liquid-dark", "daylight", "quicksilver-classic", "retro-phosphor"] {
+            clockNow = ISO8601DateFormatter().date(from: liveDay + "T12:00:00Z")!
+            for id in ["liquid-dark", "daylight", "quicksilver-classic", "retro-phosphor", "qwerky"] {
                 panel.apply(themes.load(id).theme)
                 await fresh(); await key("2", 19, .command)
                 await type("100 usd to eur"); await pause(0.4)
                 let eur = panel.debugSubjectText
                 check("\(id): “100 usd to eur” stays on one line, whole inside the Subject field", eur?.lines == 1 && eur?.whole == true, "\(String(describing: eur))")
                 shot("10-\(id)-text-currency")
+                check("\(id): the detail line names the rate's age", panel.debugTextDetail?.hasSuffix("today's rate") == true, "\(String(describing: panel.debugTextDetail))")
+                await shotOnDesktop("14-\(id)-currency-dark", light: false)
+                await shotOnDesktop("14-\(id)-currency-light", light: true)
+                await fresh(); await key("2", 19, .command)
+                await type("999,999,999,999,999,999,999,999 usd to eur"); await pause(0.4)
+                check("\(id): a line too long for the tile drops the amount and keeps the age", panel.debugTextDetail == "today's rate", "\(String(describing: panel.debugTextDetail))")
+                await shotOnDesktop("15-\(id)-currency-long-dark", light: false)
+                await shotOnDesktop("15-\(id)-currency-long-light", light: true)
                 await fresh(); await key("2", 19, .command)
                 await type("3pm london to tokyo"); await pause(0.4)
                 let long = panel.debugSubjectText

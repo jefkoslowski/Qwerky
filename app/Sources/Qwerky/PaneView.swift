@@ -302,7 +302,7 @@ final class PaneView: NSView {
         let duplicatesQuery = !trimmedQuery.isEmpty && (trimmedDetail == trimmedQuery || trimmedDetail == "calculator · " + trimmedQuery)
         let showDetail = !trimmedDetail.isEmpty && !duplicatesQuery && answer != nil
         detailLabel.isHidden = !showDetail
-        detailLabel.stringValue = showDetail ? (detail ?? "") : ""
+        detailLabel.stringValue = showDetail ? fitted(detail ?? "") : ""
         if let answer, !answer.isEmpty {
             answerLabel.isHidden = false
             let maxW = max(120, (widthC?.constant ?? Shell.textTileWidth) - 28)
@@ -319,6 +319,13 @@ final class PaneView: NSView {
             answerLabel.isHidden = true
             answerLabel.stringValue = ""
         }
+    }
+
+    /// A currency's detail line ("100 USD · today's rate") that does not fit the tile drops the amount and keeps the age.
+    private func fitted(_ detail: String) -> String {
+        guard let age = TextEngine.rateAge(in: detail), let font = detailLabel.font else { return detail }
+        let room = max(120, (widthC?.constant ?? Shell.textTileWidth) - 28)
+        return (detail as NSString).size(withAttributes: [.font: font]).width <= room ? detail : age
     }
 
     /// Emoji mode Subject tile: chosen emoji large in the tile, search hint or typed query below.

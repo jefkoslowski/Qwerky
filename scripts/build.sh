@@ -28,7 +28,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$(cd app && swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Qwerky" "$APP/Contents/MacOS/Qwerky"
 # QWERKY_VERSION and QWERKY_BUILD name a release. QWERKY_UPDATE_FEED (an https address of the update list) and
-# QWERKY_UPDATE_PUBLIC_KEY (from scripts/update-tool.swift keygen) switch update checks on; without both the app never uses the network.
+# QWERKY_UPDATE_PUBLIC_KEY (from scripts/update-tool.swift keygen) switch update checks on; without both the app never checks for updates (Text mode's exchange-rate lookup is a separate setting, on by default).
 VERSION=${QWERKY_VERSION:-0.1.0}
 BUILD=${QWERKY_BUILD:-1}
 UPDATE_FEED=${QWERKY_UPDATE_FEED:-}

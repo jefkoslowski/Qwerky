@@ -42,9 +42,9 @@ struct TextAlternative: Equatable, Sendable {
 enum TextEngine {
     private static let amount = #"(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)"#
 
-    static func quick(_ query: String, now: Date = Date(), local: TimeZone = .current) -> [TextAnswer] {
+    static func quick(_ query: String, now: Date = Date(), local: TimeZone = .current, rates: RateBook = .builtInOnly) -> [TextAnswer] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return currency(q) + zones(q, now: now, local: local) + textTransforms(q)
+        return currency(q, rates: rates, now: now, local: local) + zones(q, now: now, local: local) + textTransforms(q)
     }
 
     /// Explicit text transformations ("upper hello", "lower HELLO", "title hello world", "reverse hello", "length hello").
@@ -112,22 +112,29 @@ enum TextEngine {
 
     // MARK: currency
 
-    /// "Dec 2" for the day the shipped rates are dated.
-    static var rateDay: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: Rates.date) else { return Rates.date }
-        f.dateFormat = "MMM d"
-        return f.string(from: d)
+    private static let conversion = #"^\#(amount)\s*([A-Za-z]{3})\s+(?:to|in)\s+([A-Za-z]{3})$"#
+
+    /// A typed conversion between two currencies the app knows by ISO code: the moment worth looking for newer rates.
+    static func isCurrencyQuery(_ q: String) -> Bool {
+        guard let m = match(conversion, q.trimmingCharacters(in: .whitespaces)), m.count == 4 else { return false }
+        return Fiat.codes.contains(m[2].uppercased()) && Fiat.codes.contains(m[3].uppercased())
     }
 
-    static func currency(_ q: String) -> [TextAnswer] {
-        guard let m = match(#"^\#(amount)\s*([A-Za-z]{3})\s+(?:to|in)\s+([A-Za-z]{3})$"#, q), m.count == 4 else { return [] }
+    private static let ageSeparator = " · "
+    private static let ageForm = #"^(?:today's rate|yesterday's rate|rate of [A-Z][a-z]{2} \d{1,2}|offline, .+|built-in rate, [A-Z][a-z]{2} \d{1,2})$"#
+
+    /// The age part of a currency detail line ("today's rate" of "100 USD · today's rate"), which the tile keeps when the amount does not fit.
+    static func rateAge(in detail: String) -> String? {
+        guard let r = detail.range(of: ageSeparator, options: .backwards) else { return nil }
+        let tail = String(detail[r.upperBound...])
+        return tail.range(of: ageForm, options: .regularExpression) != nil ? tail : nil
+    }
+
+    static func currency(_ q: String, rates: RateBook = .builtInOnly, now: Date = Date(), local: TimeZone = .current) -> [TextAnswer] {
+        guard let m = match(conversion, q), m.count == 4 else { return [] }
         let from = m[2].uppercased(), to = m[3].uppercased()
-        guard let n = Double(m[1].replacingOccurrences(of: ",", with: "")), let a = Rates.perEuro[from], let b = Rates.perEuro[to] else { return [] }
-        let out = n / a * b
+        guard let n = Double(m[1].replacingOccurrences(of: ",", with: "")), let quote = rates.quote(from: from, to: to) else { return [] }
+        let out = n * quote.rate
         let f = NumberFormatter()
         f.locale = Locale(identifier: "en_US")
         f.numberStyle = .decimal
@@ -136,7 +143,9 @@ enum TextEngine {
         let shown = f.string(from: NSNumber(value: out)) ?? String(out)
         f.usesGroupingSeparator = false
         let plain = f.string(from: NSNumber(value: out)) ?? String(out)
-        return [TextAnswer(title: "= \(shown) \(to)", detail: "\(m[1]) \(from) · local rate, \(rateDay)", copy: plain)]
+        let echo = "\(m[1]) \(from)"
+        let detail = rates.age(of: quote, today: now, zone: local).map { echo + ageSeparator + $0 } ?? echo
+        return [TextAnswer(title: "= \(shown) \(to)", detail: detail, copy: plain)]
     }
 
     // MARK: time zones

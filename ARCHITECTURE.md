@@ -11,7 +11,7 @@ Qwerky is a keyboard app launcher for macOS in two halves: a Rust core that know
 
 ## Rust core (`core/`)
 
-A static library (`liblauncher_core.a`) with no network code. Swift links it through a C interface.
+A static library (`liblauncher_core.a`) with no network code. Swift links it through a C interface. The app's only network use, update checks and exchange rates, lives in the Swift layer.
 
 | File | Role |
 |---|---|
@@ -46,6 +46,7 @@ One executable target, `Qwerky`, plus `CCore` (the generated header and a small 
 | `Watcher.swift` | FSEvents: refreshes the index when apps or watched folders change. |
 | `Prefs.swift`, `Migration.swift` | Preferences, the data folder, and the one-time preference copy from the pre-release bundle identifier. |
 | `Updates.swift` | Signed-feed update check and install. |
+| `LiveRates.swift`, `Rates.swift` | Exchange rates for Text mode: the fetch from Frankfurter when a conversion is typed and the saved table is old, its validation and `rates.json`, and the table built into each version. With the update check, the only network use in the app. |
 | `Log.swift`, `Metrics.swift`, `Measure.swift` | Logging and timings shown in Settings. |
 
 ### The panel

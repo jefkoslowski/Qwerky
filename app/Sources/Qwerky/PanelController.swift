@@ -192,6 +192,8 @@ final class PanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         didSet { if fallbacks != oldValue, panel.isVisible { refresh() } }
     }
     var webEngine = WebEngine.duckDuckGo
+    /// Where Text mode's currency answers get their rates; nil answers from the table built into the app.
+    var rates: RateService?
     /// How the two outward fallbacks leave the app; the proofs replace them so no browser or Finder window opens.
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var searchInsideFiles: (String) -> Void = { _ = InsideFilesSearch.open(words: $0) }
