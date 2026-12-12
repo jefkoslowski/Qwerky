@@ -1,0 +1,19 @@
+{
+  "2026-12-12": {
+    "v0.1.0": {
+      "Qwerky.dmg": 9,
+      "feed.json": 8,
+      "feed.json.sig": 8
+    },
+    "v0.2.0": {
+      "Qwerky.dmg": 6,
+      "feed.json": 9,
+      "feed.json.sig": 7
+    },
+    "v0.3.0": {
+      "Qwerky.dmg": 4,
+      "feed.json": 3,
+      "feed.json.sig": 3
+    }
+  }
+}
