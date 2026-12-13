@@ -246,6 +246,8 @@ extension AppDelegate {
             let themeBefore = panel.theme
             panel.apply(themes.load("liquid-dark").theme)
             await fresh(); await key("5", 23, .command)
+            await pause(0.3)
+            shot("9d-liquid-dark-emoji-frequent")
             await type("trade mark"); await pause(0.4)
             shot("9c-liquid-dark-emoji-trade-mark")
             panel.apply(themeBefore)
