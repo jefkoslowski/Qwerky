@@ -636,6 +636,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 3. Keyboard: global + clipboard shortcut recorders & conflicts, visual Leader UI (form, inline errors, click+Backspace, drag-and-drop), Aliases, no Mode rows.
                 settings.show(.keyboard); await pause(0.3)
                 check("Keyboard omits Mode rows", !settings.debugPageText.contains("Search mode"))
+
+                // Undo for Replace Spotlight, over a scratch plist so this Mac's real Spotlight setting is never touched.
+                let spotPlist = dir + "/scratch-spotlight-undo.plist"
+                func spotEnabled() -> Bool? {
+                    guard let data = FileManager.default.contents(atPath: spotPlist),
+                          let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+                          let entry = (root["AppleSymbolicHotKeys"] as? [String: Any])?["64"] as? [String: Any] else { return nil }
+                    return entry["enabled"] as? Bool
+                }
+                settings.spotlightIsOff = { SpotlightShortcut.isDisabled(plistPath: spotPlist) }
+                settings.giveBackSpotlight = { SpotlightShortcut.enable(plistPath: spotPlist) }
+                settings.rebuildPage(); await pause(0.2)
+                check("no Spotlight row while Spotlight's shortcut is on (no entry yet)", settings.debugRow("Spotlight's ⌘ Space shortcut") == nil)
+                _ = SpotlightShortcut.disable(plistPath: spotPlist)
+                self.change { $0.hotkey = Hotkey.spotlight }
+                settings.rebuildPage(); await pause(0.3)
+                check("Spotlight row appears once its shortcut is off", settings.debugRow("Spotlight's ⌘ Space shortcut") != nil && spotEnabled() == false)
+                await shot("keyboard-spotlight-undo")
+                settings.debugClick(row: "Spotlight's ⌘ Space shortcut", button: "Give back to Spotlight"); await pause(0.4)
+                check("Give back turns Spotlight's shortcut on, keeping its key combination", spotEnabled() == true && !SpotlightShortcut.isDisabled(plistPath: spotPlist))
+                check("Qwerky leaves ⌘ Space for Shift-Command-Space and the row goes away", prefs.hotkey != Hotkey.spotlight && settings.debugRow("Spotlight's ⌘ Space shortcut") == nil, "hotkey=\(prefs.hotkey.text)")
                 settings.debugClick(row: "Open Qwerky", button: "Record"); await pause(0.5)
                 settings.debugKeyDown(code: UInt16(kVK_ANSI_L), modifiers: [.control, .option, .command]); await pause(0.6)
                 check("Record sets global shortcut to ⌃ ⌥ ⌘ L", prefs.hotkey.text == "⌃ ⌥ ⌘ L", "got \(prefs.hotkey.text)")

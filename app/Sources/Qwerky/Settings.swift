@@ -109,6 +109,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
     let subtitleLabel = NSTextField(wrappingLabelWithString: "")
     let scroll = NSScrollView()
     let status = NSTextField(wrappingLabelWithString: "")
+    /// Reads and restores Spotlight's ⌘Space shortcut; proofs replace both to use a scratch plist.
+    var spotlightIsOff: () -> Bool = { SpotlightShortcut.isDisabled() }
+    var giveBackSpotlight: () -> Bool = { SpotlightShortcut.enable() }
     /// Controls of the page on screen call these; they are dropped when the page is rebuilt.
     var handlers: [Handler] = []
     var liveTimer: Timer?

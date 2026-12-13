@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings > Keyboard has a Give back to Spotlight button while Spotlight's ⌘ Space shortcut is off, for anyone who chose Replace Spotlight. Qwerky moves to Shift-Command-Space if it held ⌘ Space, then turns Spotlight's shortcut back on. The row is gone once Spotlight has it again.
+
 ### Fixed
 
 - A plugin is no longer turned off because the whole system stalled during one call (sleep, heavy load). The 50 ms limit now counts the CPU time the plugin used, not the clock, so a runaway plugin is still stopped.
