@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- VoiceOver now names what is chosen. Each result row is read as one line (its name, kind and, for an action, whether it cannot be undone) and is marked selected when it is the chosen one. Each tile is read whole, such as “Text, 19*2, 38”, and the Emoji tile and grid read the emoji's name instead of its picture.
 - The download window shows a background with an arrow from Qwerky to Applications, and the two icons sit in fixed places.
 
 ### Fixed

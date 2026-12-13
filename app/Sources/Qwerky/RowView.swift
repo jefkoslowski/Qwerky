@@ -68,6 +68,28 @@ final class RowView: NSView {
         badgeField?.stringValue = badge ?? ""
         trailingField?.stringValue = trailing ?? ""
         if let icon { iconView?.image = icon }
+        describeForScreenReader()
+    }
+
+    /// One spoken line per row, so VoiceOver reads "Safari, Application, selected" instead of walking the row's separate text fields.
+    /// A group's chevron is spoken as what it does; a keycap's text (the Return glyph) is left out because the selection already says it.
+    var spokenLabel: String {
+        var parts: [String] = []
+        if let key = leadingKeycap { parts.append("Key \(key)") }
+        parts.append(title)
+        if let badge, !badge.isEmpty { parts.append(badge == Self.groupChevron ? "opens a group" : badge) }
+        if let trailing, !trailing.isEmpty, !keycap { parts.append(trailing == Self.groupChevron ? "opens a group" : trailing) }
+        if isDanger { parts.append("cannot be undone") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func describeForScreenReader() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.row)
+        setAccessibilityLabel(spokenLabel)
+        setAccessibilitySelected(isSelected)
+        setAccessibilityHelp(keyCaps.isEmpty ? nil : "Shortcut " + keyCaps.joined(separator: " "))
+        setAccessibilityChildren([])
     }
 
     func setIcon(_ image: NSImage) { iconView?.image = image }
@@ -242,6 +264,7 @@ final class RowView: NSView {
             pins.append(s.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -9))
         }
         NSLayoutConstraint.activate(pins)
+        describeForScreenReader()
     }
 
     required init?(coder: NSCoder) { fatalError() }

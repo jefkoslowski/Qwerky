@@ -50,6 +50,14 @@ extension AppDelegate {
             check("rows of one file type share a cached picture", Set(one.filter { $0.title.hasSuffix(".txt") }.compactMap { $0.icon.map(ObjectIdentifier.init) }).count == 1)
             check("the typed letters are underlined in each title", one.allSatisfy { $0.underlined })
 
+            let spoken = panel.debugRowsSpoken
+            check("a screen reader hears each row by its title and kind", spoken.count == one.count && zip(spoken, one).allSatisfy { $0.label.hasPrefix($1.title) && $0.label.count > $1.title.count && $0.role == .row }, "\(spoken.map(\.label))")
+            check("it hears exactly one row as selected, the one drawn selected", spoken.filter(\.selected).count == 1 && panel.debugRowStyles.map(\.selected) == spoken.map(\.selected), "\(spoken.map(\.selected))")
+            panel.debugKey("\u{F701}", code: 125); await pause(0.3)
+            let moved = panel.debugRowsSpoken
+            check("moving the selection moves what it hears as selected", moved.firstIndex(where: \.selected) == (spoken.firstIndex(where: \.selected) ?? -1) + 1, "\(spoken.map(\.selected)) -> \(moved.map(\.selected))")
+            panel.debugKey("\u{F700}", code: 126); await pause(0.3)
+
             let built = RowView.built
             let renders = panel.icons.renders
             for _ in 0..<5 { panel.debugKey("\u{7f}", code: 51); await pause(0.05); await type("-"); await pause(0.15) }

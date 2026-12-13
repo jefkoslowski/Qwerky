@@ -87,6 +87,7 @@ extension AppDelegate {
             await type("19*2"); await pause(0.4)
             check("19*2 shows 38 at 36 pt in the tile with Copy answer on the Action tile and no duplicated query detail", panel.debugTextAnswer?.text == "38" && panel.debugTextAnswer?.fontSize == 36 && panel.debugActionTitle == "Copy answer" && panel.debugTextDetail == nil, "\(String(describing: panel.debugTextAnswer)) action=\(panel.debugActionTitle) detail=\(String(describing: panel.debugTextDetail))")
             check("Also understood lists In hex, In words and Rounded", rows() == ["Also understood", "In hex | 0x26", "In words | thirty-eight", "Rounded | 38"], "\(rows())")
+            check("a screen reader hears the Text tile as its mode, what was typed and the answer", panel.debugTileSpoken[0] == "Text, 19*2, 38", panel.debugTileSpoken[0])
             shot("3-text-sum")
             await key("\u{F701}", 125)
             await key("\r", 36)
@@ -249,8 +250,12 @@ extension AppDelegate {
             await fresh(); await key("5", 23, .command)
             check("Delete all data removes emoji-recent.json and resets Frequently used to 😀", !FileManager.default.fileExists(atPath: recentPath) && panel.debugEmojiTile?.glyph == "😀", "exists=\(FileManager.default.fileExists(atPath: recentPath)) glyph=\(String(describing: panel.debugEmojiTile))")
             let first = panel.debugEmoji.selected
+            let spokenFirst = panel.debugEmojiSpoken
+            check("a screen reader hears the grid's size and the chosen emoji's name", spokenFirst.selected == panel.debugEmoji.selected && spokenFirst.count == panel.debugEmoji.count && spokenFirst.label.hasPrefix("Emoji, ") && !spokenFirst.selected.isEmpty, "\(spokenFirst)")
+            check("the Emoji tile is named by the emoji's name, not its picture", panel.debugTileSpoken[0].contains(spokenFirst.selected), "\(panel.debugTileSpoken[0]) vs \(spokenFirst.selected)")
             await key("\u{F703}", 124)
             check("→ moves to the next emoji", panel.debugEmoji.selected != first)
+            check("and the screen reader's chosen emoji moves with it", panel.debugEmojiSpoken.selected != spokenFirst.selected && panel.debugEmojiSpoken.selected == panel.debugEmoji.selected, "\(panel.debugEmojiSpoken)")
             // The hidden field's caret must not gate the side arrows: after typing, ← and → each move.
             await fresh()
             await type(":ang"); await pause(0.4)

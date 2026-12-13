@@ -148,10 +148,12 @@ final class PaneView: NSView {
         chipLabel.stringValue = name ?? ""
         chipDot.layer?.backgroundColor = color.cgColor
         placeIcon()
+        describeForScreenReader()
     }
 
     /// The tile under the ring reads its secondary text (the typed words, the hint, the chip) in the theme's text colour, a little softer.
     func setFocused(_ on: Bool) {
+        setAccessibilitySelected(on)
         guard let t = theme else { return }
         let c = on ? t.text.withAlphaComponent(Shell.focusedSecondaryAlpha) : t.secondary
         queryLabel.textColor = c
@@ -247,6 +249,25 @@ final class PaneView: NSView {
         ])
     }
 
+    /// What VoiceOver says for the tile: its mode chip, what it holds, and what was typed or hinted, in the order they are drawn.
+    /// Hidden labels are skipped, so the Subject tile in Text mode reads "Text, 2+2, 4" and an Emoji tile reads the emoji's name, not its picture.
+    private var spokenLabel: String {
+        var parts: [String] = []
+        if !chip.isHidden, !chipLabel.stringValue.isEmpty { parts.append(chipLabel.stringValue) }
+        if let spokenGlyph { parts.append(spokenGlyph) }
+        for l in [nameLabel, textQueryLabel, queryLabel, detailLabel, answerLabel] where !l.isHidden && !l.stringValue.isEmpty { parts.append(l.stringValue) }
+        return parts.joined(separator: ", ")
+    }
+    private var spokenGlyph: String?
+    /// The tile is one element: its own labels are not read separately.
+    func describeForScreenReader() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(spokenLabel)
+        setAccessibilityChildren([])
+    }
+    var debugSpoken: String { accessibilityLabel() ?? "" }
+
     /// Replaces the tile's icon with the real one when it finishes loading; the tile already drew the placeholder.
     func swapIcon(_ icon: NSImage) { iconView.image = icon }
 
@@ -255,6 +276,7 @@ final class PaneView: NSView {
     /// The letters of `query` that the name contains, in order, are underlined in it.
     func set(icon: NSImage?, text: String, query: String = "", hint: String = "", subline: String? = nil, showsField: Bool, symbol: String? = nil, underlines: Bool = true) {
         isTextLayout = false
+        spokenGlyph = nil
         textQueryLabel.isHidden = true
         detailLabel.isHidden = true
         answerLabel.isHidden = true
@@ -282,11 +304,13 @@ final class PaneView: NSView {
         // drawing it at body size semibold keeps it above 4.5:1 on both appearances.
         if let t = theme { queryLabel.font = subText == "↵" ? t.font(0, weight: .semibold) : t.font(-2, weight: .regular) }
         queryLabel.stringValue = subText
+        describeForScreenReader()
     }
 
     /// Text mode Subject tile: 260-pt field with the typed expression at top and the answer at 36 pt in the bottom right.
     func setTextMode(query: String, hint: String, answer: String?, detail: String?) {
         isTextLayout = true
+        spokenGlyph = nil
         field?.isHidden = false
         iconView.isHidden = true
         nameLabel.isHidden = true
@@ -319,6 +343,7 @@ final class PaneView: NSView {
             answerLabel.isHidden = true
             answerLabel.stringValue = ""
         }
+        describeForScreenReader()
     }
 
     /// A currency's detail line ("100 USD · today's rate") that does not fit the tile drops the amount and keeps the age.
@@ -329,8 +354,9 @@ final class PaneView: NSView {
     }
 
     /// Emoji mode Subject tile: chosen emoji large in the tile, search hint or typed query below.
-    func setEmojiTile(glyph: String?, query: String, hint: String) {
+    func setEmojiTile(glyph: String?, name: String? = nil, query: String, hint: String) {
         isTextLayout = false
+        spokenGlyph = glyph == nil ? nil : (name ?? glyph)
         field?.isHidden = false
         textQueryLabel.isHidden = true
         detailLabel.isHidden = true
@@ -352,6 +378,7 @@ final class PaneView: NSView {
         queryLabel.maximumNumberOfLines = 1
         queryLabel.lineBreakMode = hintShown ? .byTruncatingTail : .byTruncatingHead
         queryLabel.stringValue = hintShown ? hint : query
+        describeForScreenReader()
     }
 
     var debugName: (text: String, rect: NSRect)? { nameLabel.isHidden || nameLabel.stringValue.isEmpty ? nil : (nameLabel.stringValue, nameLabel.convert(nameLabel.bounds, to: nil)) }

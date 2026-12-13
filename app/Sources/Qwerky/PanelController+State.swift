@@ -275,7 +275,7 @@ extension PanelController {
         case .clipboard:
             panes[0].set(icon: nil, text: history == nil ? "" : "\(history!.entries.count) copied", query: subject, hint: subjectHint, showsField: true, symbol: "doc.on.clipboard")
         case .emoji:
-            panes[0].setEmojiTile(glyph: emojiHasEntry ? emojiItems[emojiSel].glyph : nil, query: subject, hint: subjectHint)
+            panes[0].setEmojiTile(glyph: emojiHasEntry ? emojiItems[emojiSel].glyph : nil, name: emojiHasEntry ? emojiItems[emojiSel].name : nil, query: subject, hint: subjectHint)
         default:
             if collecting {
                 // A set: held items with the one under the cursor, or a proxy object that has not answered yet.

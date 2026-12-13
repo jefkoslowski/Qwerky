@@ -44,6 +44,12 @@ extension PanelController {
     var debugSheetShown: Bool { sheetVisible && sheetHost?.isHidden == false }
     var debugSheetAlpha: CGFloat { sheetHost?.isHidden == false ? (sheetHost?.layer?.presentation()?.opacity).map { CGFloat($0) } ?? sheetHost?.alphaValue ?? 0 : 0 }
     var debugSheetText: [String] { sheet.debugText }
+    /// What VoiceOver says for each tile and for the emoji grid, and which result rows it hears as selected.
+    var debugTileSpoken: [String] { panes.map(\.debugSpoken) }
+    var debugRowsSpoken: [(label: String, selected: Bool, role: NSAccessibility.Role?)] {
+        listStack.arrangedSubviews.compactMap { ($0 as? RowView).map { ($0.accessibilityLabel() ?? "", $0.isAccessibilitySelected(), $0.accessibilityRole()) } }
+    }
+    var debugEmojiSpoken: (selected: String, count: Int, label: String) { (emojiGrid.debugSpokenSelected, emojiGrid.debugSpokenCount, emojiGrid.accessibilityLabel() ?? "") }
     var debugSheetSpoken: String { sheet.accessibilityHelp() ?? "" }
     var debugSheetLabel: String { sheet.accessibilityLabel() ?? "" }
     var debugListDrawn: Bool { listHost?.isHidden == false && listHost?.alphaValue ?? 0 > 0 }

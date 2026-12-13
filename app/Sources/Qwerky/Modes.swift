@@ -647,9 +647,46 @@ final class EmojiGrid: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// VoiceOver walks the cells as a list of named buttons. The elements are made when a screen reader asks and dropped when the cells or the scroll change,
+    /// so the full catalog costs nothing otherwise.
+    private var cellElements: [NSAccessibilityElement]?
+
+    private func makeCellElements() -> [NSAccessibilityElement] {
+        let originX = max(0, (bounds.width - CGFloat(Self.columns) * Self.cellWidth) / 2)
+        let scrolled = scroll.contentView.bounds.origin.y
+        return items.indices.map { i in
+            let e = NSAccessibilityElement()
+            e.setAccessibilityRole(.button)
+            e.setAccessibilityLabel(items[i].name)
+            e.setAccessibilityParent(self)
+            e.setAccessibilitySelected(i == selected)
+            e.setAccessibilityFrameInParentSpace(NSRect(x: originX + CGFloat(i % Self.columns) * Self.cellWidth, y: CGFloat(i / Self.columns) * Self.cellHeight - scrolled, width: Self.cellWidth, height: Self.cellHeight))
+            return e
+        }
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    override func accessibilityLabel() -> String? { "Emoji, \(items.count) \(items.count == 1 ? "result" : "results")" }
+    override func accessibilityChildren() -> [Any]? {
+        if cellElements == nil { cellElements = makeCellElements() }
+        return cellElements
+    }
+    override func accessibilitySelectedChildren() -> [Any]? {
+        guard items.indices.contains(selected), let all = accessibilityChildren() as? [NSAccessibilityElement], all.indices.contains(selected) else { return [] }
+        return [all[selected]]
+    }
+    var debugSpokenSelected: String { (accessibilitySelectedChildren() as? [NSAccessibilityElement])?.first?.accessibilityLabel() ?? "" }
+    var debugSpokenCount: Int { accessibilityChildren()?.count ?? 0 }
+
     func set(_ items: [EmojiItem], selected: Int) {
+        let before = (self.items.count, self.selected, self.items.first?.glyph)
         self.items = items
         self.selected = max(0, min(selected, max(items.count - 1, 0)))
+        cellElements = nil
+        if before != (items.count, self.selected, items.first?.glyph) {
+            NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+        }
         let row = items.isEmpty ? 0 : self.selected / Self.columns
         if row < firstRow { firstRow = row } else if row >= firstRow + Self.visibleRows { firstRow = row - Self.visibleRows + 1 }
         if items.isEmpty { firstRow = 0 }
@@ -676,6 +713,7 @@ final class EmojiGrid: NSView {
             scrolledTo = selected
         }
         firstRow = max(0, Int(scroll.contentView.bounds.origin.y / Self.cellHeight))
+        cellElements = nil
     }
 
     /// The cell under a point in window coordinates, if it lands on one.
