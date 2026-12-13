@@ -80,19 +80,17 @@ enum TextEngine {
         let display = hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name
         let rawCopy = hit.copy ?? display
         var rows: [TextAlternative] = []
-        let plain = rawCopy.replacingOccurrences(of: ",", with: "")
-        if let n = Double(plain), n.isFinite {
-            let rounded = n.rounded()
-            if abs(rounded) <= Double(Int64.max / 2) {
-                let i = Int64(rounded)
-                let hex = (i < 0 ? "-0x" : "0x") + String(abs(i), radix: 16, uppercase: true)
+        if let n = shownNumber(rawCopy.replacingOccurrences(of: ",", with: "")) {
+            let whole = rounded(n)
+            if let i = whole {
+                let hex = (i < 0 ? "-0x" : "0x") + String(i.magnitude, radix: 16, uppercase: true)
                 rows.append(TextAlternative(symbol: "number", label: "In hex", value: hex, copy: hex))
             }
-            if let words = inWords(plain) {
+            if let words = inWords(n) {
                 rows.append(TextAlternative(symbol: "textformat", label: "In words", value: words, copy: words))
             }
-            if abs(rounded) <= Double(Int64.max / 2) {
-                let r = String(Int64(rounded))
+            if let i = whole {
+                let r = String(i)
                 rows.append(TextAlternative(symbol: "number.square", label: "Rounded", value: r, copy: r))
             }
         }
@@ -108,14 +106,29 @@ enum TextEngine {
         return rows
     }
 
-    /// A number as an answer shows it ("92.11", "3.602879702e+16") in English words, or nil from 10^18, where the spell-out style
-    /// writes digits. That style spells a whole Decimal digit for digit, but it spells a Double, and a number with a fraction, through
-    /// a Double: digits past the fifteenth can change, and from 2^55 on every number comes back as 18,014,398,509,481,984. So the
-    /// shown text is spelled, never the Double, and a fraction is spelled after the point one digit at a time, as the style itself does.
-    static func inWords(_ shown: String) -> String? {
-        guard shown.range(of: #"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
-              let value = Decimal(string: shown, locale: Locale(identifier: "en_US_POSIX")),
-              value.magnitude < Decimal(sign: .plus, exponent: 18, significand: 1) else { return nil }
+    /// The number an answer shows ("92.11", "3.602879702e+16"), with every digit it shows, or nil when the text is not written as a
+    /// decimal number (0X1A). The Also understood rows are all read from it, never from a Double: above 2^53 a Double cannot hold every
+    /// whole number, so 924,043,614,858,621,300.00 would turn into 924,043,614,858,621,312. Decimal(string:) alone reads the number at
+    /// the start of any text, so the whole text is matched first.
+    static func shownNumber(_ shown: String) -> Decimal? {
+        guard shown.range(of: #"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+        return Decimal(string: shown, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// A shown number rounded half away from zero (-2.5 to -3), or nil past ±Int64.max / 2, where the In hex and Rounded rows end.
+    static func rounded(_ value: Decimal) -> Int64? {
+        var value = value, whole = Decimal()
+        NSDecimalRound(&whole, &value, 0, .plain)
+        guard let i = Int64(NSDecimalNumber(decimal: whole).stringValue), i.magnitude <= UInt64(Int64.max / 2) else { return nil }
+        return i
+    }
+
+    /// A shown number in English words, or nil from 10^18, where the spell-out style writes digits. That style spells a whole Decimal
+    /// digit for digit, but it spells a Double, and a number with a fraction, through a Double: digits past the fifteenth can change,
+    /// and from 2^55 on every number comes back as 18,014,398,509,481,984. So the fraction is spelled after the point one digit at a
+    /// time, as the style itself does.
+    static func inWords(_ value: Decimal) -> String? {
+        guard value.magnitude < Decimal(sign: .plus, exponent: 18, significand: 1) else { return nil }
         let speller = NumberFormatter()
         speller.locale = Locale(identifier: "en_US")
         speller.numberStyle = .spellOut
