@@ -368,6 +368,10 @@ final class PaneView: NSView {
             emojiLabel.isHidden = false
             emojiLabel.font = NSFont(name: "Apple Color Emoji", size: 54 * edge / 148) ?? .systemFont(ofSize: 54 * edge / 148)
             emojiLabel.stringValue = glyph
+            // Dark-ink symbols (™) vanish on a dark theme, so they sit on a light chip, as in the grid.
+            emojiLabel.wantsLayer = true
+            emojiLabel.layer?.cornerRadius = 12
+            emojiLabel.layer?.backgroundColor = theme?.isDark == true && EmojiCatalog.isDarkGlyph(glyph) ? NSColor(white: 0.92, alpha: 1).cgColor : nil
         } else {
             emojiLabel.isHidden = true
             iconView.isHidden = false

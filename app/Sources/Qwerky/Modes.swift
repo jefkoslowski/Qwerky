@@ -551,6 +551,33 @@ enum EmojiCatalog {
         return out
     }()
 
+    /// Whether a glyph is mostly dark ink (™, ©, ➕), which vanishes on a dark theme because Apple Color Emoji ignores the text colour.
+    /// Measured from the drawn glyph: the average luminance of its opaque pixels.
+    @MainActor static func isDarkGlyph(_ glyph: String) -> Bool {
+        if let hit = darkCache[glyph] { return hit }
+        let side = 40
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let dark: Bool = pixels.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: glyph, attributes: [.font: CTFontCreateWithName("Apple Color Emoji" as CFString, 28, nil)]))
+            ctx.textPosition = CGPoint(x: 4, y: 10)
+            CTLineDraw(line, ctx)
+            var weight = 0.0, lum = 0.0
+            for i in stride(from: 0, to: buf.count, by: 4) {
+                let a = Double(buf[i + 3]) / 255
+                guard a > 0 else { continue }
+                // Premultiplied: channel / alpha is the ink colour.
+                lum += (0.299 * Double(buf[i]) + 0.587 * Double(buf[i + 1]) + 0.114 * Double(buf[i + 2])) / 255
+                weight += a
+            }
+            return weight > 0 && lum / weight < 0.3
+        }
+        darkCache[glyph] = dark
+        return dark
+    }
+    @MainActor private static var darkCache: [String: Bool] = [:]
+
     /// Default frequently used emojis shown first when no query is typed, matching the canvas prototype.
     static let defaultFrequent: [String] = ["😀", "😂", "❤️", "👍", "🔥", "✨", "🎉", "🚀", "👀", "🤔", "👋", "👏", "✅", "☕", "☀️", "⭐"]
     private static func stripVS16(_ s: String) -> String { s.replacingOccurrences(of: "\u{FE0F}", with: "") }
@@ -588,7 +615,7 @@ enum EmojiCatalog {
         if let dir { try? FileManager.default.removeItem(atPath: dir + "/" + recentFile) }
     }
 
-    /// Items whose name holds every word typed; for an empty query, Frequently used come first followed by the rest of the catalog.
+    /// Items whose name holds every word typed; an empty query lists only the frequently used ones (recent first), the rest of the catalog is reached by typing.
     @MainActor static func search(_ q: String, dir: String? = nil) -> [EmojiItem] {
         let words = q.lowercased().split(separator: " ").map(String.init)
         guard !words.isEmpty else {
@@ -601,7 +628,7 @@ enum EmojiCatalog {
                 guard seen.insert(key).inserted, let item = byGlyph[key] else { continue }
                 head.append(item)
             }
-            return head + all.filter { !seen.contains(stripVS16($0.glyph)) }
+            return head
         }
         let hits = all.filter { e in words.allSatisfy { e.name.contains($0) } }
         // Names that start with the word come first: “heart” before “broken heart”.
@@ -760,6 +787,10 @@ private final class EmojiCells: NSView {
                 let pill = NSBezierPath(roundedRect: r.insetBy(dx: 5, dy: 2), xRadius: 10, yRadius: 10)
                 (i == selected ? fill : hover ?? fill).setFill()
                 pill.fill()
+            }
+            if theme?.isDark == true, EmojiCatalog.isDarkGlyph(items[i].glyph) {
+                NSColor(white: 0.92, alpha: 1).setFill()
+                NSBezierPath(roundedRect: r.insetBy(dx: 9, dy: 6), xRadius: 8, yRadius: 8).fill()
             }
             let g = items[i].glyph as NSString
             let size = g.size(withAttributes: [.font: font])
