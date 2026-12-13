@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Added
 
 - Text mode converts currency with live exchange rates. When you convert a currency and the saved rates are over 6 hours old, Qwerky fetches one table of 161 currencies from Frankfurter (api.frankfurter.dev), sending nothing you type. The answer appears at once from the saved or built-in rates and updates in place. It never fetches at launch or on a timer, and waits 15 minutes after a failure.
@@ -58,7 +60,8 @@ First public version. Earlier work is not listed.
 
 - The DMG is signed with Qwerky's own certificate and is not notarized by Apple. See the README for the first-open steps.
 
-[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jefkoslowski/Qwerky/releases/tag/v0.1.0
