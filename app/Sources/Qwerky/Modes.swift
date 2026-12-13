@@ -114,7 +114,7 @@ enum TextEngine {
 
     private static let conversion = #"^\#(amount)\s*([A-Za-z]{3})\s+(?:to|in)\s+([A-Za-z]{3})$"#
 
-    /// A typed conversion between two currencies the app knows by ISO code: the moment worth looking for newer rates.
+    /// A typed conversion between two currencies the app has rates for: the moment worth looking for newer rates.
     static func isCurrencyQuery(_ q: String) -> Bool {
         guard let m = match(conversion, q.trimmingCharacters(in: .whitespaces)), m.count == 4 else { return false }
         return Fiat.codes.contains(m[2].uppercased()) && Fiat.codes.contains(m[3].uppercased())
