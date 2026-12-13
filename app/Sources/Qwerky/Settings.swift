@@ -27,6 +27,8 @@ protocol SettingsHost: AnyObject {
     func resetPanelPosition()
     /// Whether this build knows where to look for updates (set when it was built).
     var updatesAvailable: Bool { get }
+    /// What the Currency row says about the rates in use: their day and where they come from.
+    var ratesNote: String { get }
     var updateStatus: String { get }
     func checkForUpdatesNow()
     /// Resolves the chosen theme with Appearance and Material settings applied.

@@ -36,7 +36,7 @@ extension SettingsController {
             ]),
             header("Currency"),
             group([
-                row("Live exchange rates", "Looks up current rates online when you convert.", control: toggle(p.liveRates, accessibility: "Live exchange rates") { [unowned self] on in host.change { $0.liveRates = on } }),
+                row("Live exchange rates", host.ratesNote, control: toggle(p.liveRates, accessibility: "Live exchange rates") { [unowned self] on in host.change { $0.liveRates = on } }),
             ]),
             header("Updates"),
             group([

@@ -188,7 +188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         panel.listPause = pausesResults && prefs.resultsAfterPause ? Self.resultsPause : 0
         panel.leaderDir = dataDir
-        rates = RateService(dir: dataDir, enabled: { [unowned self] in self.prefs.liveRates })
+        // A proof launch never reaches the real service: a proof that wants rates injects its own fetch.
+        var rateFetch: RateService.Fetch = RateService.liveFetch
+        #if PROOFS
+        if args.contains(where: { $0.hasPrefix("--") }) { rateFetch = { _ in throw URLError(.notConnectedToInternet) } }
+        #endif
+        rates = RateService(dir: dataDir, fetch: rateFetch, enabled: { [unowned self] in self.prefs.liveRates })
         rates.onChange = { [weak self] in self?.panel.ratesChanged() }
         panel.rates = rates
         panel.history = history
@@ -524,6 +529,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Settings > General > Currency: Live exchange rates is on by default, saved in config.toml and read back.
                 settings.show(.general); await pause(0.35)
                 check("General has the Live exchange rates switch, on by default", settings.debugRow("Live exchange rates") != nil && prefs.liveRates)
+                func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+                let currencyRow = settings.debugRow("Live exchange rates").map(texts) ?? []
+                check("the Currency row names the day and source of the rates in use", currencyRow.contains("Rates of \(RateDay.short(rates.book.newestDay)) from Frankfurter."), "\(currencyRow)")
                 settings.debugUse(row: "Live exchange rates"); await pause(0.3)
                 check("switching Live exchange rates off is saved as live_exchange_rates = false", !prefs.liveRates && ((try? String(contentsOfFile: Prefs.path(in: dataDir), encoding: .utf8)) ?? "").contains("live_exchange_rates = false"))
                 settings.debugScroll(to: 230); await pause(0.3)
@@ -531,6 +539,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings.debugUse(row: "Live exchange rates"); await pause(0.3)
                 check("and on again", prefs.liveRates)
                 await shot("general-currency-on")
+                settings.window?.appearance = NSAppearance(named: .aqua)
+                settings.rebuildPage(); settings.debugScroll(to: 230); await pause(0.3)
+                await shot("general-currency-light")
+                settings.window?.appearance = nil
                 settings.debugScroll(to: 0)
 
                 // Group cards (General) and metric cards (Advanced) are built under Dark, then the whole app switches appearance
@@ -1429,6 +1441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: SettingsHost {
+    var ratesNote: String { "Rates of \(RateDay.short(rates.book.newestDay)) from Frankfurter." }
     func change(_ mutate: (inout Prefs) -> Void) {
         var next = prefs
         mutate(&next)

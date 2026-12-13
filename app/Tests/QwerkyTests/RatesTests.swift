@@ -38,6 +38,12 @@ final class RatesTests: XCTestCase {
         }
         let usd = rows.firstIndex { $0["quote"] as? String == "USD" }!
         XCTAssertNotNil(parse { _ in })
+        XCTAssertNil(parse { $0[usd]["rate"] = 2.0 }, "a dollar over 50% above the built-in one")
+        XCTAssertNil(parse { $0[usd]["rate"] = 0.5 }, "a dollar over 50% below the built-in one")
+        XCTAssertNotNil(parse { $0[usd]["rate"] = 1.2 }, "a dollar that moved 11%")
+        let btc = rows.firstIndex { $0["quote"] as? String == "BTC" }!
+        XCTAssertNotNil(parse { $0[btc]["rate"] = NSNull() }, "a token row with no rate is not read")
+        XCTAssertNotNil(parse { $0[btc]["date"] = "garbage"; $0[btc]["base"] = "USD" }, "a token row with a bad day and base is not read")
         XCTAssertNil(parse { $0[usd]["rate"] = -1.0 }, "negative rate")
         XCTAssertNil(parse { $0[usd]["rate"] = 0.0 }, "zero rate")
         XCTAssertNil(parse { $0[usd]["base"] = "USD" }, "another base")
@@ -53,8 +59,9 @@ final class RatesTests: XCTestCase {
     }
 
     func testFiatCodes() {
-        XCTAssertTrue(Fiat.codes.isSuperset(of: ["USD", "EUR", "BRL", "JPY", "XOF", "XPF"]))
-        XCTAssertTrue(Fiat.codes.isDisjoint(with: ["BTC", "XAU", "XAG", "XPD", "XPT", "XXX"]))
+        XCTAssertTrue(Fiat.codes.isSuperset(of: ["USD", "EUR", "BRL", "JPY", "XOF", "XPF", "XDR"]))
+        XCTAssertTrue(Fiat.codes.isDisjoint(with: ["BTC", "XAU", "XAG", "XPD", "XPT", "XXX", "DEM", "FRF"]))
+        XCTAssertFalse(TextEngine.isCurrencyQuery("100 usd to dem"), "an obsolete currency has no rate to fetch for")
     }
 
     // MARK: the request
@@ -107,6 +114,31 @@ final class RatesTests: XCTestCase {
         let a = TextEngine.quick("100 usd to brl", now: noon, local: utc, rates: b)
         XCTAssertEqual(a.first?.title, "= 600.00 BRL")
         XCTAssertEqual(a.first?.detail, "100 USD · rate of Dec 10")
+    }
+
+    func testAPairNeverMixesTablesAndTakesTheOneWithTheNewerDay() {
+        // Saved holds both currencies but is older for the pair than the built-in table: the built-in table answers, with its own rates.
+        let b = RateBook(saved: ["USD": RateEntry(1.1, "2026-12-12"), "BRL": RateEntry(6.6, "2026-12-09")], builtIn: ["USD": RateEntry(1.0856, "2026-12-11"), "BRL": RateEntry(6.0, "2026-12-10")])
+        let a = TextEngine.quick("100 usd to brl", now: noon, local: utc, rates: b)
+        XCTAssertEqual(a.first?.title, "= 552.69 BRL")
+        XCTAssertEqual(a.first?.detail, "100 USD · built-in rate, Dec 10")
+        // Saved lacks the second currency: the table that has both answers.
+        let c = RateBook(saved: ["USD": RateEntry(1.1, "2026-12-12")], builtIn: ["USD": RateEntry(1.0856, "2026-12-11"), "BRL": RateEntry(6.0, "2026-12-10")])
+        XCTAssertEqual(TextEngine.quick("100 usd to brl", now: noon, local: utc, rates: c).first?.title, "= 552.69 BRL")
+    }
+
+    func testNewestDayIsWhatTheSettingsRowSays() {
+        XCTAssertEqual(book(saved: ["USD": RateEntry(1.1, "2026-12-12")]).newestDay, "2026-12-12")
+        XCTAssertEqual(book().newestDay, "2026-12-11")
+        XCTAssertEqual(RateDay.short(book().newestDay), "Dec 11")
+    }
+
+    func testDaysAreCheckedAsCalendarDays() {
+        XCTAssertTrue(RateFeed.isDay("2028-02-29"))
+        XCTAssertFalse(RateFeed.isDay("2026-02-29"))
+        XCTAssertFalse(RateFeed.isDay("2026-12-1x"))
+        XCTAssertFalse(RateFeed.isDay("26-12-12"))
+        XCTAssertEqual(RateDay.string(ISO8601DateFormatter().date(from: "2026-12-12T23:30:00Z")!, in: TimeZone(identifier: "Asia/Tokyo")!), "2026-12-13")
     }
 
     func testTodayIsTheLocalDay() {

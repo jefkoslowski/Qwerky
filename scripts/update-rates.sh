@@ -1,6 +1,6 @@
 #!/bin/sh
 # Rewrites app/Sources/Qwerky/Rates.swift, the table built into each version, from Frankfurter (api.frankfurter.dev), the same source the app
-# fetches while Live exchange rates is on. Run it before a release; it is the only part of the build that goes online.
+# fetches while Live exchange rates is on. Run it before a release; it asks Frankfurter once, and the build then uses the Rates.swift it wrote.
 # Frankfurter's whole table also carries crypto and metals, so only the currencies its /v2/currencies list marks as "currency" are kept.
 set -eu
 cd "$(dirname "$0")/.."

@@ -294,11 +294,11 @@ extension PanelController {
     var debugScale: CGFloat { backdrop.layer?.presentation()?.transform.m11 ?? 1 }
     var debugWindowNumber: Int { panel.windowNumber }
 
-    /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
     var debugWindowLevel: NSWindow.Level { panel.level }
     /// Moves the open panel so its drawn top-left sits at a point of the screen, for screenshots away from other apps' windows.
     func debugMove(drawnTopLeft p: NSPoint) { setDrawnTopLeft(p) }
 
+    /// A capture of the window as the screen shows it; `snapshot` redraws the layers into a bitmap, which shows faded layers twice.
     func captureScreen(to path: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

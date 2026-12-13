@@ -7,13 +7,10 @@ struct RateEntry: Equatable, Codable, Sendable {
     init(_ rate: Double, _ date: String) { self.rate = rate; self.date = date }
 }
 
-/// The currencies Qwerky converts. Frankfurter's whole table also carries crypto tokens and metals, which are not money to convert here.
+/// The currencies Qwerky converts: the ones in the built-in table, which `scripts/update-rates.sh` fills with the currencies Frankfurter lists as
+/// money. Its whole table also carries crypto tokens and metals, which are left out.
 enum Fiat {
-    /// ISO 4217's "X" codes are mostly not currencies (metals, test and fund codes); these six are, and the IMF's XDR is one Frankfurter lists.
-    private static let xCurrencies: Set<String> = ["XAF", "XCD", "XCG", "XDR", "XOF", "XPF"]
-    /// Money Frankfurter lists that ISO 4217 does not: the COMESA dollar and the Guernsey, Manx and Jersey pounds.
-    private static let outsideISO: Set<String> = ["CMD", "GGP", "IMP", "JEP"]
-    static let codes: Set<String> = Set(Locale.Currency.isoCurrencies.map(\.identifier).filter { !$0.hasPrefix("X") || xCurrencies.contains($0) }).union(outsideISO)
+    static let codes: Set<String> = Set(Rates.table.keys)
 }
 
 /// The request for the rate table and the check of what comes back.
@@ -24,6 +21,8 @@ enum RateFeed {
     static let maxBytes = 1_000_000
     /// A table smaller than this is a partial or wrong answer; Frankfurter serves 161 fiat currencies.
     static let minCurrencies = 100
+    /// A dollar further than this from the built-in one means a wrong table, not a market move.
+    static let dollarTolerance = 0.5
 
     static func request(etag: String?) -> URLRequest {
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
@@ -35,46 +34,54 @@ enum RateFeed {
         return r
     }
 
-    static func isDay(_ s: String) -> Bool {
-        guard s.count == 10, let d = RateDay.date(s) else { return false }
-        return RateDay.string(d) == s
-    }
+    static func isDay(_ s: String) -> Bool { RateDay.parts(s) != nil }
 
-    /// The fiat part of Frankfurter's answer, or nil when any record is malformed or the table is not plausible.
+    /// The fiat part of Frankfurter's answer, or nil when a fiat record is malformed or the table is not plausible.
+    /// Rows for crypto and metals are never read beyond their code, so one bad token row cannot reject the table.
     static func parse(_ data: Data, now: Date) -> [String: RateEntry]? {
-        struct Row: Decodable { let date: String; let base: String; let quote: String; let rate: Double }
+        struct Row: Decodable { let date: String?; let base: String?; let quote: String?; let rate: Double? }
         guard data.count <= maxBytes, let rows = try? JSONDecoder().decode([Row].self, from: data) else { return nil }
         let latestAllowed = RateDay.string(now.addingTimeInterval(2 * 86400))
         var table: [String: RateEntry] = [:]
         for r in rows {
-            guard r.base == "EUR", isDay(r.date), r.date <= latestAllowed, r.rate.isFinite, r.rate > 0, r.rate < 1e12 else { return nil }
-            guard Fiat.codes.contains(r.quote) else { continue }
-            guard table[r.quote] == nil else { return nil }
-            table[r.quote] = RateEntry(r.rate, r.date)
+            guard let quote = r.quote, Fiat.codes.contains(quote) else { continue }
+            guard r.base == "EUR", let date = r.date, isDay(date), date <= latestAllowed, let rate = r.rate, rate.isFinite, rate > 0, rate < 1e12 else { return nil }
+            guard table[quote] == nil else { return nil }
+            table[quote] = RateEntry(rate, date)
         }
         if let eur = table["EUR"], eur.rate != 1 { return nil }
         guard table.count >= minCurrencies, ["USD", "GBP", "JPY"].allSatisfy({ table[$0] != nil }) else { return nil }
+        if let usd = table["USD"]?.rate, let known = Rates.table["USD"]?.rate, abs(usd / known - 1) > dollarTolerance { return nil }
         if table["EUR"] == nil, let newest = table.values.map(\.date).max() { table["EUR"] = RateEntry(1, newest) }
         return table
     }
 }
 
-/// Calendar days as the table writes them, in UTC like the sources that publish them.
+/// Calendar days as the table writes them (yyyy-MM-dd). Plain arithmetic: this runs for every rate each time the saved table is read.
 enum RateDay {
-    private static func formatter(_ format: String, _ zone: TimeZone) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = zone
-        f.dateFormat = format
-        return f
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    static func parts(_ s: String) -> (year: Int, month: Int, day: Int)? {
+        let u = Array(s.utf8)
+        guard u.count == 10, u[4] == 45, u[7] == 45 else { return nil }
+        func num(_ r: Range<Int>) -> Int? { r.reduce(0 as Int?) { acc, i in acc.flatMap { a in (48...57).contains(u[i]) ? a * 10 + Int(u[i]) - 48 : nil } } }
+        guard let y = num(0..<4), let m = num(5..<7), let d = num(8..<10), (1...12).contains(m), d >= 1 else { return nil }
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+        let longest = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
+        return d <= longest ? (y, m, d) : nil
     }
-    static let utc = TimeZone(identifier: "UTC")!
-    static func date(_ s: String) -> Date? { formatter("yyyy-MM-dd", utc).date(from: s) }
-    static func string(_ d: Date, in zone: TimeZone = utc) -> String { formatter("yyyy-MM-dd", zone).string(from: d) }
+
+    static func string(_ d: Date, in zone: TimeZone = TimeZone(identifier: "UTC")!) -> String {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        let x = c.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", x.year!, x.month!, x.day!)
+    }
+
     /// "Dec 11" for "2026-12-11".
     static func short(_ s: String) -> String {
-        guard let d = date(s) else { return s }
-        return formatter("MMM d", utc).string(from: d)
+        guard let p = parts(s) else { return s }
+        return "\(months[p.month - 1]) \(p.day)"
     }
 }
 
@@ -132,24 +139,27 @@ struct RateBook: Equatable, Sendable {
         let builtIn: Bool
     }
 
-    /// The newest rate for a currency, the saved one when the days are equal.
-    private func entry(_ code: String) -> (entry: RateEntry, builtIn: Bool)? {
-        let s = saved?[code], b = builtIn[code]
+    /// One pair always comes from one table: the one that holds both currencies and has the newer day for the pair, the saved one on a tie.
+    /// EUR is the base of both tables, so it counts as held by either.
+    func quote(from: String, to: String) -> Quote? {
+        func quote(in table: [String: RateEntry], builtIn: Bool) -> Quote? {
+            func rate(_ code: String) -> RateEntry? { code == "EUR" ? RateEntry(1, "") : table[code] }
+            guard let a = rate(from), let b = rate(to) else { return nil }
+            // EUR has no day of its own.
+            let days = [from == "EUR" ? nil : a.date, to == "EUR" ? nil : b.date].compactMap { $0 }
+            return Quote(rate: b.rate / a.rate, date: days.min(), builtIn: builtIn)
+        }
+        let s = saved.flatMap { quote(in: $0, builtIn: false) }, b = quote(in: builtIn, builtIn: true)
         switch (s, b) {
-        case let (s?, b?): return s.date >= b.date ? (s, false) : (b, true)
-        case let (s?, nil): return (s, false)
-        case let (nil, b?): return (b, true)
+        case let (s?, b?): return (s.date ?? "") >= (b.date ?? "") ? s : b
+        case let (s?, nil): return s
+        case let (nil, b?): return b
         default: return nil
         }
     }
 
-    func quote(from: String, to: String) -> Quote? {
-        guard let a = entry(from), let b = entry(to) else { return nil }
-        // EUR is the base, so it has no day of its own.
-        let days = [from == "EUR" ? nil : a.entry.date, to == "EUR" ? nil : b.entry.date].compactMap { $0 }
-        let usedBuiltIn = (from != "EUR" && a.builtIn) || (to != "EUR" && b.builtIn)
-        return Quote(rate: b.entry.rate / a.entry.rate, date: days.min(), builtIn: usedBuiltIn)
-    }
+    /// The newest day in the tables that answer: what Settings says the rates are dated.
+    var newestDay: String { max(saved?.values.map(\.date).max() ?? "", builtIn.values.map(\.date).max() ?? "") }
 
     /// The words after the amount on the tile: "today's rate", "yesterday's rate", "rate of Dec 11", "offline, rate of Dec 10", "built-in rate, Dec 11".
     func age(of q: Quote, today: Date, zone: TimeZone) -> String? {
