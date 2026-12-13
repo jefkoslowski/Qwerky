@@ -80,17 +80,15 @@ enum TextEngine {
         let display = hit.name.hasPrefix("= ") ? String(hit.name.dropFirst(2)) : hit.name
         let rawCopy = hit.copy ?? display
         var rows: [TextAlternative] = []
-        if let n = Double(rawCopy.replacingOccurrences(of: ",", with: "")), n.isFinite {
+        let plain = rawCopy.replacingOccurrences(of: ",", with: "")
+        if let n = Double(plain), n.isFinite {
             let rounded = n.rounded()
             if abs(rounded) <= Double(Int64.max / 2) {
                 let i = Int64(rounded)
                 let hex = (i < 0 ? "-0x" : "0x") + String(abs(i), radix: 16, uppercase: true)
                 rows.append(TextAlternative(symbol: "number", label: "In hex", value: hex, copy: hex))
             }
-            let speller = NumberFormatter()
-            speller.locale = Locale(identifier: "en_US")
-            speller.numberStyle = .spellOut
-            if let words = speller.string(from: NSNumber(value: n)) {
+            if let words = inWords(plain) {
                 rows.append(TextAlternative(symbol: "textformat", label: "In words", value: words, copy: words))
             }
             if abs(rounded) <= Double(Int64.max / 2) {
@@ -108,6 +106,24 @@ enum TextEngine {
             if ti != display && ti != up && ti != lo { rows.append(TextAlternative(symbol: "textformat.abc", label: "Title Case", value: ti, copy: ti)) }
         }
         return rows
+    }
+
+    /// A number as an answer shows it ("92.11", "3.602879702e+16") in English words, or nil from 10^18, where the spell-out style
+    /// writes digits. That style spells a whole Decimal digit for digit, but it spells a Double, and a number with a fraction, through
+    /// a Double: digits past the fifteenth can change, and from 2^55 on every number comes back as 18,014,398,509,481,984. So the
+    /// shown text is spelled, never the Double, and a fraction is spelled after the point one digit at a time, as the style itself does.
+    static func inWords(_ shown: String) -> String? {
+        guard shown.range(of: #"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
+              let value = Decimal(string: shown, locale: Locale(identifier: "en_US_POSIX")),
+              value.magnitude < Decimal(sign: .plus, exponent: 18, significand: 1) else { return nil }
+        let speller = NumberFormatter()
+        speller.locale = Locale(identifier: "en_US")
+        speller.numberStyle = .spellOut
+        let digits = NSDecimalNumber(decimal: value.magnitude).stringValue
+        guard let point = digits.firstIndex(of: ".") else { return speller.string(from: NSDecimalNumber(decimal: value)) }
+        let fraction = digits[digits.index(after: point)...].map { $0.wholeNumberValue.flatMap { speller.string(from: NSNumber(value: $0)) } }
+        guard let whole = speller.string(from: NSDecimalNumber(string: String(digits[..<point]))), !fraction.contains(nil) else { return nil }
+        return (value < 0 ? "minus " : "") + whole + " point " + fraction.compactMap { $0 }.joined(separator: " ")
     }
 
     // MARK: currency

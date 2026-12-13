@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- In Text mode, the In words row under Also understood says the number the answer shows. Answers from about 36 quadrillion up, such as `2^55` or a large currency conversion, were spelled as 18,014,398,509,481,984, and Return copied those words. Answers of a quintillion or more now have no In words row.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
