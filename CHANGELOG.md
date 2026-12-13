@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A plugin is no longer turned off because the whole system stalled during one call (sleep, heavy load). The 50 ms limit now counts the CPU time the plugin used, not the clock, so a runaway plugin is still stopped.
 - In Text mode, the In words row under Also understood says the number the answer shows. Answers from about 36 quadrillion up, such as `2^55` or a large currency conversion, were spelled as 18,014,398,509,481,984, and Return copied those words. Answers of a quintillion or more now have no In words row.
 - In Text mode, the In hex and Rounded rows under Also understood name the number the answer shows. A currency conversion from about 18 quadrillion up showed a nearby number instead, such as Rounded 924043614858621312 for 924,043,614,858,621,300.00 EUR, and Return copied it. A text answer written in hex, such as `0X1A` from `upper 0x1a`, no longer gets these rows.
 
