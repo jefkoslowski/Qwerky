@@ -94,7 +94,7 @@ Themes are small TOML files: Liquid is the default, with Daylight, Quicksilver C
 
 ## Contributing
 
-Issues and pull requests are welcome. Use the bug and feature forms. Questions go to Discussions, not to issues. Report a vulnerability through the process in [SECURITY.md](SECURITY.md). Run `scripts/test.sh` before you send a change. The interface follows Apple's Human Interface Guidelines, so new screens should look native.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first and follow the [Code of Conduct](CODE_OF_CONDUCT.md). Use the bug and feature forms. Questions go to Discussions, not to issues. Report a vulnerability through the process in [SECURITY.md](SECURITY.md). Run `scripts/test.sh` before you send a change. The interface follows Apple's Human Interface Guidelines, so new screens should look native.
 
 ## Sponsorship
 
