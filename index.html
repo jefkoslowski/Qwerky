@@ -23,6 +23,8 @@
 <link rel="canonical" href="https://jefkoslowski.github.io/Qwerky/">
 <meta name="theme-color" content="#1A1B1E">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/space-grotesk-700.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -61,6 +63,8 @@ nav .wrap{display:flex;align-items:center;justify-content:space-between;height:6
 .brand img{width:30px;height:30px}
 nav ul{display:flex;gap:26px;list-style:none;margin:0;padding:0;font-size:14.5px;color:#C9C2B2}
 nav ul a{text-decoration:none}
+.menu{display:none;background:none;border:1px solid rgba(255,255,255,.22);border-radius:10px;color:#ECE5D5;font:500 14.5px Inter,sans-serif;padding:8px 14px;cursor:pointer}
+footer a{color:#C9C2B2}
 nav ul a:hover{color:#fff}
 
 /* hero */
@@ -150,7 +154,10 @@ footer .keys{font-size:22px}
  .grid{grid-template-columns:1fr}
  .sc{grid-template-columns:1fr}
  .oss{grid-template-columns:1fr}
- nav ul{display:none}
+ .menu{display:block}
+ nav ul{display:none;position:absolute;top:60px;left:0;right:0;flex-direction:column;gap:0;padding:8px 28px 16px;background:#1A1B1E;border-bottom:1px solid rgba(255,255,255,.06);font-size:17px}
+ nav.open ul{display:flex}
+ nav ul a{display:block;padding:12px 0}
  .pane{width:88px;height:110px;font-size:13px}
  .demo{padding:44px 12px}
  .pane .ico{width:44px;height:44px}
@@ -162,14 +169,15 @@ footer .keys{font-size:22px}
 
 <nav><div class="wrap">
  <a class="brand" href="#top" aria-label="Qwerky home"><img src="icon.svg" alt=""><span class="keys dark" style="font-size:19px"><span class="k"><span>q</span></span><span class="k"><span>w</span></span><span class="k"><span>e</span></span><span class="k"><span>r</span></span><span class="k red"><span>k</span></span><span class="k"><span>y</span></span></span></a>
- <ul><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#shortcuts">Shortcuts</a></li><li><a href="#install">Install</a></li><li><a href="#support">Support</a></li><li><a href="https://github.com/jefkoslowski/Qwerky">GitHub</a></li></ul>
+ <button class="menu" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button>
+ <ul id="site-menu"><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#shortcuts">Shortcuts</a></li><li><a href="#install">Install</a></li><li><a href="#support">Support</a></li><li><a href="https://github.com/jefkoslowski/Qwerky">GitHub</a></li></ul>
 </div></nav>
 
 <header class="hero" id="top"><div class="wrap">
  <div>
   <p class="eyebrow mono">Quicksilver, but qwerky.</p>
   <h1>Never leave the keyboard.</h1>
-  <p class="lede">Qwerky is a fast, native launcher for macOS. <b>Pick a thing, pick a verb, press return</b>: open apps, find files, move them, send them, and get back to work.</p>
+  <p class="lede">Qwerky is a fast, native launcher for macOS. <b>Pick a thing, pick a verb, press return</b>: open apps, find files, reveal them in Finder, copy their paths, and get back to work.</p>
   <div class="cta">
    <a class="btn primary" href="https://github.com/jefkoslowski/Qwerky/releases/latest/download/Qwerky.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>Download for macOS</a>
    <a class="btn ghost" href="https://github.com/jefkoslowski/Qwerky"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>View on GitHub</a>
@@ -196,15 +204,15 @@ footer .keys{font-size:22px}
   </div>
   <div class="list" role="list">
    <div class="li on" role="listitem"><i style="background:linear-gradient(135deg,#5AA0F2,#2F6FD6)"></i>Safari<span class="r">↵</span></div>
-   <div class="li" role="listitem"><i style="background:#7BC67E"></i>Safari Technology Preview<span class="r">⌘2</span></div>
-   <div class="li" role="listitem"><i style="background:#F2B35A"></i>safari-bookmarks.html<span class="r">⌘3</span></div>
+   <div class="li" role="listitem"><i style="background:#7BC67E"></i>Safari Technology Preview</div>
+   <div class="li" role="listitem"><i style="background:#F2B35A"></i>safari-bookmarks.html</div>
   </div>
   <p class="caption">Type <kbd>saf</kbd> · press <kbd>⇥</kbd> for verbs · <kbd>↵</kbd> to run</p>
  </div>
 </div></section>
 
 <section id="demo" style="padding-top:0"><div class="wrap">
- <img class="shot" src="demo.gif" width="800" height="600" alt="Qwerky in use: typing a few letters, picking a verb and pressing return">
+ <video class="shot" id="demo-video" width="800" height="600" autoplay muted loop playsinline preload="metadata" poster="demo-poster.jpg" aria-label="Qwerky in use: typing a few letters, picking a verb and pressing return"><source src="demo.mp4" type="video/mp4"></video>
 </div></section>
 
 <section id="features" style="padding-top:0"><div class="wrap">
@@ -212,16 +220,17 @@ footer .keys{font-size:22px}
  <h2>Small app. Big personality.</h2>
  <p class="sub">Everything a power user expects from a launcher, with a native look that feels like it shipped with your Mac.</p>
  <div class="grid">
-  <div class="card"><span class="k cap"><span>⇥</span></span><h3>Things and verbs</h3><p>Open, reveal, move, copy, send, quit. Every result has actions, and Tab is all it takes to reach them.</p></div>
+  <div class="card"><span class="k cap"><span>⇥</span></span><h3>Things and verbs</h3><p>Open, open with, reveal in Finder, copy a path, move to Trash, quit. Every result has actions, and Tab is all it takes to reach them.</p></div>
   <div class="card"><span class="k cap red"><span>✦</span></span><h3>Loose, floating panes</h3><p>No big window in your way. Light panes that appear exactly where your eyes already are.</p></div>
-  <div class="card"><span class="k cap"><span>◐</span></span><h3>Native to your Mac</h3><p>Liquid Glass on macOS 26, system accent color, light and dark mode, reduced motion. It looks like it belongs.</p></div>
+  <div class="card"><span class="k cap"><span>◐</span></span><h3>Native to your Mac</h3><p>Liquid Glass on macOS 26, light and dark mode, reduced motion. It looks like it belongs.</p></div>
   <div class="card"><span class="k cap"><span>⌘</span></span><h3>Hold ⌘ for help</h3><p>Forgot a shortcut? Hold Command for a second and a cheat sheet for what you are doing appears.</p></div>
-  <div class="card"><span class="k cap"><span>K</span></span><h3>⌘K to tweak</h3><p>Set aliases, change the default action or hide a result without leaving the launcher.</p></div>
+  <div class="card"><span class="k cap"><span>K</span></span><h3>⌘K to tweak</h3><p>Set an alias or hotkey, pin or hide a result, or make Qwerky forget it, without leaving the launcher.</p></div>
   <div class="card"><span class="k cap"><span>=</span></span><h3>Answers as you type</h3><p>Type 12*3 or 5 km to mi and the answer appears at once: sums, units, time zones and currency (live exchange rates, with built-in rates when you're offline), with no mode to pick.</p></div>
   <div class="card"><span class="k cap"><span>⌂</span></span><h3>Folders by name</h3><p>Type downloads or desktop and the folder is there, from your chosen folders and the standard places.</p></div>
   <div class="card"><span class="k cap"><span>:</span></span><h3>Emoji by name</h3><p>Type a leading colon or the word emoji and search by name, then paste straight into the app in front.</p></div>
   <div class="card"><span class="k cap"><span>{}</span></span><h3>Open source</h3><p>Free forever, built in the open. Read the code, file an issue, or send a pull request.</p></div>
  </div>
+ <p class="note" id="privacy"><b>Privacy.</b> Everything stays on your Mac, with no account and no telemetry. Qwerky indexes file names, never contents, and Clipboard history is off until you turn it on. It goes online for two things only: update checks, and exchange rates from Frankfurter when you convert a currency (one request, sent with nothing you type, which you can switch off in Settings).</p>
 </div></section>
 
 <section class="dark" id="shortcuts"><div class="wrap">
@@ -270,11 +279,23 @@ footer .keys{font-size:22px}
 </div></section>
 
 <footer><div class="wrap">
- <span>© 2026 Qwerky. Open source.</span>
+ <span>© 2026 Qwerky. Open source under the <a href="https://github.com/jefkoslowski/Qwerky/blob/main/LICENSE">GPL-3.0 license</a>.</span>
+ <span><a href="https://github.com/jefkoslowski/Qwerky/releases/latest">Version 0.4.0</a> · <a href="https://github.com/jefkoslowski/Qwerky/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/jefkoslowski/Qwerky/issues">Issues</a> · <a href="#privacy">Privacy</a></span>
  <span>Inspired by Quicksilver. Not affiliated with the Quicksilver project.</span>
 </div></footer>
 
 <script>
+// phone menu: the links sit in a dropdown that opens with the button and closes after a pick
+(function(){var nav=document.querySelector('nav'),b=nav.querySelector('.menu');
+ function set(o){nav.classList.toggle('open',o);b.setAttribute('aria-expanded',o)}
+ b.addEventListener('click',function(){set(!nav.classList.contains('open'))});
+ nav.querySelectorAll('ul a').forEach(function(a){a.addEventListener('click',function(){set(false)})});
+ document.addEventListener('keydown',function(e){if(e.key==='Escape')set(false)});
+})();
+// a looping video would ignore the reduced-motion setting, so offer controls instead
+(function(){var v=document.getElementById('demo-video');
+ if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){v.removeAttribute('autoplay');v.pause();v.controls=true}
+})();
 // motion signature: the logo keys press in sequence, as if someone typed the name
 document.querySelectorAll('.keys').forEach(function(row){
   row.querySelectorAll('.k').forEach(function(k,i){k.style.animationDelay=(0.25+i*0.03*3)+'s'});
