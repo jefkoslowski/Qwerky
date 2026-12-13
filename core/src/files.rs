@@ -612,7 +612,7 @@ mod tests {
         (0..idx.entries.len() as u32).filter(|&i| letters_in_order(q, idx.lower(&idx.entries[i as usize]))).collect()
     }
 
-    // Intent: LAUN-107 RICE #5 - scanning the flat blob with SIMD finds exactly the names a name-by-name check finds, with the right entry numbers.
+    // Intent: scanning the flat blob with SIMD finds exactly the names a name-by-name check finds, with the right entry numbers.
     #[test]
     fn the_blob_scan_finds_the_same_entries_as_checking_each_name() {
         let idx = index_of(NAMES);
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(hit, ["Activity Monitor", "ActivityMonitor.swift"]);
     }
 
-    // Intent: LAUN-107 RICE #5 - a query that extends an earlier one only needs the earlier one's matches, and finds the same entries as a full scan.
+    // Intent: a query that extends an earlier one only needs the earlier one's matches, and finds the same entries as a full scan.
     #[test]
     fn narrowing_from_the_previous_matches_equals_a_full_scan() {
         let idx = index_of(NAMES);
@@ -640,7 +640,7 @@ mod tests {
         }
     }
 
-    // Intent: LAUN-107 RICE #5 - a search the person typed past stops instead of walking the rest of the names.
+    // Intent: a search the person typed past stops instead of walking the rest of the names.
     #[test]
     fn a_cancelled_scan_stops_before_the_end_of_the_blob() {
         let names: Vec<String> = (0..100_000).map(|i| format!("holiday-photo-{i:06}.jpeg")).collect();
@@ -660,7 +660,7 @@ mod tests {
         assert_eq!(idx.in_order_matches(&letters("jpeg"), None, &|| false).unwrap().len(), 100_000);
     }
 
-    // Intent: LAUN-107 RICE #5 - an index rebuilt from another's names (a rescan of one folder) keeps the blob in step with its entries.
+    // Intent: an index rebuilt from another's names (a rescan of one folder) keeps the blob in step with its entries.
     #[test]
     fn a_rescanned_index_keeps_its_blob_in_step_with_its_entries() {
         let a = index_of(NAMES);

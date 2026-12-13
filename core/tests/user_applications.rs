@@ -1,4 +1,4 @@
-// Intent: LAUN-5 spec, piece 1 - an app in the person's own ~/Applications folder is listed.
+// Intent: an app in the person's own ~/Applications folder is listed.
 // This test points HOME at a scratch home folder, so it lives alone in its own test binary: tests in one binary share the environment
 // and run in parallel. The app is placed there rather than read from this Mac, because a fresh CI runner's ~/Applications is empty.
 use launcher_core::{default_roots, scan};

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Qwerky
 
-/// Intent (LAUN-107, RICE #15): select several items with the comma, let an action's result feed the next action, and use proxy objects such as the Finder selection.
+/// Intent: select several items with the comma, let an action's result feed the next action, and use proxy objects such as the Finder selection.
 final class ChainTests: XCTestCase {
     private var root = ""
 

@@ -3,7 +3,7 @@ import AppKit
 import Carbon
 
 extension AppDelegate {
-    /// LAUN-19 part 4, driven through the panel's own key dispatch: each line says what it checked and whether it held. TextEdit stands in for a
+    /// Driven through the panel's own key dispatch: each line says what it checked and whether it held. TextEdit stands in for a
     /// running app; it is started and quit by the proof, which refuses to run when TextEdit is already open (it would quit someone's documents).
     func runActionsProof(dir: String) {
         let editID = "com.apple.TextEdit"
@@ -298,7 +298,7 @@ extension AppDelegate {
             check("the notice says it removed the shortcut", panel.debugToast.contains("Removed the shortcut from TextEdit"), panel.debugToast)
             check("Remove drops it from the list and the file", prefs.items.hotkeys.isEmpty && !((try? String(contentsOfFile: dataDir + "/config.toml", encoding: .utf8)) ?? "").contains("item_hotkeys"))
 
-            // LAUN-45 lesson 9: the next opening shows the last command run, ready for Enter. One of the two photos was hidden above.
+            // The next opening shows the last command run, ready for Enter. One of the two photos was hidden above.
             let visible = second == "foto.png" ? "foto-extra.png" : "foto.png"
             await fresh(visible)
             await key("\r", 36, .command); await pause(0.5)

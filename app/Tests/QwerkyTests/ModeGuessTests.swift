@@ -1,7 +1,7 @@
 import XCTest
 @testable import Qwerky
 
-/// Intent (LAUN-198): a calculation switches Qwerky to Text, ":" or the word "emoji" switches to Emoji, and everything else stays in Search.
+/// Intent: a calculation switches Qwerky to Text, ":" or the word "emoji" switches to Emoji, and everything else stays in Search.
 /// The answers come from the real built-in Calculator and Unit converter plugins and the text engine, as the panel asks them.
 final class ModeGuessTests: XCTestCase {
     private var dir = ""

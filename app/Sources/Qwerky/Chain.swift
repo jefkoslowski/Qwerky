@@ -2,7 +2,7 @@ import AppKit
 
 /// What several items at once, proxy objects and chained actions need that is not drawing: the held set a comma builds, the actions every
 /// item in it shares, what an action that returns items returns, and where a proxy object's items come from (Quicksilver's Comma Trick,
-/// Action Chaining and Proxy Objects, LAUN-107).
+/// Action Chaining and Proxy Objects).
 
 /// The items collected with the comma. A path is held once; the order is the order they were added in.
 struct HeldItems: Equatable {

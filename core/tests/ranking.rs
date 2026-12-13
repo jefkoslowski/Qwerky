@@ -1,4 +1,4 @@
-// Intent: LAUN-5 spec, piece 1 - ordering and learning with real app names on this Mac.
+// Intent: ordering and learning with real app names on this Mac.
 use launcher_core::{default_roots, scan, AppItem, Engine};
 use std::path::PathBuf;
 
@@ -67,19 +67,19 @@ fn alias_ranks_above_everything_and_forget_clears_it() {
     assert!(!store.exists());
 }
 
-// Intent: LAUN-21 - typing "finder" finds Finder, which lives only in /System/Library/CoreServices.
+// Intent: typing "finder" finds Finder, which lives only in /System/Library/CoreServices.
 #[test]
 fn finder_puts_finder_first() {
     assert_eq!(top(&engine(None), "finder"), "Finder");
 }
 
-// Intent: LAUN-21 - the CoreServices/Applications utilities (Keychain Access, Archive Utility) are launchable.
+// Intent: the CoreServices/Applications utilities (Keychain Access, Archive Utility) are launchable.
 #[test]
 fn keychain_puts_keychain_access_first() {
     assert_eq!(top(&engine(None), "keychain"), "Keychain Access");
 }
 
-// Intent: LAUN-19 part 1 - the "opened ... learned (N uses)" notice reads how often an abbreviation chose an app.
+// Intent: the "opened ... learned (N uses)" notice reads how often an abbreviation chose an app.
 #[test]
 fn uses_counts_choices_of_one_abbreviation_for_one_app() {
     let mut e = Engine::new(None);
@@ -93,7 +93,7 @@ fn uses_counts_choices_of_one_abbreviation_for_one_app() {
     assert_eq!(e.uses("sfi", "/Applications/Mail.app"), 0);
 }
 
-// Intent: LAUN-107 RICE #4 - an abbreviation promotes its top result only after two consecutive picks of the same item.
+// Intent: an abbreviation promotes its top result only after two consecutive picks of the same item.
 #[test]
 fn one_pick_does_not_promote_but_two_consecutive_picks_do() {
     let mut e = engine(None);
@@ -105,7 +105,7 @@ fn one_pick_does_not_promote_but_two_consecutive_picks_do() {
     assert_eq!((hits[0].name.as_str(), hits[0].reason), ("Safari", "learned"));
 }
 
-// Intent: LAUN-107 RICE #4 - a pick of a different item in between breaks the streak.
+// Intent: a pick of a different item in between breaks the streak.
 #[test]
 fn a_different_pick_in_between_resets_the_streak() {
     let mut e = engine(None);
@@ -119,7 +119,7 @@ fn a_different_pick_in_between_resets_the_streak() {
     assert_eq!(e.search("sfq", 3)[0].reason, "learned");
 }
 
-// Intent: LAUN-107 RICE #4 - a promoted longer abbreviation lifts its item for its shorter prefixes; one pick does not.
+// Intent: a promoted longer abbreviation lifts its item for its shorter prefixes; one pick does not.
 // The control engine learns an unrelated abbreviation the same number of times, so the plain use-count boost cancels out.
 // The lift passes weak scattered-letter matches only, so the apps are a fixed list of real ones, not this Mac's: a Mac with no other
 // scattered match near the item, such as a fresh CI runner, has nothing for it to pass. For "ac", Wireless Diagnostics is the weakest
@@ -146,7 +146,7 @@ fn a_learned_longer_abbreviation_boosts_its_shorter_prefix() {
     assert_eq!((learned("acxyz", 2), learned("zzxyz", 2)), (2, 4), "two picks of acxyz lift it over the scattered matches, not over FaceTime");
 }
 
-// Intent: LAUN-107 RICE #4 - learned data saved before streaks existed keeps its promoted pairs after the format change.
+// Intent: learned data saved before streaks existed keeps its promoted pairs after the format change.
 #[test]
 fn learned_data_from_the_previous_format_stays_promoted() {
     let store = tmp("v1");

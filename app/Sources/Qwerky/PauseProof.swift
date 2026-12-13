@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-45 lesson 12 through the panel's own key dispatch over a scratch data folder: Search holds its list for `resultsPause` after the last
+    /// Through the panel's own key dispatch over a scratch data folder: Search holds its list for `resultsPause` after the last
     /// key, ↓ and Tab show it at once, and once drawn it follows every key. Each line says what it checked and whether it held.
     func runPauseProof(dir: String) {
         Task { @MainActor in

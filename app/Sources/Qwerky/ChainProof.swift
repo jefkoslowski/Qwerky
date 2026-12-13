@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-107 RICE #15 (`--chain-proof <dir>`): the comma collects items and the action runs on all of them, a proxy object (the Finder selection,
+    /// `--chain-proof <dir>`: the comma collects items and the action runs on all of them, a proxy object (the Finder selection,
     /// stood in for) becomes its items, and an action that returns items (Go to parent folder, Get contents) hands them to the next action.
     /// Over scratch data and index folders, through the panel window's key dispatch; Finder, the pasteboard and opening files are replaced by recorders.
     func runChainProof(dir: String) {

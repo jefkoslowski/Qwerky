@@ -1,4 +1,4 @@
-// Intent: LAUN-10 spec - learned.bin is compact and capped, a bad file is set aside and reported
+// Intent: learned.bin is compact and capped, a bad file is set aside and reported
 // (never replaced by an empty one), and the old learned.json is migrated.
 use launcher_core::store::{Learned, MAX_PAIRS};
 use launcher_core::{AppItem, Engine};
@@ -29,7 +29,7 @@ fn unreadable_file_is_set_aside_and_reported_not_overwritten() {
     e.learn("sfi", "/Applications/Safari.app");
     drop(e);
     let good = fs::read(&bin).unwrap();
-    fs::write(&bin, &good[..good.len() - 3]).unwrap(); // cut 3 bytes, as LAUN-13 reproduced
+    fs::write(&bin, &good[..good.len() - 3]).unwrap(); // cut 3 bytes, as an earlier bug did
 
     let mut e = engine(bin.clone());
     assert!(e.warning().is_some_and(|w| w.contains("could not be read")), "{:?}", e.warning());

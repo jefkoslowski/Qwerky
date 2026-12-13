@@ -3,7 +3,7 @@ import CoreImage
 import XCTest
 @testable import Qwerky
 
-/// Intent: Support Qwerky offers GitHub Sponsors and the Ko-fi page the captain created, a static Pix BR Code only for a Brazil region, and one reminder after 14 days.
+/// Intent: Support Qwerky offers GitHub Sponsors and the Ko-fi page, a static Pix BR Code only for a Brazil region, and one reminder after 14 days.
 /// The Pix payload and its CRC were worked out from the EMV field rules and CRC-16/CCITT-FALSE, not from PixCode.
 final class SupportTests: XCTestCase {
     /// Worked out independently: static code, no amount, key fef93b35-3484-42a4-ad4a-1e6c669568b6, name JEFERSON KOSLOWSKI, city SAO PAULO, CRC 4724.
@@ -35,7 +35,7 @@ final class SupportTests: XCTestCase {
         XCTAssertEqual(decoded, payload)
     }
 
-    /// Intent: the captain's pixel-perfect rule, applied to the design's 150-point QR. This payload makes a version 7 code,
+    /// Intent: the pixel-perfect rule, applied to the design's 150-point QR. This payload makes a version 7 code,
     /// 45 modules, and CoreImage adds a one-module margin: 47. Whole pixels give 3 per module at 1x (141 pixels) and
     /// 6 at 2x (282 pixels), both 141 points. 150 pixels would make some modules 3 pixels wide and others 4.
     func testQRModulesAreWholePixels() throws {

@@ -1,4 +1,4 @@
-// Intent: LAUN-107 RICE #1 - "relatorio" must find "Relatório 2026.pdf"; CamelCase word starts count as word starts;
+// Intent: "relatorio" must find "Relatório 2026.pdf"; CamelCase word starts count as word starts;
 // fuzzy matches are scored by where the letters land and report which letters matched, so the panel can underline them.
 use launcher_core::files::scan_root as scan;
 use launcher_core::{AppItem, Engine, Hit};

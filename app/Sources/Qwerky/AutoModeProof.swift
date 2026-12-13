@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-198: the mode follows the typed text, through the panel window's key dispatch over a scratch data folder.
+    /// The mode follows the typed text, through the panel window's key dispatch over a scratch data folder.
     /// Every key is typed at 10 ms; each line says what it checked and whether it held. Captures go to `dir`, over a dark and a light backdrop.
     func runAutoModeProof(dir: String) {
         Task { @MainActor in

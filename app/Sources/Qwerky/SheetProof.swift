@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-92: holding ⌘ alone shows the shortcut sheet after 350 ms with a 150 ms fade (100 ms under Reduce Motion) and hides it at once on release; a quick ⌘ with a digit never shows it.
+    /// Holding ⌘ alone shows the shortcut sheet after 350 ms with a 150 ms fade (100 ms under Reduce Motion) and hides it at once on release; a quick ⌘ with a digit never shows it.
     func runSheetProof(dir: String) {
         Task { @MainActor in
             var failed = 0

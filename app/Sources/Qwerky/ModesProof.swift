@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-19 part 5, driven through the panel's own key dispatch over a scratch data folder: each line says what it checked and whether it held.
+    /// Driven through the panel's own key dispatch over a scratch data folder: each line says what it checked and whether it held.
     /// Paste and the leader targets are swapped for recorders, so no key reaches another app and nothing is opened.
     func runModesProof(dir: String) {
         Task { @MainActor in

@@ -1,4 +1,4 @@
-// Intent: LAUN-107 RICE #13 - file queries take scoped operators (ext:, kind:, modified:, !exclude) and a pasted path opens that item directly,
+// Intent: file queries take scoped operators (ext:, kind:, modified:, !exclude) and a pasted path opens that item directly,
 // with ~, quotes and Terminal's backslash-escaped spaces normalized.
 use launcher_core::files::scan_root as scan;
 use launcher_core::operators::{normalize_path, parse};

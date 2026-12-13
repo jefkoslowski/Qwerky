@@ -879,7 +879,7 @@ mod narrowing_tests {
         hits.iter().map(|h| h.name.clone()).collect()
     }
 
-    // Intent: LAUN-107 RICE #5 - typing "r", "re", "rep", "repo" gives the same results as searching each text from scratch, and the later keys start from the cache.
+    // Intent: typing "r", "re", "rep", "repo" gives the same results as searching each text from scratch, and the later keys start from the cache.
     #[test]
     fn typing_one_more_letter_gives_the_results_of_a_fresh_search_and_starts_from_the_cache() {
         let d = tree("typing");
@@ -896,7 +896,7 @@ mod narrowing_tests {
         assert_eq!(names(&typed.search("report", 9)), ["report-final.docx"]);
     }
 
-    // Intent: LAUN-107 RICE #5 - backspacing or a different word must not reuse matches that belong to another query.
+    // Intent: backspacing or a different word must not reuse matches that belong to another query.
     #[test]
     fn a_shorter_or_different_query_scans_everything_again() {
         let d = tree("different");
@@ -910,7 +910,7 @@ mod narrowing_tests {
         assert_eq!(crate::sync::lock(&v.narrow).narrowed, 0);
     }
 
-    // Intent: LAUN-107 RICE #5 - after the names change (a new file in the folder), a longer query must find it rather than read an out-of-date cache.
+    // Intent: after the names change (a new file in the folder), a longer query must find it rather than read an out-of-date cache.
     #[test]
     fn a_changed_index_drops_the_cache() {
         let d = tree("changed");
@@ -922,7 +922,7 @@ mod narrowing_tests {
         assert!(names(&e.files_view().search("recibo", 9)).contains(&"recibo-novo.pdf".to_string()));
     }
 
-    // Intent: LAUN-107 RICE #5 - a search the person typed past returns nothing and leaves no cache behind for the next one.
+    // Intent: a search the person typed past returns nothing and leaves no cache behind for the next one.
     #[test]
     fn a_cancelled_search_returns_none_and_the_next_search_is_unharmed() {
         let d = tree("cancel");

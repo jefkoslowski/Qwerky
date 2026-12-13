@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-91 answers 2 to 4 (`--motion-proof <dir>`): the panel opens opaque from 92% in at most 340 ms, closes in 140 ms to 96%, the ring slides on Tab while the row
+    /// `--motion-proof <dir>`: the panel opens opaque from 92% in at most 340 ms, closes in 140 ms to 96%, the ring slides on Tab while the row
     /// selection lands at once, the list grows over 240 ms, and with Reduce Motion nothing scales or slides. Read from the layers in flight.
     func runMotionProof(dir: String) {
         Task { @MainActor in

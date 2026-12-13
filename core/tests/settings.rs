@@ -1,4 +1,4 @@
-// Intent: LAUN-19 part 3 - the Settings tabs: Learning (counts, top abbreviations, forget one or all, keep history for, off switch),
+// Intent: the Settings tabs: Learning (counts, top abbreviations, forget one or all, keep history for, off switch),
 // Shortcuts & aliases (list, remove), Plugins (list with versions and permissions, inspect before install, reload) and Index (hidden names, chosen folders).
 use launcher_core::files::{scan_root, set_index_roots, set_skip_hidden};
 use launcher_core::plugins::{inspect, PluginHost};
@@ -53,7 +53,7 @@ fn forgetting_one_abbreviation_keeps_the_others() {
 
 #[test]
 fn forgetting_one_item_drops_its_abbreviations_and_count_and_keeps_the_rest() {
-    // LAUN-19 part 4: ⌘K "Forget what was learned about this item".
+    // ⌘K "Forget what was learned about this item".
     let mut e = engine();
     e.learn("sfi", "/Applications/Safari.app");
     e.learn("web", "/Applications/Safari.app");
@@ -112,7 +112,7 @@ fn keep_history_drops_nothing_recent_and_everything_with_a_zero_window() {
 
 #[test]
 fn keep_history_drops_pairs_older_than_window_and_keeps_recent_ones() {
-    // Intent: LAUN-91 piece 5 - Keep learned data (30 days, 1 year, Forever) drops older pairs.
+    // Intent: Keep learned data (30 days, 1 year, Forever) drops older pairs.
     use launcher_core::store::{today, Learned, Pair};
     let d = dir("prune-age");
     let store_path = d.join("learned.bin");
@@ -208,7 +208,7 @@ fn chosen_folders_replace_the_defaults_and_null_restores_them() {
 
 #[test]
 fn qwerky_index_dirs_overrides_defaults_and_legacy_launcher_index_dirs() {
-    // Intent: LAUN-130 - QWERKY_INDEX_DIRS replaces defaults and takes precedence over legacy LAUNCHER_INDEX_DIRS.
+    // Intent: QWERKY_INDEX_DIRS replaces defaults and takes precedence over legacy LAUNCHER_INDEX_DIRS.
     let _g = GLOBAL.lock().unwrap();
     let prev_q = std::env::var_os("QWERKY_INDEX_DIRS");
     let prev_l = std::env::var_os("LAUNCHER_INDEX_DIRS");

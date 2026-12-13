@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-91 piece 4 (`--fallbacks-proof <dir>`): when nothing matches the tray narrows to the Subject tile over 220 ms and the list offers
+    /// `--fallbacks-proof <dir>`: when nothing matches the tray narrows to the Subject tile over 220 ms and the list offers
     /// Create alias, Search inside files and Search the web under “Use … with”; Return runs the chosen one; Settings' choices set which show,
     /// in what order, and the web engine. The browser and Finder are replaced by recorders, so no window opens.
     func runFallbacksProof(dir: String) {
@@ -115,7 +115,7 @@ extension AppDelegate {
             check("Return then does nothing and the panel stays", urls.count == opened && panel.panel.isVisible)
             panel.fallbacks = Fallback.allCases; panel.webEngine = .duckDuckGo
 
-            // LAUN-137: a key typed while No results shows keeps those rows until the file search and the plugins answer the new words; it
+            // A key typed while No results shows keeps those rows until the file search and the plugins answer the new words; it
             // used to swap them for one blank line meanwhile. Their answers reach the panel on a later turn of the main queue, so the list
             // read right after the key is the one drawn before they arrive.
             @MainActor func noResults(_ q: String) -> [String] { ["No results | Nothing matches “\(q)”", "USE “\(q)” WITH", "Create alias “\(q)”…", "Search inside files", "Search the web"] }

@@ -1,4 +1,4 @@
-// Intent: LAUN-107 RICE #6 - the file index is saved to disk with the FSEvents event id it was current at, so launch loads it instead of rescanning; a saved copy that
+// Intent: the file index is saved to disk with the FSEvents event id it was current at, so launch loads it instead of rescanning; a saved copy that
 // does not check out is ignored, and what changed while the app was closed is fixed by reading only the folders the event replay names.
 use launcher_core::files::{load_snapshot, rescan_dir, save_snapshot, scan_root, set_skip_hidden, Access, RootIndex};
 use launcher_core::Engine;

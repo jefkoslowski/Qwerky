@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-19 part 6, over a scratch data folder and a private pasteboard that a second process copies to, through the panel's own key dispatch
+    /// Over a scratch data folder and a private pasteboard that a second process copies to, through the panel's own key dispatch
     /// and Settings' own controls. Each line says what it checked and whether it held. Paste is replaced by recorders, so no key reaches another app.
     func runClipboardProof(dir: String) {
         Task { @MainActor in

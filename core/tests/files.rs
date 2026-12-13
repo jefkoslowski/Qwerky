@@ -1,5 +1,5 @@
-// Intent: LAUN-107 RICE #2 - generated build folders, .gitignore names and VM bundles are not indexed; cloud-only (SF_DATALESS) folders are never opened.
-// Intent: LAUN-25 - a search for foto.png in ~/Downloads found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
+// Intent: generated build folders, .gitignore names and VM bundles are not indexed; cloud-only (SF_DATALESS) folders are never opened.
+// Intent: a search for foto.png in ~/Downloads found nothing; names under chosen folders are indexed, hidden ones and node_modules are not,
 // folders can be browsed, a refused folder is reported, and learning applies to files.
 use launcher_core::files::{children, narrow, rescan_dir, rescan_dirs, scan_root as scan, Access};
 use launcher_core::{AppItem, Engine};
@@ -332,7 +332,7 @@ fn home_with_places(tag: &str) -> (PathBuf, Engine) {
     (h, e)
 }
 
-// Intent: LAUN-192 / the captain's report "se busco pela pasta downloads não encontra nada" - typing a folder name finds the folder itself.
+// Intent: the report "se busco pela pasta downloads não encontra nada" - typing a folder name finds the folder itself.
 #[test]
 fn typing_downloads_finds_the_downloads_folder_itself() {
     let (h, e) = home_with_places("find");

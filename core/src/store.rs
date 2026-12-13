@@ -13,7 +13,7 @@ const MAGIC: &[u8; 3] = b"LRN";
 const VERSION: u8 = 2;
 /// Consecutive picks of one item for one abbreviation before that item is promoted to the top.
 pub const PROMOTE_AT: u32 = 2;
-/// Keeps the learned top app for every query typed in a month of heavy use (measured in LAUN-10).
+/// Keeps the learned top app for every query typed in a month of heavy use.
 pub const MAX_PAIRS: usize = 1000;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]

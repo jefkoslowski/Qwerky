@@ -127,7 +127,7 @@ fn consistent(idx: &RootIndex) -> bool {
 mod tests {
     use super::*;
 
-    // Intent: LAUN-107 RICE #6 - a saved index whose checksum is right but whose offsets point outside its strings must be ignored, not sliced (a panic on launch).
+    // Intent: a saved index whose checksum is right but whose offsets point outside its strings must be ignored, not sliced (a panic on launch).
     #[test]
     fn an_intact_file_with_offsets_outside_its_strings_is_ignored() {
         let dir = std::env::temp_dir().join(format!("launcher-snapshot-offsets-{}", std::process::id()));

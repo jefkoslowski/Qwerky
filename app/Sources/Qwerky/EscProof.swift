@@ -2,7 +2,7 @@
 import AppKit
 
 extension AppDelegate {
-    /// LAUN-91 improvement 18: Esc goes back one layer at a time (menu, Action tile, typed words, a mode other than Search) and closes the panel only
+    /// Esc goes back one layer at a time (menu, Action tile, typed words, a mode other than Search) and closes the panel only
     /// from an empty Search. Driven through the panel window's key dispatch over a scratch data folder.
     func runEscProof(dir: String) {
         Task { @MainActor in

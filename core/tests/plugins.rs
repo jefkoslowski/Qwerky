@@ -1,4 +1,4 @@
-// Intent: LAUN-5 spec, piece 3 - sandboxed Luau plugins (one VM per plugin, manifest with permissions,
+// Intent: sandboxed Luau plugins (one VM per plugin, manifest with permissions,
 // no files/processes/network, time limit per call, failing plugin turned off with a warning),
 // with Calculator and Emoji as the samples.
 use launcher_core::plugins::PluginHost;
@@ -185,7 +185,7 @@ fn results_are_capped_at_nine() {
 
 #[test]
 fn disabled_plugin_returns_no_answers_and_re_enabling_restores_them() {
-    // Intent: LAUN-91 piece 5 - per-plugin on/off switches; a plugin switched off gives no answers.
+    // Intent: per-plugin on/off switches; a plugin switched off gives no answers.
     let mut h = PluginHost::new(None);
     assert_eq!(titles(&mut h, "12*3"), ["= 36"]);
     h.set_disabled(std::collections::HashSet::from(["Calculator".to_string()]));
@@ -200,7 +200,7 @@ fn disabled_plugin_returns_no_answers_and_re_enabling_restores_them() {
 
 #[test]
 fn plugin_is_only_called_for_queries_matching_its_triggers() {
-    // Intent: LAUN-107 RICE #14 - run each plugin only for queries matching its declared triggers.
+    // Intent: run each plugin only for queries matching its declared triggers.
     let root = dir("triggers");
     // Counts its own calls, so a skipped call is visible as a count that did not move.
     let script = "local n = 0 return { query = function(q) n += 1 return { { title = 'calls=' .. n } } end }";
@@ -221,7 +221,7 @@ fn plugin_is_only_called_for_queries_matching_its_triggers() {
 
 #[test]
 fn built_in_plugins_stay_quiet_outside_their_triggers() {
-    // Intent: LAUN-107 RICE #14 - the shipped plugins declare triggers and still answer what they did before.
+    // Intent: the shipped plugins declare triggers and still answer what they did before.
     let mut h = PluginHost::new(None);
     assert!(titles(&mut h, "safari").is_empty());
     assert_eq!(titles(&mut h, "12*3"), ["= 36"]);
@@ -246,7 +246,7 @@ fn invalid_triggers_skip_the_plugin() {
 
 #[test]
 fn copy_without_the_clipboard_permission_is_ignored_with_one_warning() {
-    // Intent: LAUN-107 RICE #14 - require declared permissions for actions a plugin performs.
+    // Intent: require declared permissions for actions a plugin performs.
     let root = dir("denied");
     let script = "return { query = function(q) return { { title = 'hello', action = { kind = 'copy', text = 'x' } } } end }";
     add(&root, "nocopy", "name = \"NoCopy\"\nversion = \"1\"\n", script);

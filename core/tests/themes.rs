@@ -1,6 +1,6 @@
-// Intent: LAUN-5 spec, piece 2 - TOML themes with colours, font, size, corners and transparency;
-// an invalid theme falls back to the default with a warning. LAUN-91 piece 5 - Liquid Dark is renamed
-// Liquid (old ids dark and liquid-dark still load), and built-ins appear in the canvas's order. LAUN-150 - the brand
+// Intent: TOML themes with colours, font, size, corners and transparency;
+// an invalid theme falls back to the default with a warning. Liquid Dark is renamed
+// Liquid (old ids dark and liquid-dark still load), and built-ins appear in the canvas's order. The brand
 // theme Qwerky is the fifth built-in, optional, with Liquid still the default.
 use launcher_core::theme::{list, resolve};
 use std::fs;

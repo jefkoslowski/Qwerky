@@ -1,4 +1,4 @@
-// Intent: LAUN-107 RICE #12 - apps are found by their localized display names (InfoPlist.loctable) and
+// Intent: apps are found by their localized display names (InfoPlist.loctable) and
 // the Cryptex app folder (where Safari lives) is scanned without listing an app twice. Values below are
 // Apple's own Calculator names read from /System/Applications/Calculator.app; macOS-only, like the other tests.
 use launcher_core::{default_roots, scan, Engine};
