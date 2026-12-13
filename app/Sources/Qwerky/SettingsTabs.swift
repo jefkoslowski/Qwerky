@@ -189,6 +189,9 @@ extension SettingsController {
                 Widgets.openKeyboardSettings()
             }))
         }
+        if spotlightIsOff() {
+            globalRows.append(row("Spotlight's ⌘ Space shortcut", "Turned off. If Qwerky uses it, Qwerky moves to \(Hotkey.standard.text).", control: button("Give back to Spotlight") { [unowned self] in giveSpotlightBack() }))
+        }
         let clipSub: String = p.clipboardOn
             ? (host.clipboardHotkeyOK ? "Only while the clipboard history is on." : "Another app holds \(p.clipboardHotkey.text), so Qwerky cannot use it.")
             : "Only while the clipboard history is on."
@@ -470,6 +473,31 @@ extension SettingsController {
         footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
         rows.append(footer)
         return group(rows)
+    }
+
+    /// Undoes Replace Spotlight. Qwerky leaves ⌘ Space first, so the two never hold it at once, and Spotlight's shortcut is only switched on once Qwerky has another.
+    func giveSpotlightBack() {
+        if host.prefs.hotkey == Hotkey.spotlight {
+            let next = [Hotkey.standard, Hotkey.standard.alternative].first { host.setHotkey($0) }
+            guard let next else {
+                tell("Qwerky could not move off ⌘ Space. Record another shortcut first, then give it back.")
+                return
+            }
+            guard giveBackSpotlight() else {
+                _ = host.setHotkey(Hotkey.spotlight)
+                tell("Could not turn Spotlight's shortcut back on. Turn it on in System Settings › Keyboard › Keyboard Shortcuts.")
+                rebuildPage()
+                return
+            }
+            tell("Spotlight has ⌘ Space again. Qwerky opens with \(next.text).")
+        } else {
+            guard giveBackSpotlight() else {
+                tell("Could not turn Spotlight's shortcut back on. Turn it on in System Settings › Keyboard › Keyboard Shortcuts.")
+                return
+            }
+            tell("Spotlight has ⌘ Space again.")
+        }
+        rebuildPage()
     }
 
     /// Alert 1: Record shortcut. The window listens for the next key combination with ⌘, ⌃ or ⌥ in it.

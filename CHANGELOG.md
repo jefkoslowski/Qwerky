@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings > Keyboard has a Give back to Spotlight button while Spotlight's ⌘ Space shortcut is off, for anyone who chose Replace Spotlight. Qwerky moves to Shift-Command-Space if it held ⌘ Space, then turns Spotlight's shortcut back on. The row is gone once Spotlight has it again.
+
 ### Fixed
 
 - In Text mode, the In words row under Also understood says the number the answer shows. Answers from about 36 quadrillion up, such as `2^55` or a large currency conversion, were spelled as 18,014,398,509,481,984, and Return copied those words. Answers of a quintillion or more now have no In words row.

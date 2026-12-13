@@ -212,23 +212,46 @@ enum SpotlightShortcut {
 
     @discardableResult
     static func disable(plistPath: String? = nil) -> Bool {
-        if let plistPath { return disableInFile(plistPath) }
+        setEnabled(false, plistPath: plistPath)
+    }
+
+    /// Whether Spotlight's ⌘Space shortcut is switched off. A Mac that never touched it has no entry, which means on.
+    static func isDisabled(plistPath: String? = nil) -> Bool {
+        let entry: [String: Any]?
+        if let plistPath {
+            let data = FileManager.default.contents(atPath: plistPath)
+            let plist = data.flatMap { try? PropertyListSerialization.propertyList(from: $0, options: [], format: nil) as? [String: Any] }
+            entry = (plist?["AppleSymbolicHotKeys"] as? [String: Any])?[keyID] as? [String: Any]
+        } else {
+            entry = (CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain as CFString) as? [String: Any])?[keyID] as? [String: Any]
+        }
+        return (entry?["enabled"] as? Bool) == false
+    }
+
+    /// Gives ⌘Space back to Spotlight. Only `enabled` changes, so the key combination the person had set stays.
+    @discardableResult
+    static func enable(plistPath: String? = nil) -> Bool {
+        setEnabled(true, plistPath: plistPath)
+    }
+
+    private static func setEnabled(_ on: Bool, plistPath: String?) -> Bool {
+        if let plistPath { return writeInFile(plistPath, enabled: on) }
         var root = (CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain as CFString) as? [String: Any]) ?? [:]
-        root[keyID] = disabledEntry(from: root[keyID] as? [String: Any])
+        root[keyID] = entry(from: root[keyID] as? [String: Any], enabled: on)
         CFPreferencesSetAppValue("AppleSymbolicHotKeys" as CFString, root as CFPropertyList, domain as CFString)
         let synced = CFPreferencesAppSynchronize(domain as CFString)
         if synced { runActivateSettings() }
         return synced
     }
 
-    private static func disableInFile(_ path: String) -> Bool {
+    private static func writeInFile(_ path: String, enabled: Bool) -> Bool {
         var plist: [String: Any] = [:]
         if let data = FileManager.default.contents(atPath: path),
            let parsed = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
             plist = parsed
         }
         var hotkeys = (plist["AppleSymbolicHotKeys"] as? [String: Any]) ?? [:]
-        hotkeys[keyID] = disabledEntry(from: hotkeys[keyID] as? [String: Any])
+        hotkeys[keyID] = entry(from: hotkeys[keyID] as? [String: Any], enabled: enabled)
         plist["AppleSymbolicHotKeys"] = hotkeys
         guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0) else { return false }
         do {
@@ -239,9 +262,9 @@ enum SpotlightShortcut {
         }
     }
 
-    private static func disabledEntry(from existing: [String: Any]?) -> [String: Any] {
+    private static func entry(from existing: [String: Any]?, enabled: Bool) -> [String: Any] {
         var entry = existing ?? [:]
-        entry["enabled"] = false
+        entry["enabled"] = enabled
         if entry["value"] == nil {
             entry["value"] = ["parameters": [32, 49, 1048576], "type": "standard"]
         }
