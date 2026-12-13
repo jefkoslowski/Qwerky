@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A plugin is no longer turned off because the whole system stalled during one call (sleep, heavy load). The 50 ms limit now counts the CPU time the plugin used, not the clock, so a runaway plugin is still stopped.
 - A build from source reports its real version in Settings > About instead of 0.1.0.
+- In Emoji mode, Frequently used lists only frequently used emoji. After the 16 defaults and the ones you copied, it also showed the start of the whole catalog (‼, ⁉, ™, ℹ…). Typing a name still searches every emoji.
+- In Emoji mode on a dark theme, symbols drawn in dark ink, such as ™, sit on a light chip. They were almost invisible.
 - In Text mode, the In words row under Also understood says the number the answer shows. Answers from about 36 quadrillion up, such as `2^55` or a large currency conversion, were spelled as 18,014,398,509,481,984, and Return copied those words. Answers of a quintillion or more now have no In words row.
 - In Text mode, the In hex and Rounded rows under Also understood name the number the answer shows. A currency conversion from about 18 quadrillion up showed a nearby number instead, such as Rounded 924043614858621312 for 924,043,614,858,621,300.00 EUR, and Return copied it. A text answer written in hex, such as `0X1A` from `upper 0x1a`, no longer gets these rows.
 
