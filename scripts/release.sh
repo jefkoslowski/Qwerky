@@ -92,6 +92,9 @@ fi
 if [ "$MODE" = sign ] || [ "$MODE" = notarize ]; then
   # The list this writes is the stable channel. A suffix such as -beta.1 would be offered to every Stable user.
   printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$' || { echo "QWERKY_VERSION is not a stable version; the update list has only a stable channel" >&2; exit 1; }
+  # A source build of the same checkout reports core/Cargo.toml's version, so a release must name that one.
+  CARGO_VERSION=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' core/Cargo.toml | head -n 1)
+  [ "$VERSION" = "$CARGO_VERSION" ] || { echo "QWERKY_VERSION $VERSION differs from core/Cargo.toml $CARGO_VERSION; bump the version there (and core/Cargo.lock) first" >&2; exit 1; }
   UPDATE_PUBLIC_KEY=$(swift scripts/update-tool.swift public "$UPDATE_KEY_FILE")
   export QWERKY_UPDATE_FEED=$FEED_URL
   export QWERKY_UPDATE_PUBLIC_KEY=$UPDATE_PUBLIC_KEY
@@ -149,7 +152,9 @@ STAGE=$(mktemp -d)
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -quiet -volname Qwerky -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+# The window layout (background, icon positions) is written by Finder into the volume's .DS_Store, so the image is
+# built read-write, laid out, then converted to the compressed read-only one that ships.
+scripts/dmg-layout.sh "$STAGE" "$DMG"
 
 if [ "$MODE" = sign ]; then
   release_codesign --timestamp=none --sign "$IDENTITY" "$DMG"

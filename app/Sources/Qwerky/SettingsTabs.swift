@@ -1183,7 +1183,7 @@ extension SettingsController {
 
     func aboutPage() -> [NSView] {
         let info = Bundle.main.infoDictionary
-        let ver = (info?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+        let ver = (info?["CFBundleShortVersionString"] as? String) ?? "Unknown"
         let v = Self.appleVerification()
 
         let iconView = NSImageView(image: NSApp.applicationIconImage ?? NSImage())
