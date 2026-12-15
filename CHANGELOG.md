@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- A plugin that loops is charged only for its own work against the 50 ms limit. The limit read the CPU clock at every loop iteration, which cost a simple loop about 30 times its own CPU time and could turn a plugin off on a slower or busy Mac.
-
 ## [0.5.0] - 2026-12-15
 
 ### Added
@@ -25,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A plugin is no longer turned off because the whole system stalled during one call (sleep, heavy load). The 50 ms limit now counts the CPU time the plugin used, not the clock, so a runaway plugin is still stopped.
+- A plugin that loops is charged only for its own work against the 50 ms limit. The limit read the CPU clock at every loop iteration, which cost a simple loop about 30 times its own CPU time and could turn a plugin off on a slower or busy Mac.
 - A build from source reports its real version in Settings > About instead of 0.1.0.
 - In Emoji mode, Frequently used lists only frequently used emoji. After the 16 defaults and the ones you copied, it also showed the start of the whole catalog (‼, ⁉, ™, ℹ…). Typing a name still searches every emoji.
 - In Emoji mode on a dark theme, symbols drawn in dark ink, such as ™, sit on a light chip. They were almost invisible.
