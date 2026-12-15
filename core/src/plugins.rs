@@ -8,9 +8,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// Longest a plugin may take to load or answer one query.
 /// CPU time the calling thread has used. The call limit is measured in this, not wall time, so a stalled system
 /// (sleep, heavy load, a debugger) cannot turn a plugin off for time it did not spend running.
 fn thread_cpu_time() -> Duration {
@@ -34,6 +33,41 @@ fn thread_cpu_time() -> Duration {
     Duration::new(ts.sec as u64, ts.nsec as u32)
 }
 
+/// The CPU time at which a call must stop.
+#[derive(Clone, Copy)]
+struct Deadline {
+    cpu: Duration,
+    /// Reading the CPU clock is a system call, about 120 ns on Apple silicon, and Luau calls the interrupt at every loop
+    /// iteration: reading it there costs a simple loop some 30 times the CPU of its own code, all charged to the plugin.
+    /// A thread cannot use more CPU time than the wall time that passes, so the CPU clock is read only once the wall
+    /// clock, which needs no system call, shows the deadline may have come.
+    check_at: Instant,
+}
+
+impl Deadline {
+    fn after(limit: Duration) -> Self {
+        // The wall clock is read first so the CPU time used before `check_at` stays within the limit.
+        let now = Instant::now();
+        Deadline { cpu: thread_cpu_time() + limit, check_at: now + limit }
+    }
+
+    /// Whether the CPU time is used up; if not, the next reading waits for the earliest moment it could be. Once it
+    /// is, every later check reads the clock and says so again.
+    fn passed(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.check_at {
+            return false;
+        }
+        let used = thread_cpu_time();
+        if used > self.cpu {
+            return true;
+        }
+        self.check_at = now + (self.cpu - used);
+        false
+    }
+}
+
+/// CPU time a plugin may use to load or answer one query.
 pub const CALL_LIMIT: Duration = Duration::from_millis(50);
 pub const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
 const MAX_HITS: usize = 9;
@@ -125,7 +159,7 @@ struct Plugin {
     /// Owns the VM; `query` and the interrupt closure are only valid while it lives.
     _lua: Lua,
     query: Function,
-    deadline: Rc<Cell<Option<Duration>>>,
+    deadline: Rc<Cell<Option<Deadline>>>,
     off: bool,
 }
 
@@ -249,12 +283,16 @@ impl PluginHost {
         // Only the pure-computation libraries; Luau has no io or network library to begin with.
         let lua = Lua::new_with(StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::UTF8 | StdLib::BIT, LuaOptions::default()).map_err(|e| e.to_string())?;
         lua.set_memory_limit(MEMORY_LIMIT).map_err(|e| e.to_string())?;
-        let deadline: Rc<Cell<Option<Duration>>> = Rc::new(Cell::new(None));
+        let deadline: Rc<Cell<Option<Deadline>>> = Rc::new(Cell::new(None));
         let d = deadline.clone();
         // Errors on every check once the CPU-time deadline has passed, so a pcall inside the plugin cannot swallow the stop.
-        lua.set_interrupt(move |_| match d.get() {
-            Some(t) if thread_cpu_time() > t => Err(mlua::Error::runtime("time limit exceeded")),
-            _ => Ok(VmState::Continue),
+        lua.set_interrupt(move |_| {
+            let Some(mut t) = d.get() else { return Ok(VmState::Continue) };
+            if t.passed() {
+                return Err(mlua::Error::runtime("time limit exceeded"));
+            }
+            d.set(Some(t));
+            Ok(VmState::Continue)
         });
         let g = lua.globals();
         // table.move loops over its whole range in C without checking the time limit, so a huge range would outrun it.
@@ -265,7 +303,7 @@ impl PluginHost {
         }
         lua.sandbox(true).map_err(|e| e.to_string())?;
 
-        deadline.set(Some(thread_cpu_time() + self.limit));
+        deadline.set(Some(Deadline::after(self.limit)));
         let loaded = lua.load(script).set_name(&m.name).eval::<Table>();
         deadline.set(None);
         let table = loaded.map_err(|e| format!("could not load ({})", first_line(&e)))?;
@@ -284,7 +322,7 @@ impl PluginHost {
             if !p.parsed_triggers.is_empty() && !p.parsed_triggers.iter().any(|t| t.matches(&lowered)) {
                 continue;
             }
-            p.deadline.set(Some(thread_cpu_time() + limit));
+            p.deadline.set(Some(Deadline::after(limit)));
             let answer = p.query.call::<Value>(query);
             let parsed = answer.and_then(|v| collect(&p.name, p.clipboard, v));
             p.deadline.set(None);

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A plugin that loops is charged only for its own work against the 50 ms limit. The limit read the CPU clock at every loop iteration, which cost a simple loop about 30 times its own CPU time and could turn a plugin off on a slower or busy Mac.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
