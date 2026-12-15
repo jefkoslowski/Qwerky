@@ -1,4 +1,4 @@
-// Intent: LAUN-231 item 11 - one slow call (a system stall) must not turn a plugin off; the limit counts CPU time.
+// Intent: one slow call (a system stall) must not turn a plugin off; the limit counts CPU time.
 // Its own test binary: the CPU hogs below would stretch the wall time of the other plugin tests if they ran alongside.
 use launcher_core::plugins::PluginHost;
 use std::fs;
