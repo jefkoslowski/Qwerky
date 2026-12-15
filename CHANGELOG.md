@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 ### Added
 
 - Settings > Keyboard has a Give back to Spotlight button while Spotlight's ⌘ Space shortcut is off, for anyone who chose Replace Spotlight. Qwerky moves to Shift-Command-Space if it held ⌘ Space, then turns Spotlight's shortcut back on. The row is gone once Spotlight has it again.
@@ -78,7 +80,8 @@ First public version. Earlier work is not listed.
 
 - The DMG is signed with Qwerky's own certificate and is not notarized by Apple. See the README for the first-open steps.
 
-[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.1.0...v0.2.0
