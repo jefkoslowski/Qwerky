@@ -59,5 +59,32 @@
       "feed.json": 5,
       "feed.json.sig": 4
     }
+  },
+  "2026-12-16": {
+    "v0.1.0": {
+      "Qwerky.dmg": 9,
+      "feed.json": 8,
+      "feed.json.sig": 8
+    },
+    "v0.2.0": {
+      "Qwerky.dmg": 6,
+      "feed.json": 9,
+      "feed.json.sig": 7
+    },
+    "v0.3.0": {
+      "Qwerky.dmg": 5,
+      "feed.json": 4,
+      "feed.json.sig": 3
+    },
+    "v0.4.0": {
+      "Qwerky.dmg": 6,
+      "feed.json": 7,
+      "feed.json.sig": 5
+    },
+    "v0.5.0": {
+      "Qwerky.dmg": 3,
+      "feed.json": 4,
+      "feed.json.sig": 3
+    }
   }
 }
