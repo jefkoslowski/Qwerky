@@ -32,14 +32,19 @@ guard SecAccessCreate("Qwerky release signing" as CFString, [codesign] as CFArra
     fail("cannot create the key's access list")
 }
 
+// The parameters hold unretained references, so the passphrase must be one object that outlives the import; a string
+// bridged inline is released before SecItemImport reads it.
+let passphrase = password as CFString
 var params = SecItemImportExportKeyParameters()
 params.version = UInt32(SEC_KEY_IMPORT_EXPORT_PARAMS_VERSION)
-params.passphrase = Unmanaged.passUnretained(password as CFString)
+params.passphrase = Unmanaged.passUnretained(passphrase)
 params.accessRef = Unmanaged.passUnretained(access)
 var format = SecExternalFormat.formatPKCS12
 var type = SecExternalItemType.itemTypeAggregate
 var items: CFArray?
-let status = SecItemImport(data as CFData, "p12" as CFString, &format, &type, [], &params, keychain, &items)
+let status = withExtendedLifetime((passphrase, access)) {
+    SecItemImport(data as CFData, "p12" as CFString, &format, &type, [], &params, keychain, &items)
+}
 guard status == errSecSuccess else {
     // -25264 (errSecPkcs12VerifyFailure) is a wrong password; the rest are named by SecCopyErrorMessageString.
     let words = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
