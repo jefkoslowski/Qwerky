@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
 ### Changed
 
 - The download is signed with an Apple Developer ID certificate and notarized by Apple, and both the app and the DMG carry the stapled ticket. macOS opens Qwerky after the usual question, with no Open Anyway step in System Settings, and the download window no longer mentions an extra step. Settings > About reads Signed with an Apple Developer ID certificate.
@@ -86,7 +88,8 @@ First public version. Earlier work is not listed.
 
 - The DMG is signed with Qwerky's own certificate and is not notarized by Apple. See the README for the first-open steps.
 
-[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/jefkoslowski/Qwerky/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jefkoslowski/Qwerky/compare/v0.2.0...v0.3.0
