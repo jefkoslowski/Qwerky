@@ -38,3 +38,6 @@ codesign --force --options runtime --entitlements "$ENT_DIR/extra.entitlements" 
 if scripts/check-entitlements.sh "$ENT_DIR/code" 2>/dev/null; then echo "check-entitlements.sh accepted an extra entitlement" >&2; exit 1; fi
 codesign --force --options runtime --sign - "$ENT_DIR/code"
 if scripts/check-entitlements.sh "$ENT_DIR/code" 2>/dev/null; then echo "check-entitlements.sh accepted code with no entitlements" >&2; exit 1; fi
+# A release must open without Gatekeeper's warning, so the notarization check must refuse code that is not Developer ID
+# signed, notarized and stapled, as a source build's ad-hoc signature is not.
+if scripts/check-notarized.sh "$ENT_DIR/code" 2>/dev/null; then echo "check-notarized.sh accepted ad-hoc signed code" >&2; exit 1; fi
