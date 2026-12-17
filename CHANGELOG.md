@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The download is signed with an Apple Developer ID certificate and notarized by Apple, and both the app and the DMG carry the stapled ticket. macOS opens Qwerky after the usual question, with no Open Anyway step in System Settings. Settings > About reads Signed with an Apple Developer ID certificate.
+- The download is signed with an Apple Developer ID certificate and notarized by Apple, and both the app and the DMG carry the stapled ticket. macOS opens Qwerky after the usual question, with no Open Anyway step in System Settings, and the download window no longer mentions an extra step. Settings > About reads Signed with an Apple Developer ID certificate.
 - Updating from 0.5.0 or earlier moves Qwerky to that new certificate, so macOS asks again for Accessibility and Full Disk Access. If Qwerky shows a permission as off while System Settings shows it on, remove Qwerky from that list and allow it again.
 
 ## [0.5.0] - 2026-12-15

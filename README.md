@@ -46,25 +46,15 @@ Qwerky is a keyboard launcher in the spirit of Quicksilver. Press a shortcut, ty
 
 ## Install
 
-Qwerky needs macOS 15 or later on an Apple silicon or Intel Mac. It is free and open source. The download is one universal DMG, signed by the developer and not notarized by Apple. It is never distributed through the App Store.
+Qwerky needs macOS 15 or later on an Apple silicon or Intel Mac. It is free and open source. The download is one universal DMG, signed with an Apple Developer ID certificate and notarized by Apple. It is never distributed through the App Store.
 
 1. Download the DMG from the [latest release](https://github.com/jefkoslowski/Qwerky/releases/latest) and drag Qwerky to Applications.
-2. Open Qwerky. macOS says it could not verify the app. Click Done.
-3. Open System Settings > Privacy & Security and click Open Anyway. Enter your Mac password if macOS asks.
-4. On the next warning, click Open Anyway again, then follow the short first-run setup.
+2. Open Qwerky from Applications. macOS asks whether to open an app downloaded from the internet. Click Open, then follow the short first-run setup.
 
-On macOS 15 and later, Control-click > Open does not bypass this check.
-
-If you use Homebrew, install from the tap and follow the first-open steps it prints:
+If you use Homebrew, install from the tap:
 
 ```sh
 brew install --cask jefkoslowski/tap/qwerky
-```
-
-If you prefer the Terminal, clear the download flag and then open Qwerky from Applications:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Qwerky.app
 ```
 
 ### Build from source
