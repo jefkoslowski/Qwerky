@@ -105,21 +105,10 @@ section{padding:110px 0}
 h2{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:clamp(32px,4vw,48px);letter-spacing:-.02em;line-height:1.05;margin:0 0 18px;color:var(--ink)}
 .sub{font-size:18px;line-height:1.6;color:#55565C;max-width:640px;margin:0}
 
-/* demo */
-.demo{margin-top:56px;border-radius:28px;padding:70px 24px;background:radial-gradient(120% 120% at 50% 0%,#3B4A6B 0%,#1B2233 55%,#14161C 100%);display:flex;flex-direction:column;align-items:center;gap:26px}
-.tray{display:flex;gap:14px;padding:12px;border-radius:30px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(20px)}
-.pane{width:168px;height:168px;border-radius:20px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;font-weight:600;font-size:15px;position:relative}
-.pane small{display:block;font-weight:500;font-size:12px;color:rgba(255,255,255,.55);margin-top:-6px}
-.pane.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);box-shadow:0 0 0 3px var(--red)}
-.pane .ico{width:62px;height:62px;border-radius:15px;display:flex;align-items:center;justify-content:center}
-.pane .tag{position:absolute;top:10px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.5);font-weight:600}
-.list{width:min(520px,100%);border-radius:18px;background:rgba(20,22,28,.72);border:1px solid rgba(255,255,255,.12);padding:8px;color:#E9E6DF;font-size:14.5px}
-.li{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px}
-.li.on{background:var(--red);color:#fff}
-.li .r{margin-left:auto;font-family:"JetBrains Mono",monospace;font-size:12.5px;opacity:.7}
-.li i{width:22px;height:22px;border-radius:6px;display:inline-block;flex:none}
-.caption{color:rgba(255,255,255,.6);font-size:14px;text-align:center}
-.caption kbd{font-family:"JetBrains Mono",monospace;color:#fff}
+/* how it works */
+.how{margin:56px 0 0}
+.caption{margin:22px 0 0;color:#55565C;font-size:15px;text-align:center}
+.caption kbd{font-family:"JetBrains Mono",monospace;font-size:13.5px;padding:2px 7px;border-radius:6px;background:var(--ink);color:var(--cap);box-shadow:inset 0 -2px 0 #0E0F11}
 
 
 /* demo + install */
@@ -158,8 +147,6 @@ footer .keys{font-size:22px}
  .hero .wrap{grid-template-columns:minmax(0,1fr);padding-top:64px;padding-bottom:70px}
  .board{transform:rotate(-4deg) scale(.7);transform-origin:left top;margin-bottom:-90px}
  .hint kbd{white-space:nowrap}
- .tray{gap:8px;padding:8px}
- .pane .tag,.pane small{display:none}
  .grid{grid-template-columns:1fr}
  .sc{grid-template-columns:1fr}
  .oss{grid-template-columns:1fr}
@@ -167,9 +154,6 @@ footer .keys{font-size:22px}
  nav ul{display:none;position:absolute;top:60px;left:0;right:0;flex-direction:column;gap:0;padding:8px 28px 16px;background:#1A1B1E;border-bottom:1px solid rgba(255,255,255,.06);font-size:17px}
  nav.open ul{display:flex}
  nav ul a{display:block;padding:12px 0}
- .pane{width:88px;height:110px;font-size:13px}
- .demo{padding:44px 12px}
- .pane .ico{width:44px;height:44px}
 }
 @media (prefers-reduced-motion:reduce){.keys.type .k{animation:none}}
 </style>
@@ -205,19 +189,10 @@ footer .keys{font-size:22px}
  <p class="kicker">How it works</p>
  <h2>A thing. A verb. Return.</h2>
  <p class="sub">The grammar that made Quicksilver legendary, rebuilt for today’s Mac. Type a few letters to pick something, press Tab to choose what to do with it, and press Return. Three keystrokes, no mouse.</p>
- <div class="demo">
-  <div class="tray">
-   <div class="pane"><span class="tag">Thing</span><span class="ico" style="background:linear-gradient(135deg,#5AA0F2,#2F6FD6)"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5 13 13l-4.5 2.5L11 11z" fill="#fff"/></svg></span>Safari<small>Application</small></div>
-   <div class="pane on"><span class="tag">Verb</span><span class="ico" style="background:var(--red);border-radius:50%"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>Open<small>⌘↵ Show in Finder</small></div>
-   <div class="pane" style="opacity:.6"><span class="tag">Target</span><span class="ico" style="border:2px dashed rgba(255,255,255,.4)"></span>optional</div>
-  </div>
-  <div class="list" role="list">
-   <div class="li on" role="listitem"><i style="background:linear-gradient(135deg,#5AA0F2,#2F6FD6)"></i>Safari<span class="r">↵</span></div>
-   <div class="li" role="listitem"><i style="background:#7BC67E"></i>Safari Technology Preview</div>
-   <div class="li" role="listitem"><i style="background:#F2B35A"></i>safari-bookmarks.html</div>
-  </div>
-  <p class="caption">Type <kbd>saf</kbd> · press <kbd>⇥</kbd> for verbs · <kbd>↵</kbd> to run</p>
- </div>
+ <figure class="how">
+  <img class="shot" src="how-it-works.png" width="800" height="500" loading="lazy" alt="Qwerky after typing saf and pressing Tab: Safari is the thing, Open is the chosen verb, and the list below shows Safari's actions with Open highlighted">
+  <figcaption class="caption">Type <kbd>saf</kbd> · press <kbd>⇥</kbd> for verbs · <kbd>↵</kbd> to run</figcaption>
+ </figure>
 </div></section>
 
 <section id="demo" style="padding-top:0"><div class="wrap">
