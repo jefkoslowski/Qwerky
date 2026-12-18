@@ -20,7 +20,23 @@ async function retrieveAsset(request, pathname, ctx) {
     response = await fetch(`https://${ASSET_HOST}${pathname}`)
     ctx.waitUntil(caches.default.put(request, response.clone()))
   }
-  return response
+  return allowOrigin(request, response)
+}
+
+// The asset fetch sends no Origin, and the cache keys on the URL alone, so the stored
+// /array/<token>/config has no Access-Control-Allow-Origin and the browser rejects it.
+// Answer each page's Origin after the cache, as PostHog's asset host does.
+function allowOrigin(request, response) {
+  const origin = request.headers.get("Origin")
+  if (!origin || response.headers.has("Access-Control-Allow-Origin")) {
+    return response
+  }
+  const headers = new Headers(response.headers)
+  headers.set("Access-Control-Allow-Origin", origin)
+  if (!/\borigin\b/i.test(headers.get("Vary") ?? "")) {
+    headers.append("Vary", "Origin")
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
 async function forwardRequest(request, pathWithSearch) {
