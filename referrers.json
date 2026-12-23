@@ -178,5 +178,27 @@
       "referrer": "news.ycombinator.com",
       "uniques": 1
     }
+  ],
+  "2026-12-23": [
+    {
+      "count": 4,
+      "referrer": "reddit.com",
+      "uniques": 4
+    },
+    {
+      "count": 2,
+      "referrer": "github.com",
+      "uniques": 2
+    },
+    {
+      "count": 1,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "referrer": "news.ycombinator.com",
+      "uniques": 1
+    }
   ]
 }
