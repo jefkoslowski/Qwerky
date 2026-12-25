@@ -394,5 +394,43 @@
       "title": "/tree/main/app/Resources/AppIcon.icon",
       "uniques": 1
     }
+  ],
+  "2026-12-25": [
+    {
+      "count": 8,
+      "path": "/jefkoslowski/Qwerky",
+      "title": "Overview",
+      "uniques": 8
+    },
+    {
+      "count": 2,
+      "path": "/jefkoslowski/Qwerky/commits",
+      "title": "/commits",
+      "uniques": 2
+    },
+    {
+      "count": 1,
+      "path": "/jefkoslowski/Qwerky/blob/main/app/Sources/Qwerky/Core.swift",
+      "title": "/blob/main/app/Sources/Qwerky/Core.swift",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/jefkoslowski/Qwerky/blob/main/docs/brand/demo.gif",
+      "title": "/blob/main/docs/brand/demo.gif",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/jefkoslowski/Qwerky/tree/main/app",
+      "title": "/tree/main/app",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/jefkoslowski/Qwerky/tree/main/app/Resources/AppIcon.icon",
+      "title": "/tree/main/app/Resources/AppIcon.icon",
+      "uniques": 1
+    }
   ]
 }
