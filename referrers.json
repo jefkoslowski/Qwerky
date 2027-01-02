@@ -388,5 +388,12 @@
       "referrer": "reddit.com",
       "uniques": 1
     }
+  ],
+  "2027-01-02": [
+    {
+      "count": 1,
+      "referrer": "news.ycombinator.com",
+      "uniques": 1
+    }
   ]
 }
